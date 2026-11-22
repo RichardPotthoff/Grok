@@ -24,6 +24,7 @@ import {
   isBlock,
 } from "./blocks.js";
 import { asPose, ata, ataArcs, biarc, line } from "./connector.js";
+import { siteGet, siteHas, siteList } from "./site.js";
 import { downloadLines, gcodeLines, gcodeStats, printerDefaults, tubeMesh } from "./gcode.js";
 
 export const STORAGE_KEY = "arc-drawing-repl-v2";
@@ -88,17 +89,12 @@ if (!part) {
 }
 `;
 
-export const GEOM_SCRIPT = `// Load analytic connectors and intersections into the store.
-// After this runs: const ataSigned = await load("Geom/ataSigned");
-const ata = await import("./es6/ata.js");
-const ix = await import("./es6/intersect.js");
-store("Geom/ataSigned", ata.ataSigned);
-store("Geom/ataBest", ata.ataBest);
-store("Geom/intersectCC", ix.intersectCircleCircle);
-store("Geom/intersectCL", ix.intersectCircleLine);
-store("Geom/intersectLL", ix.intersectLineLine);
-store("Geom/intersect", ix.intersect);
-print("geom", "ataSigned", "ataBest", "intersectCC", "intersectCL", "intersectLL", "intersect");
+export const GEOM_SCRIPT = `// Built-ins live under site/ and are loaded directly.
+// User scripts with the same path shadow them.
+const { ataSigned, ataBest, intersectCC } = await load("geom");
+print("which", which("geom/ataSigned"), which("geom"));
+print("help", help("geom/ataSigned"));
+print("site", help());
 `;
 
 export const SLICE_SCRIPT = `// Rounded square, a slice of it, and a parallel offset.
@@ -141,7 +137,9 @@ export const API_HELP = [
   "orbit(b, n, deg)     n rotated copies, joined",
   "ref(name)            stored block only — load() for a class or function",
   "store(name, value)   register anything; relative name → script/name",
-  "load(path)           await load(full key). runs that script if missing",
+  "load(path)           user store first, then site/ (built-in)",
+  "which(path)          'user' | 'site' | undefined",
+  "help(path?)          help for a site/user value, or this list",
   "script               this script's path",
   "define(name, b)      same as store",
   "forget(name)         drop one stored name",
@@ -152,7 +150,7 @@ export const API_HELP = [
   "line(from, to, extra?)     turn-line-turn",
   "biarc(from, to, p=1, extra?)  G1 biarc",
   "ata(from, to, r0=0, r1=0, rt?, extra?)  arc-tangent-arc",
-  "  analytic ataSigned / intersect* : run Geom script, then load('Geom/ataSigned')",
+  "  analytic: await load('geom') or load('geom/ataSigned')  (site/, user shadows)",
   "  r0/r1 undefined or ±Infinity: that side is straight, rt is the fillet",
   "  from/to = [x, y, θ] or interface(); extra = {stroke, width, fill, dash}",
   "clear()              clear the 2D page. store stays",
@@ -212,9 +210,8 @@ export class DrawingRepl {
   }
 
   /**
-   * Exact key, or every export under a script path.
-   * If the value is missing, or its script has changed, run that script
-   * with show suppressed, then look up again.
+   * User store first, then built-in site/.
+   * A user value with the same path shadows the site version.
    */
   async load(path) {
     const key = String(path || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
@@ -223,7 +220,28 @@ export class DrawingRepl {
       const importer = this._import;
       if (importer) await importer(key);
     }
-    return this._lookup(key);
+    const user = this._lookup(key);
+    if (user !== undefined) return user;
+    if (siteHas(key)) return siteGet(key);
+    // site bag: load("geom") already handled if present;
+    // also accept load("geom/ataSigned") via the map above.
+    return undefined;
+  }
+
+  /** "user" | "site" | undefined */
+  which(path) {
+    const key = String(path || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    if (this.dict.has(key) || this._lookup(key) !== undefined) return "user";
+    if (siteHas(key)) return "site";
+    return undefined;
+  }
+
+  help(path) {
+    const key = String(path || "");
+    const v = this.dict.get(key) ?? siteGet(key);
+    if (v && v.help) return v.help;
+    if (!path) return siteList().join("\n");
+    return undefined;
   }
 
   _lookup(key) {
@@ -405,6 +423,14 @@ export class DrawingRepl {
       load(path) {
         return self.load(path);
       },
+      which(path) {
+        return self.which(path);
+      },
+      help(path) {
+        const text = path ? self.help(path) : API_HELP;
+        self.note(text || "(no help)");
+        return text;
+      },
       get script() {
         return self._scriptName;
       },
@@ -438,10 +464,6 @@ export class DrawingRepl {
         const names = [...self.dict.keys()];
         self.note(names.join(" ") || "(empty)");
         return names;
-      },
-      help() {
-        self.note(API_HELP);
-        return API_HELP;
       },
       print(...args) {
         self.note(args.map(describe).join(" "));
