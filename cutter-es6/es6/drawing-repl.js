@@ -121,6 +121,14 @@ show(c.path, { at: c.at, name: "bound", stroke: "muted" });
 print("nearest", nearest(roundSq, 8, 6));
 `;
 
+export const EXAMPLES = {
+  "Examples/spoke": DEFAULT_SCRIPT,
+  "Examples/star6": STAR6_SCRIPT,
+  "Examples/slice": SLICE_SCRIPT,
+  "Examples/print": PRINT_SCRIPT,
+  "Examples/geom": GEOM_SCRIPT,
+};
+
 export const API_HELP = [
   "seg(s, dθ, {stroke, width, hl, z})  arc. z and hl ride on the row",
   "  width*hl*length is the extruded volume. width 0 is a move",

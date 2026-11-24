@@ -16,6 +16,7 @@ import {
   STAR6_SCRIPT,
   SLICE_SCRIPT,
   PRINT_SCRIPT,
+  EXAMPLES,
   DrawingRepl,
   loadSession,
   newScript,
@@ -405,6 +406,7 @@ function publishStrokes() {
 function refreshFilesList() {
   const nodes = [];
   const seen = new Set();
+  // user scripts
   scripts.forEach((s, i) => {
     const name = scriptName(i);
     const parts = name.split("/").filter(Boolean);
@@ -424,6 +426,20 @@ function refreshFilesList() {
       kind: "leaf",
     });
   });
+  // read-only Examples/
+  if (!seen.has("Examples")) {
+    seen.add("Examples");
+    nodes.push({ id: "Examples", parent: "", label: "Examples", kind: "branch" });
+  }
+  for (const path of Object.keys(EXAMPLES)) {
+    const parts = path.split("/");
+    nodes.push({
+      id: "ex:" + path,
+      parent: "Examples",
+      label: parts[parts.length - 1],
+      kind: "leaf",
+    });
+  }
   fileTree.set("nodes", nodes);
   fileTree.save_changes();
 }
@@ -445,6 +461,11 @@ function renameScript(idx) {
 }
 
 function renameFolder(dir) {
+  if (dir === "Examples" || dir.startsWith("Examples/")) {
+    repl.note("Examples is read-only");
+    publishLog();
+    return;
+  }
   const next = prompt("Folder path", dir);
   if (!next) return;
   const to = next.trim().replace(/^\/+|\/+$/g, "");
@@ -857,6 +878,28 @@ fileTree.on("msg:custom", (msg) => {
   if (msg.event === "activate" && String(msg.id).startsWith("s:")) {
     const idx = scripts.findIndex((s) => "s:" + s.id === msg.id);
     if (idx >= 0) openEditor(idx);
+  }
+  if (msg.event === "activate" && String(msg.id).startsWith("ex:")) {
+    const path = String(msg.id).slice(3);
+    const text = EXAMPLES[path];
+    if (!text) return;
+    // copy into the user tree (same path) and open it
+    let idx = scripts.findIndex((s, i) => scriptName(i) === path);
+    if (idx < 0) {
+      const s = newScript(path, text);
+      scripts.push(s);
+      editors.push(new ScriptWidget({
+        id: "script-" + s.id,
+        value: text,
+        name: path,
+        layout: { ...fill, height: "100%" },
+      }));
+      idx = scripts.length - 1;
+      persist();
+    }
+    openEditor(idx);
+    repl.note("copied " + path + " → user");
+    publishLog();
   }
   if (msg.event === "toggle") {
     const open = new Set(fileTree.get("open") || []);
