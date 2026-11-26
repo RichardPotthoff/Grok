@@ -57,19 +57,27 @@ const FS_PHONG = `
 precision mediump float;
 varying vec3 v_normal;
 varying vec3 v_pos;
-uniform vec3 u_lightDir;
 uniform vec3 u_viewPos;
 void main() {
   vec3 N = normalize(v_normal);
-  vec3 L = normalize(u_lightDir);
   vec3 V = normalize(u_viewPos - v_pos);
+
+  // multi-axis diffuse (same idea as the custom shader) so every face gets some light
+  vec3 diff = vec3(0.0);
+  diff += max(N.x, 0.0) * vec3(0.55, 0.48, 0.38);
+  diff += max(-N.x, 0.0) * vec3(0.25, 0.38, 0.36);
+  diff += max(N.y, 0.0) * vec3(0.42, 0.46, 0.36);
+  diff += max(-N.y, 0.0) * vec3(0.30, 0.26, 0.22);
+  diff += max(N.z, 0.0) * vec3(0.38, 0.46, 0.52);
+  diff += max(-N.z, 0.0) * vec3(0.48, 0.44, 0.28);
+
+  // specular from a light that is always somewhat above and toward the camera
+  vec3 L = normalize(vec3(0.3, 0.4, 0.8) + 0.5 * V);
   vec3 R = reflect(-L, N);
-  float diff = max(dot(N, L), 0.0);
-  float spec = pow(max(dot(R, V), 0.0), 32.0);
-  vec3 ambient = vec3(0.18, 0.16, 0.14);
-  vec3 diffuse = diff * vec3(0.75, 0.70, 0.62);
-  vec3 specular = spec * vec3(0.35, 0.33, 0.30);
-  vec3 color = ambient + diffuse + specular;
+  float spec = pow(max(dot(R, V), 0.0), 24.0);
+
+  vec3 ambient = vec3(0.16, 0.14, 0.12);
+  vec3 color = ambient + diff + spec * vec3(0.45, 0.42, 0.38);
   gl_FragColor = vec4(color, 1.0);
 }
 `;
@@ -244,8 +252,6 @@ export class PathView {
         0, 1, 0,
         0, 0, 1,
       ]));
-      const light = gl.getUniformLocation(prog, "u_lightDir");
-      if (light) gl.uniform3f(light, 0.3, 0.4, 0.85);
       const viewPos = gl.getUniformLocation(prog, "u_viewPos");
       if (viewPos) {
         const az = this.camera.azim, el = this.camera.elev, d = this.camera.dist;
