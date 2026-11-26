@@ -238,12 +238,12 @@ export class PathView {
     gl.uniformMatrix4fv(mat, false, new Float32Array(mvp));
 
     if (this.shader === "phong") {
-      const nMat = new Float32Array(9);
-      for (let i = 0; i < 3; i++) {
-        for (let j = 0; j < 3; j++) nMat[i * 3 + j] = view[i * 4 + j];
-      }
       const nLoc = gl.getUniformLocation(prog, "u_normalMatrix");
-      if (nLoc) gl.uniformMatrix3fv(nLoc, false, nMat);
+      if (nLoc) gl.uniformMatrix3fv(nLoc, false, new Float32Array([
+        1, 0, 0,
+        0, 1, 0,
+        0, 0, 1,
+      ]));
       const light = gl.getUniformLocation(prog, "u_lightDir");
       if (light) gl.uniform3f(light, 0.3, 0.4, 0.85);
       const viewPos = gl.getUniformLocation(prog, "u_viewPos");
