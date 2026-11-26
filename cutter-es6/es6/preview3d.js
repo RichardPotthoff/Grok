@@ -66,7 +66,7 @@ void main() {
   vec3 R = reflect(-L, N);
   float diff = max(dot(N, L), 0.0);
   float spec = pow(max(dot(R, V), 0.0), 32.0);
-  vec3 ambient = vec3(0.12, 0.10, 0.09);
+  vec3 ambient = vec3(0.18, 0.16, 0.14);
   vec3 diffuse = diff * vec3(0.75, 0.70, 0.62);
   vec3 specular = spec * vec3(0.35, 0.33, 0.30);
   vec3 color = ambient + diffuse + specular;
@@ -245,7 +245,7 @@ export class PathView {
       const nLoc = gl.getUniformLocation(prog, "u_normalMatrix");
       if (nLoc) gl.uniformMatrix3fv(nLoc, false, nMat);
       const light = gl.getUniformLocation(prog, "u_lightDir");
-      if (light) gl.uniform3f(light, 0.4, 0.6, 0.7);
+      if (light) gl.uniform3f(light, 0.3, 0.4, 0.85);
       const viewPos = gl.getUniformLocation(prog, "u_viewPos");
       if (viewPos) {
         const az = this.camera.azim, el = this.camera.elev, d = this.camera.dist;

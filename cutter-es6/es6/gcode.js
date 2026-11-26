@@ -202,12 +202,14 @@ function ringAt(pose, z, w, hl) {
   const s = Math.sin(pose[2]);
   const nx = -s;
   const ny = c;
-  // top at nozzle z, bottom at z - hl
+  // top at nozzle z, bottom at z - hl. Guard against negative hl (swaps top/bottom).
+  const top = z;
+  const bot = z - Math.max(hl, 0);
   return [
-    [pose[0] + nx * w, pose[1] + ny * w, z],
-    [pose[0] - nx * w, pose[1] - ny * w, z],
-    [pose[0] - nx * w, pose[1] - ny * w, z - hl],
-    [pose[0] + nx * w, pose[1] + ny * w, z - hl],
+    [pose[0] + nx * w, pose[1] + ny * w, top],
+    [pose[0] - nx * w, pose[1] - ny * w, top],
+    [pose[0] - nx * w, pose[1] - ny * w, bot],
+    [pose[0] + nx * w, pose[1] + ny * w, bot],
   ];
 }
 
@@ -269,7 +271,7 @@ function loft(rings) {
       addNormal(i2, nx, ny, nz);
       addNormal(i3, nx, ny, nz);
 
-      idx.push(i0, i1, i2, i1, i3, i2);
+      idx.push(i0, i2, i1, i1, i2, i3);
     }
   }
 
