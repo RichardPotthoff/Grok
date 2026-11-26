@@ -1,11 +1,12 @@
 /**
  * Arc stream to G-code, and the same walk as a preview mesh.
  *
- * The block is a 2D path. Z comes from the printer:
- *   z(s) = z0 + pitch * s
+ * The block is a 2D path. Z comes from the printer or per-arc extra:
+ *   z(s) = z0 + pitch * s   (nozzle height; bead sits below it)
  * pitch 0 is one flat layer at z0. A cam weave uses pitch = height / length.
  *
- * Curves are sampled into G1s (max step `seg` mm). Straight arcs are one G1.
+ * Curves are sampled into G1s. Max step is `seg` mm; chord error is limited by `tol`.
+ * Straight arcs are one G1.
  */
 
 const FILAMENT_AREA = (d) => Math.PI * (d / 2) ** 2;
@@ -25,6 +26,7 @@ export function printerDefaults(over = {}) {
     z0: 0.2,
     pitch: 0,
     seg: 1,
+    tol: 0.05,   // max chord error for arc sampling (mm). Tighter for the printer.
     width: 0.45,
     start: null,
     end: null,
@@ -79,10 +81,12 @@ function fmt(n) {
 /**
  * Sample one arc into points. Z, bead width, and layer height come from
  * the arc's extra when set, otherwise from the printer.
- *   extra.z   absolute Z at the end of this arc (constant along it)
- *   extra.hl  layer height, for the bead and the volume
+ *   extra.z   absolute nozzle Z at the end of this arc (constant along it)
+ *   extra.hl  layer height (bead fills [z - hl, z])
  *   extra.width  bead width
  * Volume is width * hl * length. Z is emitted only when it changes.
+ *
+ * Sampling: max step `seg`, and chord error limited by `tol`.
  */
 function* arcSamples(pose, s, da, extra, p, state) {
   const len = Math.abs(s);
@@ -90,7 +94,17 @@ function* arcSamples(pose, s, da, extra, p, state) {
   const width = extra && extra.width != null ? extra.width : p.width || p.nozzle;
   const hl = extra && extra.hl != null ? extra.hl : p.layer || 0.2;
   const z = extra && extra.z != null ? extra.z : (p.z0 ?? p.layer ?? 0.2) + (p.pitch || 0) * (state.s + len);
-  const n = travel || Math.abs(da) < 1e-9 ? 1 : Math.max(1, Math.ceil(len / (p.seg || 1)));
+  const seg = p.seg || 1;
+  const tol = p.tol || 0.05;
+  let n = 1;
+  if (!travel && Math.abs(da) > 1e-9 && len > 1e-9) {
+    const nLen = Math.max(1, Math.ceil(len / seg));
+    const r = Math.abs(s / da);
+    // max angular step so sagitta ≈ r*(1-cos(α/2)) < tol
+    const maxAlpha = r > 1e-6 ? Math.min(Math.PI / 8, 2 * Math.sqrt(Math.max(0, 2 * tol / r))) : Math.PI / 8;
+    const nAng = Math.max(1, Math.ceil(Math.abs(da) / maxAlpha));
+    n = Math.max(nLen, nAng);
+  }
   const ds = s / n;
   const dda = da / n;
   const area = (width || 0) * hl * (p.flow || 1);
@@ -158,9 +172,12 @@ export function gcodeStats(block, printer = {}) {
 
 /**
  * Triangle mesh of the path as a rectangular tube.
- * Corners are ±width/2 along the in-plane normal and ±height/2 along Z.
+ * Nozzle Z is the top of the bead; the extrusion fills down to z - hl.
+ * Corners are ±width/2 along the in-plane normal.
  * Returns { vertices: Float32Array, indices: Uint32Array } with stride 6
  * (xyz + normal).
+ *
+ * Normals are averaged across adjacent faces so a Phong shader can look smoother.
  */
 export function tubeMesh(block, printer = {}) {
   const p = printerDefaults(printer);
@@ -169,63 +186,119 @@ export function tubeMesh(block, printer = {}) {
   const rings = [];
   const z0 = p.z0 ?? p.layer ?? 0.2;
   const w0 = (p.width || p.nozzle || 0.4) / 2;
-  const h0 = (p.layer || 0.2) / 2;
-  rings.push(ringAt(pose, z0, w0, h0));
+  const hl0 = p.layer || 0.2;
+  rings.push(ringAt(pose, z0, w0, hl0));
   for (const [s, da, extra] of block.arcs()) {
     for (const pt of arcSamples(pose, s, da, extra, p, state)) {
       if (pt.travel) continue;
-      rings.push(ringAt(pose, pt.z, (pt.width || 0.4) / 2, (pt.hl || 0.2) / 2));
+      rings.push(ringAt(pose, pt.z, (pt.width || 0.4) / 2, pt.hl || 0.2));
     }
   }
   return loft(rings);
 }
 
-function ringAt(pose, z, w, h) {
+function ringAt(pose, z, w, hl) {
   const c = Math.cos(pose[2]);
   const s = Math.sin(pose[2]);
   const nx = -s;
   const ny = c;
+  // top at nozzle z, bottom at z - hl
   return [
-    [pose[0] + nx * w, pose[1] + ny * w, z + h],
-    [pose[0] - nx * w, pose[1] - ny * w, z + h],
-    [pose[0] - nx * w, pose[1] - ny * w, z - h],
-    [pose[0] + nx * w, pose[1] + ny * w, z - h],
+    [pose[0] + nx * w, pose[1] + ny * w, z],
+    [pose[0] - nx * w, pose[1] - ny * w, z],
+    [pose[0] - nx * w, pose[1] - ny * w, z - hl],
+    [pose[0] + nx * w, pose[1] + ny * w, z - hl],
   ];
 }
 
 function loft(rings) {
-  const verts = [];
+  if (rings.length < 2) {
+    return { vertices: new Float32Array(0), indices: new Uint32Array(0) };
+  }
+  const nRings = rings.length;
+  const nPer = 4;
+  const nVerts = nRings * nPer;
+  const pos = new Float32Array(nVerts * 3);
+  const nrm = new Float32Array(nVerts * 3);
+  const counts = new Float32Array(nVerts);
+
+  for (let i = 0; i < nRings; i++) {
+    const ring = rings[i];
+    for (let k = 0; k < nPer; k++) {
+      const base = (i * nPer + k) * 3;
+      pos[base] = ring[k][0];
+      pos[base + 1] = ring[k][1];
+      pos[base + 2] = ring[k][2];
+    }
+  }
+
   const idx = [];
-  const push = (x, y, z, nx, ny, nz) => {
-    verts.push(x, y, z, nx, ny, nz);
-    return verts.length / 6 - 1;
+  const faceNormal = (ax, ay, az, bx, by, bz, cx, cy, cz) => {
+    const ux = bx - ax, uy = by - ay, uz = bz - az;
+    const vx = cx - ax, vy = cy - ay, vz = cz - az;
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    return [nx / len, ny / len, nz / len];
   };
-  for (let i = 0; i < rings.length - 1; i++) {
-    const a = rings[i];
-    const b = rings[i + 1];
-    for (let k = 0; k < 4; k++) {
-      const k1 = (k + 1) % 4;
-      const ax = a[k][0], ay = a[k][1], az = a[k][2];
-      const bx = b[k][0], by = b[k][1], bz = b[k][2];
-      const cx = a[k1][0], cy = a[k1][1], cz = a[k1][2];
-      const ux = bx - ax, uy = by - ay, uz = bz - az;
-      const vx = cx - ax, vy = cy - ay, vz = cz - az;
-      let nx = uy * vz - uz * vy;
-      let ny = uz * vx - ux * vz;
-      let nz = ux * vy - uy * vx;
-      const len = Math.hypot(nx, ny, nz) || 1;
-      nx /= len;
-      ny /= len;
-      nz /= len;
-      const i0 = push(ax, ay, az, nx, ny, nz);
-      const i1 = push(bx, by, bz, nx, ny, nz);
-      const i2 = push(cx, cy, cz, nx, ny, nz);
-      const i3 = push(b[k1][0], b[k1][1], b[k1][2], nx, ny, nz);
+
+  const addNormal = (vi, nx, ny, nz) => {
+    const base = vi * 3;
+    nrm[base] += nx;
+    nrm[base + 1] += ny;
+    nrm[base + 2] += nz;
+    counts[vi] += 1;
+  };
+
+  for (let i = 0; i < nRings - 1; i++) {
+    for (let k = 0; k < nPer; k++) {
+      const k1 = (k + 1) % nPer;
+      const i0 = i * nPer + k;
+      const i1 = (i + 1) * nPer + k;
+      const i2 = i * nPer + k1;
+      const i3 = (i + 1) * nPer + k1;
+
+      const a = rings[i][k];
+      const b = rings[i + 1][k];
+      const c = rings[i][k1];
+      const [nx, ny, nz] = faceNormal(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+
+      addNormal(i0, nx, ny, nz);
+      addNormal(i1, nx, ny, nz);
+      addNormal(i2, nx, ny, nz);
+      addNormal(i3, nx, ny, nz);
+
       idx.push(i0, i1, i2, i1, i3, i2);
     }
   }
+
+  for (let i = 0; i < nVerts; i++) {
+    const base = i * 3;
+    const c = counts[i] || 1;
+    let nx = nrm[base] / c;
+    let ny = nrm[base + 1] / c;
+    let nz = nrm[base + 2] / c;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nrm[base] = nx / len;
+    nrm[base + 1] = ny / len;
+    nrm[base + 2] = nz / len;
+  }
+
+  const verts = new Float32Array(nVerts * 6);
+  for (let i = 0; i < nVerts; i++) {
+    const p = i * 3;
+    const v = i * 6;
+    verts[v] = pos[p];
+    verts[v + 1] = pos[p + 1];
+    verts[v + 2] = pos[p + 2];
+    verts[v + 3] = nrm[p];
+    verts[v + 4] = nrm[p + 1];
+    verts[v + 5] = nrm[p + 2];
+  }
+
   return {
-    vertices: new Float32Array(verts),
+    vertices: verts,
     indices: new Uint32Array(idx),
   };
 }

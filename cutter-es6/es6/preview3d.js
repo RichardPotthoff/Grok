@@ -1,13 +1,16 @@
 /**
  * Small orbit viewer for a toolpath tube. Same lighting idea as the
  * cookie-cutter preview, but the mesh is a sweep along an existing path.
+ *
+ * Shaders: "custom" (original directional) or "phong".
+ * Double-click / double-tap the canvas to toggle.
  */
 
 import * as M4 from "./m4.js";
 
 const DEG = Math.PI / 180;
 
-const VS = `
+const VS_CUSTOM = `
 attribute vec3 a_position;
 attribute vec3 a_normal;
 uniform mat4 u_matrix;
@@ -30,10 +33,45 @@ void main() {
 }
 `;
 
-const FS = `
+const FS_CUSTOM = `
 precision mediump float;
 varying vec4 v_color;
 void main() { gl_FragColor = v_color; }
+`;
+
+const VS_PHONG = `
+attribute vec3 a_position;
+attribute vec3 a_normal;
+uniform mat4 u_matrix;
+uniform mat3 u_normalMatrix;
+varying vec3 v_normal;
+varying vec3 v_pos;
+void main() {
+  gl_Position = u_matrix * vec4(a_position, 1.0);
+  v_pos = a_position;
+  v_normal = normalize(u_normalMatrix * a_normal);
+}
+`;
+
+const FS_PHONG = `
+precision mediump float;
+varying vec3 v_normal;
+varying vec3 v_pos;
+uniform vec3 u_lightDir;
+uniform vec3 u_viewPos;
+void main() {
+  vec3 N = normalize(v_normal);
+  vec3 L = normalize(u_lightDir);
+  vec3 V = normalize(u_viewPos - v_pos);
+  vec3 R = reflect(-L, N);
+  float diff = max(dot(N, L), 0.0);
+  float spec = pow(max(dot(R, V), 0.0), 32.0);
+  vec3 ambient = vec3(0.12, 0.10, 0.09);
+  vec3 diffuse = diff * vec3(0.75, 0.70, 0.62);
+  vec3 specular = spec * vec3(0.35, 0.33, 0.30);
+  vec3 color = ambient + diffuse + specular;
+  gl_FragColor = vec4(color, 1.0);
+}
 `;
 
 export class PathView {
@@ -42,9 +80,11 @@ export class PathView {
     this.gl = canvas.getContext("webgl", { antialias: true, alpha: false });
     this.camera = { fov: 30 * DEG, target: [0, 0, 0], azim: 35 * DEG, elev: 28 * DEG, dist: 80 };
     this.mesh = null;
+    this.shader = "custom";
     this._dragging = false;
     this._prev = [0, 0];
     this._pinch = 0;
+    this._progs = {};
     if (!this.gl) return;
     this._init();
     this._bind();
@@ -62,6 +102,12 @@ export class PathView {
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, this.mesh.indices, gl.STATIC_DRAW);
       this._fit();
     }
+    this.draw();
+  }
+
+  setShader(name) {
+    if (name === this.shader) return;
+    this.shader = name === "phong" ? "phong" : "custom";
     this.draw();
   }
 
@@ -85,24 +131,27 @@ export class PathView {
 
   _init() {
     const gl = this.gl;
-    const vs = compile(gl, gl.VERTEX_SHADER, VS);
-    const fs = compile(gl, gl.FRAGMENT_SHADER, FS);
+    this._progs.custom = this._makeProg(VS_CUSTOM, FS_CUSTOM);
+    this._progs.phong = this._makeProg(VS_PHONG, FS_PHONG);
+    this.vbo = gl.createBuffer();
+    this.ibo = gl.createBuffer();
+  }
+
+  _makeProg(vsSrc, fsSrc) {
+    const gl = this.gl;
+    const vs = compile(gl, gl.VERTEX_SHADER, vsSrc);
+    const fs = compile(gl, gl.FRAGMENT_SHADER, fsSrc);
     const prog = gl.createProgram();
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
-    gl.useProgram(prog);
-    this.prog = prog;
-    this.pos = gl.getAttribLocation(prog, "a_position");
-    this.nrm = gl.getAttribLocation(prog, "a_normal");
-    this.mat = gl.getUniformLocation(prog, "u_matrix");
-    this.vbo = gl.createBuffer();
-    this.ibo = gl.createBuffer();
+    return prog;
   }
 
   _bind() {
     const c = this.canvas;
     c.style.touchAction = "none";
+    let lastTap = 0;
     c.addEventListener("pointerdown", (e) => {
       c.setPointerCapture(e.pointerId);
       this._dragging = true;
@@ -117,7 +166,17 @@ export class PathView {
       this._prev = [e.clientX, e.clientY];
       this.draw();
     });
-    c.addEventListener("pointerup", () => { this._dragging = false; });
+    c.addEventListener("pointerup", (e) => {
+      this._dragging = false;
+      const now = Date.now();
+      if (now - lastTap < 350) {
+        this.setShader(this.shader === "custom" ? "phong" : "custom");
+      }
+      lastTap = now;
+    });
+    c.addEventListener("dblclick", () => {
+      this.setShader(this.shader === "custom" ? "phong" : "custom");
+    });
     c.addEventListener("wheel", (e) => {
       e.preventDefault();
       this.camera.dist *= e.deltaY < 0 ? 0.92 : 1.08;
@@ -158,17 +217,45 @@ export class PathView {
     if (!this.mesh) return;
     gl.enable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
-    gl.useProgram(this.prog);
+
+    const prog = this._progs[this.shader] || this._progs.custom;
+    gl.useProgram(prog);
+    const pos = gl.getAttribLocation(prog, "a_position");
+    const nrm = gl.getAttribLocation(prog, "a_normal");
+    const mat = gl.getUniformLocation(prog, "u_matrix");
+
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-    gl.enableVertexAttribArray(this.pos);
-    gl.vertexAttribPointer(this.pos, 3, gl.FLOAT, false, 24, 0);
-    gl.enableVertexAttribArray(this.nrm);
-    gl.vertexAttribPointer(this.nrm, 3, gl.FLOAT, false, 24, 12);
+    gl.enableVertexAttribArray(pos);
+    gl.vertexAttribPointer(pos, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(nrm);
+    gl.vertexAttribPointer(nrm, 3, gl.FLOAT, false, 24, 12);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
+
     const asp = Math.max(rect.width, 1) / Math.max(rect.height, 1);
     const proj = M4.persp(this.camera.fov, asp, Math.max(0.5, this.camera.dist / 50), this.camera.dist * 6);
     const view = M4.camMat(this.camera.target, this.camera.azim, this.camera.elev, this.camera.dist);
-    gl.uniformMatrix4fv(this.mat, false, new Float32Array(M4.mMul(proj, view)));
+    const mvp = M4.mMul(proj, view);
+    gl.uniformMatrix4fv(mat, false, new Float32Array(mvp));
+
+    if (this.shader === "phong") {
+      const nMat = new Float32Array(9);
+      for (let i = 0; i < 3; i++) {
+        for (let j = 0; j < 3; j++) nMat[i * 3 + j] = view[i * 4 + j];
+      }
+      const nLoc = gl.getUniformLocation(prog, "u_normalMatrix");
+      if (nLoc) gl.uniformMatrix3fv(nLoc, false, nMat);
+      const light = gl.getUniformLocation(prog, "u_lightDir");
+      if (light) gl.uniform3f(light, 0.4, 0.6, 0.7);
+      const viewPos = gl.getUniformLocation(prog, "u_viewPos");
+      if (viewPos) {
+        const az = this.camera.azim, el = this.camera.elev, d = this.camera.dist;
+        const cx = this.camera.target[0] + d * Math.cos(el) * Math.sin(az);
+        const cy = this.camera.target[1] + d * Math.cos(el) * Math.cos(az);
+        const cz = this.camera.target[2] + d * Math.sin(el);
+        gl.uniform3f(viewPos, cx, cy, cz);
+      }
+    }
+
     const n = this.mesh.indices.length;
     const type = n > 65535 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
     if (type === gl.UNSIGNED_INT && !gl.getExtension("OES_element_index_uint")) {
@@ -211,5 +298,8 @@ export function renderPreview3d({ model, el }) {
   const mesh = model.get("mesh");
   if (mesh) view.setMesh(mesh);
   model.on("change:mesh", () => view.setMesh(model.get("mesh")));
+  const shader = model.get("shader");
+  if (shader) view.setShader(shader);
+  model.on("change:shader", () => view.setShader(model.get("shader") || "custom"));
   requestAnimationFrame(() => view.draw());
 }
