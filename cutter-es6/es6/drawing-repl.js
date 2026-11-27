@@ -25,7 +25,7 @@ import {
 } from "./blocks.js";
 import { asPose, ata, ataArcs, biarc, line } from "./connector.js";
 import { siteGet, siteHas, siteList } from "./site.js";
-import { downloadLines, gcodeLines, gcodeStats, printerDefaults, tubeMesh } from "./gcode.js";
+import { downloadLines, gcodeLines, gcodeStats, printerDefaults, tubeMesh, gcodeToMesh } from "./gcode.js";
 
 export const STORAGE_KEY = "arc-drawing-repl-v2";
 
@@ -154,6 +154,7 @@ export const API_HELP = [
   "paint(b, {stroke, width, fill})  restyle; width 0 is a move",
   "show(b, {at, heading, stroke, width, fill, name})  page. call again to add",
   "show3D(b, printer?)  3D tube of the same path",
+  "showGcode(text, printer?)  3D preview from G-code text (width inferred from E)",
   "size(w, h)          Fit window in world units. omit to fit the path",
   "line(from, to, extra?)     turn-line-turn",
   "biarc(from, to, p=1, extra?)  G1 biarc",
@@ -451,6 +452,13 @@ export class DrawingRepl {
       show3D(b, printer) {
         if (self._quiet) return null;
         const mesh = tubeMesh(asBlock(b), printer);
+        const hook = typeof window !== "undefined" && window.drawingRepl && window.drawingRepl.show3d;
+        if (hook) hook(mesh);
+        return mesh;
+      },
+      showGcode(text, printer) {
+        if (self._quiet) return null;
+        const mesh = gcodeToMesh(String(text || ""), printer);
         const hook = typeof window !== "undefined" && window.drawingRepl && window.drawingRepl.show3d;
         if (hook) hook(mesh);
         return mesh;

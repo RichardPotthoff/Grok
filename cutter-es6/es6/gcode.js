@@ -305,6 +305,74 @@ function loft(rings) {
   };
 }
 
+/**
+ * Build a preview mesh from G-code text alone.
+ * Infers bead width from extruded filament volume, path length, and a nominal layer height.
+ * Travels (no E increase) are skipped. Absolute positioning (G90 / M82) is assumed unless overridden.
+ * Returns the same { vertices, indices } shape as tubeMesh.
+ */
+export function gcodeToMesh(text, printer = {}) {
+  const p = printerDefaults(printer);
+  const filamentArea = FILAMENT_AREA(p.filament || 1.75);
+  const nominalHl = p.layer || 0.2;
+  const lines = String(text || "").split(/\r?\n/);
+
+  let absXY = true;
+  let absE = true;
+  let x = 0, y = 0, z = p.z0 ?? nominalHl, e = 0;
+  let heading = 0;
+  const rings = [];
+
+  const parseWords = (line) => {
+    const out = {};
+    const re = /([A-Za-z])\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)/g;
+    let m;
+    while ((m = re.exec(line))) out[m[1].toUpperCase()] = Number(m[2]);
+    return out;
+  };
+
+  for (const raw of lines) {
+    const line = raw.replace(/;.*$/, "").trim();
+    if (!line) continue;
+    const w = parseWords(line);
+    const cmd = (line.match(/^[GM]\d+/i) || [""])[0].toUpperCase();
+
+    if (cmd === "G90") { absXY = true; continue; }
+    if (cmd === "G91") { absXY = false; continue; }
+    if (cmd === "M82") { absE = true; continue; }
+    if (cmd === "M83") { absE = false; continue; }
+    if (cmd === "G92") {
+      if (w.X != null) x = w.X;
+      if (w.Y != null) y = w.Y;
+      if (w.Z != null) z = w.Z;
+      if (w.E != null) e = w.E;
+      continue;
+    }
+    if (cmd !== "G0" && cmd !== "G1") continue;
+
+    const nx = w.X != null ? (absXY ? w.X : x + w.X) : x;
+    const ny = w.Y != null ? (absXY ? w.Y : y + w.Y) : y;
+    const nz = w.Z != null ? (absXY ? w.Z : z + w.Z) : z;
+    const ne = w.E != null ? (absE ? w.E : e + w.E) : e;
+
+    const dx = nx - x, dy = ny - y;
+    const len = Math.hypot(dx, dy);
+    const de = ne - e;
+
+    if (len > 1e-6 && de > 1e-9) {
+      heading = Math.atan2(dy, dx);
+      const volume = de * filamentArea;
+      const width = Math.max(0.05, volume / (len * nominalHl));
+      const pose = [nx, ny, heading];
+      rings.push(ringAt(pose, nz, width / 2, nominalHl));
+    }
+
+    x = nx; y = ny; z = nz; e = ne;
+  }
+
+  return loft(rings);
+}
+
 /** Write an iterator of lines to a file. Streams when the browser allows it. */
 export async function downloadLines(name, lines) {
   if (typeof window !== "undefined" && window.showSaveFilePicker) {
