@@ -649,6 +649,7 @@ export function loadSession() {
       return {
         scripts: [newScript("spoke", DEFAULT_SCRIPT)],
         active: 0,
+        shader: "custom",
       };
     }
     const data = JSON.parse(raw);
@@ -661,15 +662,16 @@ export function loadSession() {
           ok: s.ok === true,
         })),
         active: clampIndex(data.active, data.scripts.length),
+        shader: data.shader === "phong" ? "phong" : "custom",
       };
     }
     if (data && typeof data.script === "string") {
-      return { scripts: [newScript("Script", data.script)], active: 0 };
+      return { scripts: [newScript("Script", data.script)], active: 0, shader: "custom" };
     }
   } catch {
     /* ignore */
   }
-  return { scripts: [newScript("spoke", DEFAULT_SCRIPT)], active: 0 };
+  return { scripts: [newScript("spoke", DEFAULT_SCRIPT)], active: 0, shader: "custom" };
 }
 
 export function saveSession(session) {
@@ -684,6 +686,7 @@ export function saveSession(session) {
           ok: s.ok === true,
         })),
         active: session.active,
+        shader: session.shader === "phong" ? "phong" : "custom",
         saved: Date.now(),
       }),
     );

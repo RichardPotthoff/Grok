@@ -3,7 +3,7 @@
  * cookie-cutter preview, but the mesh is a sweep along an existing path.
  *
  * Shaders: "custom" (original directional) or "phong".
- * Double-click / double-tap the canvas to toggle.
+ * Select via the 3D panel Settings.
  */
 
 import * as M4 from "./m4.js";
@@ -159,7 +159,6 @@ export class PathView {
   _bind() {
     const c = this.canvas;
     c.style.touchAction = "none";
-    let lastTap = 0;
     c.addEventListener("pointerdown", (e) => {
       c.setPointerCapture(e.pointerId);
       this._dragging = true;
@@ -174,17 +173,7 @@ export class PathView {
       this._prev = [e.clientX, e.clientY];
       this.draw();
     });
-    c.addEventListener("pointerup", (e) => {
-      this._dragging = false;
-      const now = Date.now();
-      if (now - lastTap < 350) {
-        this.setShader(this.shader === "custom" ? "phong" : "custom");
-      }
-      lastTap = now;
-    });
-    c.addEventListener("dblclick", () => {
-      this.setShader(this.shader === "custom" ? "phong" : "custom");
-    });
+    c.addEventListener("pointerup", () => { this._dragging = false; });
     c.addEventListener("wheel", (e) => {
       e.preventDefault();
       this.camera.dist *= e.deltaY < 0 ? 0.92 : 1.08;

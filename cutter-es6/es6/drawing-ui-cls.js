@@ -37,13 +37,23 @@ export class LogWidget extends AnyuiWidget {
 
 export class Preview3dWidget extends AnyuiWidget {
   constructor(initialState = {}) {
-    super({ mesh: null, ...initialState });
+    const defaultState = {
+      mesh: null,
+      shader: "custom", // "custom" | "phong"
+    };
+    super({ ...defaultState, ...initialState });
     this._esm = { render: renderPreview3d };
   }
   setMesh(mesh) {
     this.set("mesh", mesh);
     this.save_changes();
     if (this._view) this._view.setMesh(mesh);
+  }
+  setShader(shader) {
+    const name = shader === "phong" ? "phong" : "custom";
+    this.set("shader", name);
+    this.save_changes();
+    if (this._view) this._view.setShader(name);
   }
   static {
     widgetManager.register_class(this);

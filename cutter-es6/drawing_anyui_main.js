@@ -1,7 +1,7 @@
 /**
  * Drawing REPL chrome — icon-rail sidebars.
- * Left: Files (list → editor). Right: Preview / Objects / Log.
- * Right views are multi-select; Preview and Log stack vertically.
+ * Left: Files (list → editor). Right: Preview / 3D / Objects / Log.
+ * Right views are multi-select; they stay closed until selected.
  * Collapsing the right rail gives the script the full remaining width.
  */
 
@@ -69,7 +69,11 @@ function persist() {
     s.text = editorText(i);
     s.name = editors[i].get("name") || s.name;
   });
-  saveSession({ scripts, active });
+  saveSession({
+    scripts,
+    active,
+    shader: preview3d.get("shader") || "custom",
+  });
 }
 
 const title = new Html({ value: `<h1 class="toolbar-title">Arc</h1>` });
@@ -97,6 +101,8 @@ const btnFiles = new Button({ description: "Files", icon: RAIL.files });
 const btnHideLeft = new Button({ description: "Hide left", icon: RAIL.hideLeft });
 const btnPreview = new Button({ description: "Preview", icon: RAIL.preview });
 const btn3d = new Button({ description: "3D", icon: RAIL.preview3d });
+const btn3dSettings = new Button({ description: "Settings" });
+const btn3dClear = new Button({ description: "Clear" });
 const btnObjects = new Button({ description: "Objects", icon: RAIL.objects });
 const btnLog = new Button({ description: "Log", icon: RAIL.log });
 const btnHideRight = new Button({ description: "Hide right", icon: RAIL.hideRight });
@@ -149,6 +155,7 @@ const previewPanel = new VBox({
 const preview3d = new Preview3dWidget({
   id: "drawing-3d",
   mesh: null,
+  shader: session.shader || "custom",
   layout: { ...fill, minHeight: "80px" },
 });
 
@@ -157,10 +164,15 @@ const preview3dPanel = new VBox({
   children: [
     new HBox({
       gap: "6px",
-      children: [new Html({ value: `<span class="panel-label">3D</span>` })],
+      children: [
+        new Html({ value: `<span class="panel-label">3D</span>` }),
+        btn3dSettings,
+        btn3dClear,
+      ],
       layout: {
         display: "flex",
         alignItems: "center",
+        gap: "6px",
         width: "100%",
         flex: "0 0 auto",
         padding: "4px 6px",
@@ -585,13 +597,13 @@ async function runOne(idx, { quiet = false } = {}) {
   const s = scripts[idx];
   if (s) {
     s.ok = false;
-    saveSession({ scripts, active });
+    saveSession({ scripts, active, shader: preview3d.get("shader") || "custom" });
   }
   try {
     await repl.run(src, { scriptId: s && s.id, scriptName: scriptName(idx), quiet });
     if (s) {
       s.ok = true;
-      saveSession({ scripts, active });
+      saveSession({ scripts, active, shader: preview3d.get("shader") || "custom" });
     }
     return true;
   } catch {
@@ -605,11 +617,6 @@ async function runScript() {
   publishObjects();
   publishLog();
   publishStrokes();
-  if (!rightOpen || !rightViews.has("preview")) {
-    rightOpen = true;
-    rightViews.add("preview");
-    applyLayout();
-  }
   if (stage.fit) stage.fit();
 }
 
@@ -947,6 +954,19 @@ function toggleRight(view) {
 
 btnPreview.onClick(() => toggleRight("preview"));
 btn3d.onClick(() => toggleRight("3d"));
+btn3dSettings.onClick(async () => {
+  const current = preview3d.get("shader") || "custom";
+  const asked = await openForm("3D settings", [
+    { key: "shader", label: "Shader (custom/phong)", value: current },
+  ]);
+  if (!asked) return;
+  const shader = String(asked.shader || "custom").toLowerCase() === "phong" ? "phong" : "custom";
+  preview3d.setShader(shader);
+  persist();
+});
+btn3dClear.onClick(() => {
+  preview3d.setMesh(null);
+});
 btnObjects.onClick(() => toggleRight("objects"));
 btnLog.onClick(() => toggleRight("log"));
 btnHideRight.onClick(() => {
@@ -1040,9 +1060,6 @@ async function boot() {
     applyLayout,
     show3d(mesh) {
       preview3d.setMesh(mesh);
-      rightOpen = true;
-      rightViews.add("3d");
-      applyLayout();
     },
     form(title, fields) {
       return openForm(title, fields);
