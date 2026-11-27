@@ -1,16 +1,16 @@
 /**
- * Small orbit viewer for a toolpath tube. Same lighting idea as the
- * cookie-cutter preview, but the mesh is a sweep along an existing path.
+ * Small orbit viewer for a toolpath tube.
  *
- * Shaders: "custom" (original directional) or "phong".
- * Select via the 3D panel Settings.
+ * Shaders: "phong" (default) or "flat" (directional / axis-colored normals).
+ * Optional 200×200 build plate at z=0 with a 10 mm grid. The plate is not
+ * included in the camera fit and is transparent when viewed from below.
  */
 
 import * as M4 from "./m4.js";
 
 const DEG = Math.PI / 180;
 
-const VS_CUSTOM = `
+const VS_FLAT = `
 attribute vec3 a_position;
 attribute vec3 a_normal;
 uniform mat4 u_matrix;
@@ -33,7 +33,7 @@ void main() {
 }
 `;
 
-const FS_CUSTOM = `
+const FS_FLAT = `
 precision mediump float;
 varying vec4 v_color;
 void main() { gl_FragColor = v_color; }
@@ -62,7 +62,6 @@ void main() {
   vec3 N = normalize(v_normal);
   vec3 V = normalize(u_viewPos - v_pos);
 
-  // multi-axis diffuse (same idea as the custom shader) so every face gets some light
   vec3 diff = vec3(0.0);
   diff += max(N.x, 0.0) * vec3(0.55, 0.48, 0.38);
   diff += max(-N.x, 0.0) * vec3(0.25, 0.38, 0.36);
@@ -71,7 +70,6 @@ void main() {
   diff += max(N.z, 0.0) * vec3(0.38, 0.46, 0.52);
   diff += max(-N.z, 0.0) * vec3(0.48, 0.44, 0.28);
 
-  // specular from a light that is always somewhat above and toward the camera
   vec3 L = normalize(vec3(0.3, 0.4, 0.8) + 0.5 * V);
   vec3 R = reflect(-L, N);
   float spec = pow(max(dot(R, V), 0.0), 24.0);
@@ -82,17 +80,38 @@ void main() {
 }
 `;
 
+// Simple colored lines for the build plate (no lighting).
+const VS_LINE = `
+attribute vec3 a_position;
+attribute vec3 a_color;
+uniform mat4 u_matrix;
+varying vec3 v_color;
+void main() {
+  gl_Position = u_matrix * vec4(a_position, 1.0);
+  v_color = a_color;
+}
+`;
+
+const FS_LINE = `
+precision mediump float;
+varying vec3 v_color;
+uniform float u_alpha;
+void main() { gl_FragColor = vec4(v_color, u_alpha); }
+`;
+
 export class PathView {
   constructor(canvas) {
     this.canvas = canvas;
     this.gl = canvas.getContext("webgl", { antialias: true, alpha: false });
     this.camera = { fov: 30 * DEG, target: [0, 0, 0], azim: 35 * DEG, elev: 28 * DEG, dist: 80 };
     this.mesh = null;
-    this.shader = "custom";
+    this.shader = "phong";
+    this.showPlate = true;
     this._dragging = false;
     this._prev = [0, 0];
     this._pinch = 0;
     this._progs = {};
+    this._plate = null;
     if (!this.gl) return;
     this._init();
     this._bind();
@@ -114,12 +133,17 @@ export class PathView {
   }
 
   setShader(name) {
-    if (name === this.shader) return;
-    this.shader = name === "phong" ? "phong" : "custom";
+    this.shader = name === "flat" ? "flat" : "phong";
+    this.draw();
+  }
+
+  setShowPlate(on) {
+    this.showPlate = !!on;
     this.draw();
   }
 
   _fit() {
+    // Fit to the path mesh only — the build plate is ignored.
     const v = this.mesh.vertices;
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -139,10 +163,15 @@ export class PathView {
 
   _init() {
     const gl = this.gl;
-    this._progs.custom = this._makeProg(VS_CUSTOM, FS_CUSTOM);
+    this._progs.flat = this._makeProg(VS_FLAT, FS_FLAT);
     this._progs.phong = this._makeProg(VS_PHONG, FS_PHONG);
+    this._progs.line = this._makeProg(VS_LINE, FS_LINE);
     this.vbo = gl.createBuffer();
     this.ibo = gl.createBuffer();
+    this._plate = buildPlate();
+    this.plateVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.plateVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, this._plate.vertices, gl.STATIC_DRAW);
   }
 
   _makeProg(vsSrc, fsSrc) {
@@ -211,56 +240,80 @@ export class PathView {
     gl.viewport(0, 0, w, h);
     gl.clearColor(0.086, 0.082, 0.075, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    if (!this.mesh) return;
     gl.enable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
-
-    const prog = this._progs[this.shader] || this._progs.custom;
-    gl.useProgram(prog);
-    const pos = gl.getAttribLocation(prog, "a_position");
-    const nrm = gl.getAttribLocation(prog, "a_normal");
-    const mat = gl.getUniformLocation(prog, "u_matrix");
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-    gl.enableVertexAttribArray(pos);
-    gl.vertexAttribPointer(pos, 3, gl.FLOAT, false, 24, 0);
-    gl.enableVertexAttribArray(nrm);
-    gl.vertexAttribPointer(nrm, 3, gl.FLOAT, false, 24, 12);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
 
     const asp = Math.max(rect.width, 1) / Math.max(rect.height, 1);
     const proj = M4.persp(this.camera.fov, asp, Math.max(0.5, this.camera.dist / 50), this.camera.dist * 6);
     const view = M4.camMat(this.camera.target, this.camera.azim, this.camera.elev, this.camera.dist);
     const mvp = M4.mMul(proj, view);
-    gl.uniformMatrix4fv(mat, false, new Float32Array(mvp));
 
-    if (this.shader === "phong") {
-      const nLoc = gl.getUniformLocation(prog, "u_normalMatrix");
-      if (nLoc) gl.uniformMatrix3fv(nLoc, false, new Float32Array([
-        1, 0, 0,
-        0, 1, 0,
-        0, 0, 1,
-      ]));
-      const viewPos = gl.getUniformLocation(prog, "u_viewPos");
-      if (viewPos) {
-        const az = this.camera.azim, el = this.camera.elev, d = this.camera.dist;
-        const cx = this.camera.target[0] + d * Math.cos(el) * Math.sin(az);
-        const cy = this.camera.target[1] + d * Math.cos(el) * Math.cos(az);
-        const cz = this.camera.target[2] + d * Math.sin(el);
-        gl.uniform3f(viewPos, cx, cy, cz);
+    // Path mesh
+    if (this.mesh) {
+      const prog = this._progs[this.shader] || this._progs.phong;
+      gl.useProgram(prog);
+      const pos = gl.getAttribLocation(prog, "a_position");
+      const nrm = gl.getAttribLocation(prog, "a_normal");
+      const mat = gl.getUniformLocation(prog, "u_matrix");
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+      gl.enableVertexAttribArray(pos);
+      gl.vertexAttribPointer(pos, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(nrm);
+      gl.vertexAttribPointer(nrm, 3, gl.FLOAT, false, 24, 12);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
+      gl.uniformMatrix4fv(mat, false, new Float32Array(mvp));
+
+      if (this.shader === "phong") {
+        const nLoc = gl.getUniformLocation(prog, "u_normalMatrix");
+        if (nLoc) gl.uniformMatrix3fv(nLoc, false, new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]));
+        const viewPos = gl.getUniformLocation(prog, "u_viewPos");
+        if (viewPos) {
+          const az = this.camera.azim, el = this.camera.elev, d = this.camera.dist;
+          const cx = this.camera.target[0] + d * Math.cos(el) * Math.sin(az);
+          const cy = this.camera.target[1] + d * Math.cos(el) * Math.cos(az);
+          const cz = this.camera.target[2] + d * Math.sin(el);
+          gl.uniform3f(viewPos, cx, cy, cz);
+        }
+      }
+
+      const n = this.mesh.indices.length;
+      const type = n > 65535 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+      if (type === gl.UNSIGNED_INT && !gl.getExtension("OES_element_index_uint")) {
+        gl.drawElements(gl.TRIANGLES, Math.min(n, 65535), gl.UNSIGNED_SHORT, 0);
+      } else {
+        if (type === gl.UNSIGNED_SHORT && this.mesh.indices instanceof Uint32Array) {
+          gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(this.mesh.indices), gl.STATIC_DRAW);
+        }
+        gl.drawElements(gl.TRIANGLES, n, type, 0);
       }
     }
 
-    const n = this.mesh.indices.length;
-    const type = n > 65535 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
-    if (type === gl.UNSIGNED_INT && !gl.getExtension("OES_element_index_uint")) {
-      gl.drawElements(gl.TRIANGLES, Math.min(n, 65535), gl.UNSIGNED_SHORT, 0);
-      return;
+    // Build plate (lines). Transparent from below.
+    if (this.showPlate && this._plate) {
+      const el = this.camera.elev;
+      const fromBelow = el < -0.05;
+      const prog = this._progs.line;
+      gl.useProgram(prog);
+      const pos = gl.getAttribLocation(prog, "a_position");
+      const col = gl.getAttribLocation(prog, "a_color");
+      const mat = gl.getUniformLocation(prog, "u_matrix");
+      const alpha = gl.getUniformLocation(prog, "u_alpha");
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.plateVbo);
+      gl.enableVertexAttribArray(pos);
+      gl.vertexAttribPointer(pos, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(col);
+      gl.vertexAttribPointer(col, 3, gl.FLOAT, false, 24, 12);
+      gl.uniformMatrix4fv(mat, false, new Float32Array(mvp));
+      gl.uniform1f(alpha, fromBelow ? 0.12 : 0.85);
+
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.lineWidth(1);
+      gl.drawArrays(gl.LINES, 0, this._plate.count);
+      gl.disable(gl.BLEND);
     }
-    if (type === gl.UNSIGNED_SHORT && this.mesh.indices instanceof Uint32Array) {
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(this.mesh.indices), gl.STATIC_DRAW);
-    }
-    gl.drawElements(gl.TRIANGLES, n, type, 0);
   }
 
   destroy() {
@@ -273,6 +326,29 @@ function compile(gl, type, src) {
   gl.shaderSource(sh, src);
   gl.compileShader(sh);
   return sh;
+}
+
+/** 200×200 plate at z=0, 10 mm grid, thicker axes at 0. Origin at corner. */
+function buildPlate() {
+  const size = 200;
+  const step = 10;
+  const verts = [];
+  const push = (x, y, z, r, g, b) => {
+    verts.push(x, y, z, r, g, b);
+  };
+  // grid lines
+  for (let i = 0; i <= size; i += step) {
+    const axis = i === 0;
+    const c = axis ? [0.85, 0.55, 0.35] : [0.35, 0.32, 0.28];
+    push(i, 0, 0, ...c);
+    push(i, size, 0, ...c);
+    push(0, i, 0, ...c);
+    push(size, i, 0, ...c);
+  }
+  return {
+    vertices: new Float32Array(verts),
+    count: verts.length / 6,
+  };
 }
 
 export function renderPreview3d({ model, el }) {
@@ -295,6 +371,9 @@ export function renderPreview3d({ model, el }) {
   model.on("change:mesh", () => view.setMesh(model.get("mesh")));
   const shader = model.get("shader");
   if (shader) view.setShader(shader);
-  model.on("change:shader", () => view.setShader(model.get("shader") || "custom"));
+  model.on("change:shader", () => view.setShader(model.get("shader") || "phong"));
+  const plate = model.get("showPlate");
+  if (plate != null) view.setShowPlate(plate);
+  model.on("change:showPlate", () => view.setShowPlate(model.get("showPlate") !== false));
   requestAnimationFrame(() => view.draw());
 }

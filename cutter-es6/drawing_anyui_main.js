@@ -72,7 +72,8 @@ function persist() {
   saveSession({
     scripts,
     active,
-    shader: preview3d.get("shader") || "custom",
+    shader: preview3d.get("shader") || "phong",
+    showPlate: preview3d.get("showPlate") !== false,
   });
 }
 
@@ -155,7 +156,8 @@ const previewPanel = new VBox({
 const preview3d = new Preview3dWidget({
   id: "drawing-3d",
   mesh: null,
-  shader: session.shader || "custom",
+  shader: session.shader === "flat" ? "flat" : "phong",
+  showPlate: session.showPlate !== false,
   layout: { ...fill, minHeight: "80px" },
 });
 
@@ -597,13 +599,13 @@ async function runOne(idx, { quiet = false } = {}) {
   const s = scripts[idx];
   if (s) {
     s.ok = false;
-    saveSession({ scripts, active, shader: preview3d.get("shader") || "custom" });
+    saveSession({ scripts, active, shader: preview3d.get("shader") || "phong", showPlate: preview3d.get("showPlate") !== false });
   }
   try {
     await repl.run(src, { scriptId: s && s.id, scriptName: scriptName(idx), quiet });
     if (s) {
       s.ok = true;
-      saveSession({ scripts, active, shader: preview3d.get("shader") || "custom" });
+      saveSession({ scripts, active, shader: preview3d.get("shader") || "phong", showPlate: preview3d.get("showPlate") !== false });
     }
     return true;
   } catch {
@@ -955,15 +957,73 @@ function toggleRight(view) {
 btnPreview.onClick(() => toggleRight("preview"));
 btn3d.onClick(() => toggleRight("3d"));
 btn3dSettings.onClick(async () => {
-  const current = preview3d.get("shader") || "custom";
-  const asked = await openForm("3D settings", [
-    { key: "shader", label: "Shader (custom/phong)", value: current },
-  ]);
+  const current = preview3d.get("shader") || "phong";
+  const plate = preview3d.get("showPlate") !== false;
+  const asked = await openForm3d({ shader: current, showPlate: plate });
   if (!asked) return;
-  const shader = String(asked.shader || "custom").toLowerCase() === "phong" ? "phong" : "custom";
-  preview3d.setShader(shader);
+  preview3d.setShader(asked.shader);
+  preview3d.setShowPlate(asked.showPlate);
   persist();
 });
+
+function openForm3d(current) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:50;";
+    const card = document.createElement("form");
+    card.style.cssText = "background:#f7f3ea;padding:16px;border-radius:8px;min-width:260px;max-width:90vw;display:flex;flex-direction:column;gap:10px;";
+    const h = document.createElement("div");
+    h.textContent = "3D settings";
+    h.style.fontWeight = "600";
+    card.append(h);
+
+    const shaderRow = document.createElement("label");
+    shaderRow.style.cssText = "display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:14px;";
+    shaderRow.append(document.createTextNode("Shader"));
+    const sel = document.createElement("select");
+    sel.style.width = "8rem";
+    for (const opt of [["phong", "Phong"], ["flat", "Flat"]]) {
+      const o = document.createElement("option");
+      o.value = opt[0];
+      o.textContent = opt[1];
+      if (opt[0] === current.shader) o.selected = true;
+      sel.append(o);
+    }
+    shaderRow.append(sel);
+    card.append(shaderRow);
+
+    const plateRow = document.createElement("label");
+    plateRow.style.cssText = "display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:14px;";
+    plateRow.append(document.createTextNode("Show build plate"));
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = current.showPlate !== false;
+    plateRow.append(chk);
+    card.append(plateRow);
+
+    const buttons = document.createElement("div");
+    buttons.style.cssText = "display:flex;gap:8px;justify-content:flex-end;";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Cancel";
+    const ok = document.createElement("button");
+    ok.type = "submit";
+    ok.textContent = "OK";
+    buttons.append(cancel, ok);
+    card.append(buttons);
+    overlay.append(card);
+    document.body.append(overlay);
+    const close = (value) => {
+      overlay.remove();
+      resolve(value);
+    };
+    cancel.onclick = () => close(null);
+    card.onsubmit = (e) => {
+      e.preventDefault();
+      close({ shader: sel.value, showPlate: chk.checked });
+    };
+  });
+}
 btn3dClear.onClick(() => {
   preview3d.setMesh(null);
 });

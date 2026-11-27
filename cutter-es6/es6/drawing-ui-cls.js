@@ -39,7 +39,8 @@ export class Preview3dWidget extends AnyuiWidget {
   constructor(initialState = {}) {
     const defaultState = {
       mesh: null,
-      shader: "custom", // "custom" | "phong"
+      shader: "phong", // "phong" | "flat"
+      showPlate: true,
     };
     super({ ...defaultState, ...initialState });
     this._esm = { render: renderPreview3d };
@@ -50,10 +51,15 @@ export class Preview3dWidget extends AnyuiWidget {
     if (this._view) this._view.setMesh(mesh);
   }
   setShader(shader) {
-    const name = shader === "phong" ? "phong" : "custom";
+    const name = shader === "flat" ? "flat" : "phong";
     this.set("shader", name);
     this.save_changes();
     if (this._view) this._view.setShader(name);
+  }
+  setShowPlate(on) {
+    this.set("showPlate", !!on);
+    this.save_changes();
+    if (this._view) this._view.setShowPlate(!!on);
   }
   static {
     widgetManager.register_class(this);
