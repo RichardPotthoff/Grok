@@ -306,16 +306,17 @@ function loft(rings) {
 }
 
 /**
- * Build a preview mesh from G-code text alone.
+ * Build a preview mesh from a G-code stream.
+ * `source` may be a string, an async iterable of lines, or a File/Blob.
+ * Lines are processed one at a time; the whole file is never buffered.
  * Infers bead width from extruded filament volume, path length, and a nominal layer height.
- * Travels (no E increase) are skipped. Absolute positioning (G90 / M82) is assumed unless overridden.
+ * Travels (no E increase) are skipped.
  * Returns the same { vertices, indices } shape as tubeMesh.
  */
-export function gcodeToMesh(text, printer = {}) {
+export async function gcodeToMesh(source, printer = {}) {
   const p = printerDefaults(printer);
   const filamentArea = FILAMENT_AREA(p.filament || 1.75);
   const nominalHl = p.layer || 0.2;
-  const lines = String(text || "").split(/\r?\n/);
 
   let absXY = true;
   let absE = true;
@@ -331,8 +332,8 @@ export function gcodeToMesh(text, printer = {}) {
     return out;
   };
 
-  for (const raw of lines) {
-    const line = raw.replace(/;.*$/, "").trim();
+  for await (const raw of linesOf(source)) {
+    const line = String(raw).replace(/;.*$/, "").trim();
     if (!line) continue;
     const w = parseWords(line);
     const cmd = (line.match(/^[GM]\d+/i) || [""])[0].toUpperCase();
@@ -371,6 +372,38 @@ export function gcodeToMesh(text, printer = {}) {
   }
 
   return loft(rings);
+}
+
+/** Async iterable of lines from a string, File/Blob, or existing async iterable. */
+async function* linesOf(source) {
+  if (source == null) return;
+  if (typeof source === "string") {
+    for (const line of source.split(/\r?\n/)) yield line;
+    return;
+  }
+  if (typeof source[Symbol.asyncIterator] === "function") {
+    yield* source;
+    return;
+  }
+  // File / Blob
+  if (typeof source.stream === "function") {
+    const reader = source.stream().getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).replace(/\r$/, "");
+        buf = buf.slice(nl + 1);
+        yield line;
+      }
+    }
+    buf += decoder.decode();
+    if (buf) yield buf.replace(/\r$/, "");
+  }
 }
 
 /** Write an iterator of lines to a file. Streams when the browser allows it. */

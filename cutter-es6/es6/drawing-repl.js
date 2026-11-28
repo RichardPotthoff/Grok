@@ -154,7 +154,7 @@ export const API_HELP = [
   "paint(b, {stroke, width, fill})  restyle; width 0 is a move",
   "show(b, {at, heading, stroke, width, fill, name})  page. call again to add",
   "show3D(b, printer?)  3D tube of the same path",
-  "showGcode(text, printer?)  3D preview from G-code text (width inferred from E)",
+  "showGcode(source, printer?)  3D preview from G-code stream/File/text (width from E)",
   "size(w, h)          Fit window in world units. omit to fit the path",
   "line(from, to, extra?)     turn-line-turn",
   "biarc(from, to, p=1, extra?)  G1 biarc",
@@ -456,9 +456,9 @@ export class DrawingRepl {
         if (hook) hook(mesh);
         return mesh;
       },
-      showGcode(text, printer) {
+      async showGcode(source, printer) {
         if (self._quiet) return null;
-        const mesh = gcodeToMesh(String(text || ""), printer);
+        const mesh = await gcodeToMesh(source, printer);
         const hook = typeof window !== "undefined" && window.drawingRepl && window.drawingRepl.show3d;
         if (hook) hook(mesh);
         return mesh;

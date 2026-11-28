@@ -104,6 +104,7 @@ const btnPreview = new Button({ description: "Preview", icon: RAIL.preview });
 const btn3d = new Button({ description: "3D", icon: RAIL.preview3d });
 const btn3dSettings = new Button({ description: "Settings" });
 const btn3dClear = new Button({ description: "Clear" });
+const btn3dUpload = new Button({ description: "G-code" });
 const btnObjects = new Button({ description: "Objects", icon: RAIL.objects });
 const btnLog = new Button({ description: "Log", icon: RAIL.log });
 const btnHideRight = new Button({ description: "Hide right", icon: RAIL.hideRight });
@@ -169,6 +170,7 @@ const preview3dPanel = new VBox({
       children: [
         new Html({ value: `<span class="panel-label">3D</span>` }),
         btn3dSettings,
+        btn3dUpload,
         btn3dClear,
       ],
       layout: {
@@ -1024,6 +1026,23 @@ function openForm3d(current) {
     };
   });
 }
+btn3dUpload.onClick(() => {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".gcode,.gco,.nc,text/plain";
+  input.onchange = async () => {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    try {
+      await repl.api().showGcode(file);
+      repl.note("gcode preview " + file.name);
+    } catch (err) {
+      repl.note("err gcode " + (err && err.message ? err.message : String(err)));
+    }
+    publishLog();
+  };
+  input.click();
+});
 btn3dClear.onClick(() => {
   preview3d.setMesh(null);
 });
