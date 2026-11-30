@@ -93,14 +93,16 @@ function* arcSamples(pose, s, da, extra, p, state) {
   const travel = len < 1e-9 || (extra && extra.width === 0);
   const width = extra && extra.width != null ? extra.width : p.width || p.nozzle;
   const hl = extra && extra.hl != null ? extra.hl : p.layer || 0.2;
-  const z = extra && extra.z != null ? extra.z : (p.z0 ?? p.layer ?? 0.2) + (p.pitch || 0) * (state.s + len);
+  // Δz is relative; absolute z on the extra is still accepted for older scripts.
+  const dz = extra && extra.dz != null ? extra.dz : 0;
+  const zAbs = extra && extra.z != null ? extra.z : null;
+  const z = zAbs != null ? zAbs : (state.z + dz);
   const seg = p.seg || 1;
   const tol = p.tol || 0.05;
   let n = 1;
   if (!travel && Math.abs(da) > 1e-9 && len > 1e-9) {
     const nLen = Math.max(1, Math.ceil(len / seg));
     const r = Math.abs(s / da);
-    // max angular step so sagitta ≈ r*(1-cos(α/2)) < tol
     const maxAlpha = r > 1e-6 ? Math.min(Math.PI / 8, 2 * Math.sqrt(Math.max(0, 2 * tol / r))) : Math.PI / 8;
     const nAng = Math.max(1, Math.ceil(Math.abs(da) / maxAlpha));
     n = Math.max(nLen, nAng);
@@ -113,6 +115,7 @@ function* arcSamples(pose, s, da, extra, p, state) {
     stepPose(pose, ds, dda);
     state.s += Math.abs(ds);
     if (!travel) state.e += Math.abs(ds) * ePer;
+    state.z = z;
     yield {
       x: pose[0],
       y: pose[1],
@@ -131,7 +134,7 @@ export function* gcodeLines(block, printer = {}) {
   const p = printerDefaults(printer);
   yield startText(p);
   const pose = [0, 0, 0];
-  const state = { s: 0, e: 0 };
+  const state = { s: 0, e: 0, z: p.z0 ?? p.layer ?? 0.2 };
   let prevTravel = true;
   let prevZ = null;
   for (const [s, da, extra] of block.arcs()) {
@@ -182,7 +185,7 @@ export function gcodeStats(block, printer = {}) {
 export function tubeMesh(block, printer = {}) {
   const p = printerDefaults(printer);
   const pose = [0, 0, 0];
-  const state = { s: 0, e: 0 };
+  const state = { s: 0, e: 0, z: p.z0 ?? p.layer ?? 0.2 };
   const rings = [];
   const z0 = p.z0 ?? p.layer ?? 0.2;
   const w0 = (p.width || p.nozzle || 0.4) / 2;

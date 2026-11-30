@@ -21,27 +21,32 @@ export function sinc(x) {
   return Math.abs(x) < 1e-12 ? 1 : Math.sin(x) / x;
 }
 
-export const IFACE0 = { dx: 0, dy: 0, dtheta: 0 };
+export const IFACE0 = { dx: 0, dy: 0, dtheta: 0, dz: 0 };
 
 let nextId = 1;
 function uid(prefix = "b") {
   return `${prefix}_${nextId++}`;
 }
 
-/** Read a pose as [x, y, θ]. Accepts an array, a typed array, or {dx,dy,dtheta}. */
+/** Read a pose as [x, y, θ, z]. Accepts an array, a typed array, or {dx,dy,dtheta,dz}. */
 export function pose3(p) {
-  if (p == null) return [0, 0, 0];
+  if (p == null) return [0, 0, 0, 0];
   if (typeof p.length === "number" && p.length >= 3 && typeof p[0] === "number") {
-    return [p[0], p[1], p[2]];
+    return [p[0], p[1], p[2], p[3] || 0];
   }
-  return [p.dx ?? p.x ?? 0, p.dy ?? p.y ?? 0, p.dtheta ?? p.heading ?? p.h ?? 0];
+  return [
+    p.dx ?? p.x ?? 0,
+    p.dy ?? p.y ?? 0,
+    p.dtheta ?? p.heading ?? p.h ?? 0,
+    p.dz ?? p.z ?? 0,
+  ];
 }
 
 /**
  * Pose step of one arc starting at the origin, heading 0.
- * Δθ is radians.
+ * Δθ is radians. dz is the relative height change (default 0).
  */
-export function arcIface(s, dtheta) {
+export function arcIface(s, dtheta, dz = 0) {
   const ang = Number(dtheta) || 0;
   const half = ang / 2;
   const chord = Number(s) * sinc(half);
@@ -49,10 +54,11 @@ export function arcIface(s, dtheta) {
     dx: chord * Math.cos(half),
     dy: chord * Math.sin(half),
     dtheta: ang,
+    dz: Number(dz) || 0,
   };
 }
 
-/** Compose A then B, both in A's incoming frame. */
+/** Compose A then B, both in A's incoming frame. Z deltas add. */
 export function composeIface(A, B) {
   const a = pose3(A);
   const b = pose3(B);
@@ -62,6 +68,7 @@ export function composeIface(A, B) {
     dx: a[0] + c * b[0] - s * b[1],
     dy: a[1] + s * b[0] + c * b[1],
     dtheta: a[2] + b[2],
+    dz: a[3] + b[3],
   };
 }
 
@@ -317,7 +324,7 @@ export class Block {
     return value;
   }
 
-  /** @returns {[number, number, number]} [dx, dy, Δθ] in radians */
+  /** @returns {[number, number, number, number]} [dx, dy, Δθ, Δz] in radians / mm */
   interface(ctx = {}) {
     const o = this._remember("i", ctx, (c) => this.computeInterface(c));
     return pose3(o);
@@ -563,7 +570,7 @@ export class Block {
   describe() {
     const I = pose3(this.interface());
     const nm = this.name ? ` ${this.name}` : "";
-    return `${this.type}${nm}  Δ=(${fmt(I[0])}, ${fmt(I[1])})  Δθ=${fmt(I[2])}  L=${fmt(this.length())}`;
+    return `${this.type}${nm}  Δ=(${fmt(I[0])}, ${fmt(I[1])}, ${fmt(I[3])})  Δθ=${fmt(I[2])}  L=${fmt(this.length())}`;
   }
 }
 
@@ -643,7 +650,9 @@ export class Arc extends Block {
 
   computeInterface(ctx) {
     const row = emitArc(this.s, this.dtheta, ctx);
-    return arcIface(row.s, row.dtheta);
+    const paint = this.paintObject(ctx.paint);
+    const dz = paint && paint.dz != null ? paint.dz : 0;
+    return arcIface(row.s, row.dtheta, dz);
   }
 
   computeLength(ctx) {
@@ -1160,6 +1169,10 @@ function ownPaint(fields) {
   }
   if (fields.hl != null) {
     out.hl = Number(fields.hl);
+    any = true;
+  }
+  if (fields.dz != null) {
+    out.dz = Number(fields.dz);
     any = true;
   }
   if (fields.z != null) {
