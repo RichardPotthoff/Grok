@@ -1,10 +1,11 @@
 /**
  * SpokeMesh — alternating ATA spokes between an outer and an inner outline.
  *
- * Outer and inner have independent pitches. The step size already
- * cancels m, so one layer (n spokes) walks about one outline length
- * and the default pitch is hl / L. An optional seam angle `sa` adds a
- * small lengthwise drift per layer so the spoke seam walks around.
+ * Outer and inner rise at the same rate per turn. m turns complete
+ * one pattern and rise by hl, so z = (parameter / L) * (hl / m).
+ * Z follows the parameter, not the emitted length, so the spoke gaps
+ * do not change the pitch. An optional seam angle `sa` adds a small
+ * lengthwise drift per layer so the spoke seam walks around.
  *
  * Poses are reused; composeInto writes into caller-supplied arrays.
  */
@@ -28,8 +29,8 @@ export class SpokeMesh extends Block {
    * @param {number} [opts.gfo]         outer gap factor
    * @param {number} [opts.gfi]         inner gap factor
    * @param {number} [opts.sa]          seam drift angle (radians) per layer
-   * @param {number} [opts.pitchO]      outer Z per mm (default hl / (m*Lo))
-   * @param {number} [opts.pitchI]      inner Z per mm (default hl / (m*Li))
+   * @param {number} [opts.pitchO]      unused; z is turns-based
+   * @param {number} [opts.pitchI]      unused; z is turns-based
    * @param {number} [opts.wo]          outer bead width
    * @param {number} [opts.wi]          inner bead width
    */
@@ -66,11 +67,12 @@ export class SpokeMesh extends Block {
     const Li = this.iline.length(ctx);
     if (!(Lo > 0) || !(Li > 0)) return;
 
-    // One pattern is m turns, but the step dlo already spans Lo/n
-    // (the m cancels). So one layer (n spokes) walks about Lo, and
-    // the pitch that reaches hl per layer is hl/Lo, not hl/(m*Lo).
-    const pitchO = this.pitchO != null ? this.pitchO : this.hl / Lo;
-    const pitchI = this.pitchI != null ? this.pitchI : this.hl / Li;
+    // Same height per turn on both outlines. m turns complete one
+    // pattern and rise by hl, so z = (parameter / L) * (hl / m).
+    // Using emitted length instead made the hub (more gaps relative
+    // to its length) fall behind the rim.
+    const zPerTurn = this.hl / this.m;
+    const zOf = (s, L) => (s / L) * zPerTurn;
     const go = this.rfo * this.gfo;
     const gi = this.rfi * this.gfi;
     const tansa = Math.tan(this.sa);
@@ -86,40 +88,50 @@ export class SpokeMesh extends Block {
     let lo1 = dlo * 0.5 - go;
     let zO = this.ostart[3] || 0;
     let zI = this.istart[3] || 0;
-    zO = yield* this._outline(this.oline, lo, lo1, pitchO, this.wo, extra, result, ctx, zO);
+    zO = yield* this._outline(this.oline, lo, lo1, zOf, Lo, this.wo, extra, result, ctx, zO);
     lo = lo1;
 
     let li = dli * 2 + gi;
+    zI = zOf(li, Li);
 
     for (let i = 0; i < this.n * nl && zO < this.H + this.hl; i++) {
+      zO = zOf(lo, Lo);
+      zI = zOf(li, Li);
       this._poseAt(this.oline, this.ostart, lo, zO, this._opose, ctx);
       this._poseAt(this.iline, this.istart, li, zI, this._ipose, ctx);
       yield* this._spoke(this._opose, this._ipose, this.rfo, -this.rfi, this.wo, this.wi, extra, result, ctx);
-      zI = this._ipose[3];
 
       const li1 = li + dli - 2 * gi;
-      zI = yield* this._outline(this.iline, li, li1, pitchI, this.wi, extra, result, ctx, zI);
+      zI = yield* this._outline(this.iline, li, li1, zOf, Li, this.wi, extra, result, ctx, zI);
       li = li1;
 
       lo += (this.m - 1) * dlo + 2 * go;
+      zO = zOf(lo, Lo);
+      zI = zOf(li, Li);
       this._poseAt(this.oline, this.ostart, lo, zO, this._opose, ctx);
       this._poseAt(this.iline, this.istart, li, zI, this._ipose, ctx);
       yield* this._spoke(this._ipose, this._opose, -this.rfi, this.rfo, this.wi, this.wo, extra, result, ctx);
-      zO = this._opose[3];
 
       const lo2 = lo + dlo - 2 * go;
-      zO = yield* this._outline(this.oline, lo, lo2, pitchO, this.wo, extra, result, ctx, zO);
+      zO = yield* this._outline(this.oline, lo, lo2, zOf, Lo, this.wo, extra, result, ctx, zO);
       lo = lo2;
       li += (this.m - 1) * dli + 2 * gi;
     }
   }
 
-  *_outline(outline, a, b, pitch, width, extra, result, ctx, z0) {
-    if (!(b > a)) return z0 || 0;
-    let z = z0 || 0;
+  /**
+   * Emit an outline window. Z comes from the parameter position
+   * (same height per turn), not from the emitted length, so gaps
+   * do not change the pitch.
+   */
+  *_outline(outline, a, b, zOf, L, width, extra, result, ctx, z0) {
+    if (!(b > a)) return zOf(a, L);
+    let z = z0;
+    let s = a;
     for (const arc of new Slice(outline, a, b).arcs(ctx)) {
       const len = arc[0];
-      const z1 = Math.min(z + pitch * len, this.H);
+      s += len;
+      const z1 = Math.min(zOf(s, L), this.H);
       extra.width = width;
       extra.dw = 0;
       extra.hl = this.hl;
