@@ -26,6 +26,7 @@ import {
 } from "./blocks.js";
 import { asPose, ata, ataArcs, biarc, line } from "./connector.js";
 import { SpokeMesh } from "./spoke-mesh.js";
+import { arrange as arrangeParts, place as placePart, plateCenter as plateCenterOf } from "./place.js";
 import { siteGet, siteHas, siteList } from "./site.js";
 import { downloadLines, gcodeLines, gcodeStats, printerDefaults, tubeMesh, gcodeToMesh } from "./gcode.js";
 
@@ -123,16 +124,67 @@ show(c.path, { at: c.at, name: "bound", stroke: "muted" });
 print("nearest", nearest(roundSq, 8, 6));
 `;
 
+export const HELIX_DUCK_SCRIPT = `// Duck outline as a helix. Bottom ramps up, top tapers at H.
+const duckData = [
+  [94 / 6, 94 * deg], [5, -90 * deg], [5, 20 * deg], [3, 170 * deg],
+  [2, -20 * deg], [3, -90 * deg], [15, 220 * deg], [5.4, -135 * deg],
+  [13.297, 25 * deg], [3, -80 * deg], [4, 160 * deg],
+];
+const duck = seq(...duckData.map((s) => seg(...s)));
+duck.items.push(biarc(duck.interface(), [0, 0, 0]));
+const duck3D = helix(duck, { hl: 0.2, H: 10, ew_bottom: 1.0, ew_top: 0.5 });
+show(duck);
+show3D(duck3D);
+`;
+
+export const SPOKE_CAM_SCRIPT = `// Cam outlines woven into a spoke mesh.
+const oo = Infinity;
+class Cam extends Block {
+  constructor(r1, r2, r3, r4, e, rh, d = 0, wo = 0.5, wh = 0.1) {
+    super();
+    this.ostart = [0, -r1 + wo / 2, 0, 0];
+    this.oline = offset(seq(
+      ata([0, 0, 0], [0, 2 * r1 + e, Math.PI], r1, r2, r3, { width: wo }),
+      ata([0, 2 * r1 + e, Math.PI], [0, 0, 0], r2, r1, r4, { width: wo }),
+    ), wo / 2);
+    this.istart = [0, -rh - wh / 2, 0, 0];
+    this.wo = wo;
+    this.wi = wh;
+    const hh = ata([0, 0, 0], [0, 2 * rh - d, Math.PI], rh, oo, 0, { width: wh });
+    this.iline = offset(seq(hh, reverse(hh)), -wh / 2);
+  }
+}
+const cam = new Cam(10, 5, 30, -30, 5, 2.5, 0.5, 1.0, 0.5);
+const mesh = spokeMesh({
+  ostart: cam.ostart,
+  oline: cam.oline,
+  istart: cam.istart,
+  iline: cam.iline,
+  H: 10,
+  hl: 0.2,
+  n: 17,
+  m: 5,
+  rfo: 1,
+  rfi: 0.5,
+  sa: 45 * deg,
+  wo: cam.wo,
+  wi: cam.wi,
+});
+show3D(mesh);
+`;
+
 export const EXAMPLES = {
   "Examples/spoke": DEFAULT_SCRIPT,
   "Examples/star6": STAR6_SCRIPT,
   "Examples/slice": SLICE_SCRIPT,
   "Examples/print": PRINT_SCRIPT,
   "Examples/geom": GEOM_SCRIPT,
+  "Examples/helixDuck": HELIX_DUCK_SCRIPT,
+  "Examples/spokeCam": SPOKE_CAM_SCRIPT,
 };
 
 export const API_HELP = [
-  "seg(s, dθ, {stroke, width, hl, z})  arc. z and hl ride on the row",
+  "Block                base class for custom generators",
   "  width*hl*length is the extruded volume. width 0 is a move",
   "turn(dθ)             hinge, s = 0",
   "ah(w, l)             arrowhead (Python AH)",
@@ -142,6 +194,9 @@ export const API_HELP = [
   "offset(b, d)         parallel curve, d to the right",
   "helix(outline, {hl, H, ew_bottom, ew_top})  helical extrusion, mid+gradient extras",
   "spokeMesh({ostart, oline, istart, iline, H, hl, n, m, rfo, rfi, sa, pitchO, pitchI, wo, wi})",
+  "place(block, [x, y, θ, z])   absolute target pose",
+  "arrange([place, …])          seq with Z-then-XY or XY-then-Z travels",
+  "plateCenter(block, plate?)   pose that centers the bound on the plate",
   "circle(b)            bounding circle {cx, cy, r, path, at}",
   "nearest(b, x, y)     nearest point on the path",
   "reverse(b)           leaf arcs last-to-first, same turns",
@@ -385,6 +440,15 @@ export class DrawingRepl {
       spokeMesh(opts) {
         return new SpokeMesh(opts);
       },
+      place(block, at) {
+        return placePart(block, at);
+      },
+      arrange(items, opts) {
+        return arrangeParts(items, opts);
+      },
+      plateCenter(block, plate) {
+        return plateCenterOf(block, plate);
+      },
       paint(b, style) {
         return new Paint(b, style);
       },
@@ -427,6 +491,7 @@ export class DrawingRepl {
         return ataArcs(from, to, r0, r1, rt, buf);
       },
       deg: Math.PI / 180,
+      Block,
       asPose(p) {
         return asPose(p);
       },

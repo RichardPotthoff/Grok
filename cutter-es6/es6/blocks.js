@@ -1219,8 +1219,8 @@ export class Helix extends Block {
         l += len;
         const z0 = z;
         const z1 = Math.min(layer + dzdl * l, this.H);
-        const hl0 = Math.max(0, Math.min(this.hl, z0));
-        const hl1 = Math.max(0, Math.min(this.hl, z1, this.H - (z1 - this.hl)));
+        const hl0 = Math.max(0, Math.min(this.hl, this.H, z0));
+        const hl1 = Math.max(0, Math.min(this.hl, this.H, z1, this.H - (z1 - this.hl)));
         const w0 = this.ew_bottom + (z0 / this.H) * (this.ew_top - this.ew_bottom);
         const w1 = this.ew_bottom + (z1 / this.H) * (this.ew_top - this.ew_bottom);
 
