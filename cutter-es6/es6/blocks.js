@@ -1158,6 +1158,74 @@ export class Offset extends Block {
   }
 }
 
+/**
+ * Helical extrusion of a 2D outline.
+ * Emits arcs with mid-point + gradient extras (width/dw, hl/dhl, dz).
+ * Z ramps with arc length; the last loop holds Z at H and tapers hl to 0.
+ * Net interface Δz is H.
+ */
+export class Helix extends Block {
+  /**
+   * @param {Block} outline
+   * @param {{hl?: number, H?: number, ew_bottom?: number, ew_top?: number}} [opts]
+   */
+  constructor(outline, opts = {}, fields = {}) {
+    super("helix", fields);
+    this.outline = asBlock(outline);
+    this.hl = Number(opts.hl) || 0.2;
+    this.H = Number(opts.H) || 10;
+    this.ew_bottom = Number(opts.ew_bottom) || 1;
+    this.ew_top = Number(opts.ew_top) || 0.5;
+  }
+
+  computeInterface(ctx) {
+    const base = this.outline.interface(ctx);
+    const p = pose3(base);
+    return { dx: p[0], dy: p[1], dtheta: p[2], dz: this.H };
+  }
+
+  computeLength(ctx) {
+    const L = this.outline.length(ctx);
+    if (!(L > 0)) return 0;
+    return L * Math.ceil(this.H / this.hl);
+  }
+
+  *arcs(ctx = {}) {
+    const result = [0, 0, undefined];
+    const extra = {};
+    const L = this.outline.length(ctx);
+    if (!(L > 0)) return;
+    const dzdl = this.hl / L;
+    let z = 0;
+    for (let layer = 0; layer < this.H + this.hl; layer += this.hl) {
+      let l = 0;
+      for (const arc of this.outline.arcs(ctx)) {
+        const len = arc[0];
+        l += len;
+        const z0 = z;
+        const z1 = Math.min(layer + dzdl * l, this.H);
+        const hl0 = Math.max(0, Math.min(this.hl, z0));
+        const hl1 = Math.max(0, Math.min(this.hl, z1, this.H - (z1 - this.hl)));
+        const w0 = this.ew_bottom + (z0 / this.H) * (this.ew_top - this.ew_bottom);
+        const w1 = this.ew_bottom + (z1 / this.H) * (this.ew_top - this.ew_bottom);
+
+        extra.width = (w0 + w1) / 2;
+        extra.dw = w1 - w0;
+        extra.hl = (hl0 + hl1) / 2;
+        extra.dhl = hl1 - hl0;
+        extra.dz = z1 - z0;
+
+        result[0] = len;
+        result[1] = arc[1];
+        result[2] = extra;
+        yield result;
+        z = z1;
+        if (z > this.H + this.hl) break;
+      }
+    }
+  }
+}
+
 function flipGradients(extra) {
   if (!extra) return extra;
   const out = { ...extra };

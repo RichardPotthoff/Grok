@@ -10,6 +10,7 @@ import {
   Ah,
   Arc,
   Block,
+  Helix,
   Mirror,
   Orbit,
   Ref,
@@ -138,6 +139,7 @@ export const API_HELP = [
   "repeat(b, n) / loop  replay moves n times",
   "scale(b, k)          scale lengths",
   "offset(b, d)         parallel curve, d to the right",
+  "helix(outline, {hl, H, ew_bottom, ew_top})  helical extrusion, mid+gradient extras",
   "circle(b)            bounding circle {cx, cy, r, path, at}",
   "nearest(b, x, y)     nearest point on the path",
   "reverse(b)           leaf arcs last-to-first, same turns",
@@ -374,6 +376,9 @@ export class DrawingRepl {
       },
       offset(b, d) {
         return new Offset(b, d);
+      },
+      helix(outline, opts) {
+        return new Helix(outline, opts);
       },
       paint(b, style) {
         return new Paint(b, style);
