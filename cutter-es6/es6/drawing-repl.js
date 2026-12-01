@@ -141,7 +141,7 @@ export const API_HELP = [
   "scale(b, k)          scale lengths",
   "offset(b, d)         parallel curve, d to the right",
   "helix(outline, {hl, H, ew_bottom, ew_top})  helical extrusion, mid+gradient extras",
-  "spokeMesh({ostart, oline, istart, iline, H, hl, n, m, rfo, rfi, pitchO, pitchI, wo, wi})",
+  "spokeMesh({ostart, oline, istart, iline, H, hl, n, m, rfo, rfi, sa, pitchO, pitchI, wo, wi})",
   "circle(b)            bounding circle {cx, cy, r, path, at}",
   "nearest(b, x, y)     nearest point on the path",
   "reverse(b)           leaf arcs last-to-first, same turns",
