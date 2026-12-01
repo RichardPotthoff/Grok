@@ -1,10 +1,10 @@
 /**
  * SpokeMesh — alternating ATA spokes between an outer and an inner outline.
  *
- * Outer and inner have independent pitches. One pattern repeat is m turns
- * of the outline, so the default pitch is hl / (m * L). An optional seam
- * angle `sa` adds a small lengthwise drift per layer so the spoke seam
- * walks around the outline.
+ * Outer and inner have independent pitches. The step size already
+ * cancels m, so one layer (n spokes) walks about one outline length
+ * and the default pitch is hl / L. An optional seam angle `sa` adds a
+ * small lengthwise drift per layer so the spoke seam walks around.
  *
  * Poses are reused; composeInto writes into caller-supplied arrays.
  */
@@ -66,8 +66,11 @@ export class SpokeMesh extends Block {
     const Li = this.iline.length(ctx);
     if (!(Lo > 0) || !(Li > 0)) return;
 
-    const pitchO = this.pitchO != null ? this.pitchO : this.hl / (this.m * Lo);
-    const pitchI = this.pitchI != null ? this.pitchI : this.hl / (this.m * Li);
+    // One pattern is m turns, but the step dlo already spans Lo/n
+    // (the m cancels). So one layer (n spokes) walks about Lo, and
+    // the pitch that reaches hl per layer is hl/Lo, not hl/(m*Lo).
+    const pitchO = this.pitchO != null ? this.pitchO : this.hl / Lo;
+    const pitchI = this.pitchI != null ? this.pitchI : this.hl / Li;
     const go = this.rfo * this.gfo;
     const gi = this.rfi * this.gfi;
     const tansa = Math.tan(this.sa);
@@ -91,8 +94,7 @@ export class SpokeMesh extends Block {
     for (let i = 0; i < this.n * nl && zO < this.H + this.hl; i++) {
       this._poseAt(this.oline, this.ostart, lo, zO, this._opose, ctx);
       this._poseAt(this.iline, this.istart, li, zI, this._ipose, ctx);
-      this._fillSpoke(this._opose, this._ipose, this.rfo, -this.rfi, this.wo, this.wi, extra);
-      yield* ata(this._opose, this._ipose, this.rfo, -this.rfi, Infinity, extra).arcs(ctx);
+      yield* this._spoke(this._opose, this._ipose, this.rfo, -this.rfi, this.wo, this.wi, extra, result, ctx);
       zI = this._ipose[3];
 
       const li1 = li + dli - 2 * gi;
@@ -102,8 +104,7 @@ export class SpokeMesh extends Block {
       lo += (this.m - 1) * dlo + 2 * go;
       this._poseAt(this.oline, this.ostart, lo, zO, this._opose, ctx);
       this._poseAt(this.iline, this.istart, li, zI, this._ipose, ctx);
-      this._fillSpoke(this._ipose, this._opose, -this.rfi, this.rfo, this.wi, this.wo, extra);
-      yield* ata(this._ipose, this._opose, -this.rfi, this.rfo, Infinity, extra).arcs(ctx);
+      yield* this._spoke(this._ipose, this._opose, -this.rfi, this.rfo, this.wi, this.wo, extra, result, ctx);
       zO = this._opose[3];
 
       const lo2 = lo + dlo - 2 * go;
@@ -133,12 +134,38 @@ export class SpokeMesh extends Block {
     return z;
   }
 
-  _fillSpoke(from, to, _r0, _r1, wFrom, wTo, extra) {
-    extra.width = (wFrom + wTo) / 2;
-    extra.dw = wTo - wFrom;
-    extra.hl = this.hl;
-    extra.dhl = 0;
-    extra.dz = to[3] - from[3];
+  /**
+   * Emit an ATA spoke, distributing the net Δz and Δwidth across its arcs
+   * in proportion to arc length. A single dz on the Paint would be applied
+   * once per arc by the walker, so a 3-arc ATA would triple the step.
+   */
+  *_spoke(from, to, r0, r1, wFrom, wTo, extra, result, ctx) {
+    const block = ata(from, to, r0, r1, Infinity);
+    let total = 0;
+    const arcs = [];
+    for (const arc of block.arcs(ctx)) {
+      arcs.push([arc[0], arc[1]]);
+      total += Math.abs(arc[0]);
+    }
+    const dz = to[3] - from[3];
+    const dw = wTo - wFrom;
+    const wMid = (wFrom + wTo) / 2;
+    let acc = 0;
+    for (const [len, da] of arcs) {
+      const f0 = total > 0 ? acc / total : 0;
+      const f1 = total > 0 ? (acc + Math.abs(len)) / total : 1;
+      const dzArc = dz * (f1 - f0);
+      extra.width = wMid + (0.5 * (f0 + f1) - 0.5) * dw;
+      extra.dw = dw * (f1 - f0);
+      extra.hl = this.hl;
+      extra.dhl = 0;
+      extra.dz = dzArc;
+      result[0] = len;
+      result[1] = da;
+      result[2] = extra;
+      yield result;
+      acc += Math.abs(len);
+    }
   }
 
   /** Write the pose at arc length `s` (plus start pose and z) into `out`. */
