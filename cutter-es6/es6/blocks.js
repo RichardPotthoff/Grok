@@ -651,7 +651,8 @@ export class Arc extends Block {
   computeInterface(ctx) {
     const row = emitArc(this.s, this.dtheta, ctx);
     const paint = this.paintObject(ctx.paint);
-    const dz = paint && paint.dz != null ? paint.dz : 0;
+    let dz = paint && paint.dz != null ? paint.dz : 0;
+    if (ctx.reverse) dz = -dz;
     return arcIface(row.s, row.dtheta, dz);
   }
 
@@ -685,7 +686,9 @@ export class Arc extends Block {
     const e = emitArc(this.s, this.dtheta, ctx, out._emit || (out._emit = {}));
     out[0] = e.s;
     out[1] = e.dtheta;
-    out[2] = this.paintObject(ctx.paint) || undefined;
+    let extra = this.paintObject(ctx.paint) || undefined;
+    if (extra && ctx.reverse) extra = flipGradients(extra);
+    out[2] = extra;
     yield out;
   }
 }
@@ -1155,6 +1158,15 @@ export class Offset extends Block {
   }
 }
 
+function flipGradients(extra) {
+  if (!extra) return extra;
+  const out = { ...extra };
+  if (out.dz != null) out.dz = -out.dz;
+  if (out.dhl != null) out.dhl = -out.dhl;
+  if (out.dw != null) out.dw = -out.dw;
+  return out;
+}
+
 function ownPaint(fields) {
   if (!fields) return null;
   const out = {};
@@ -1167,8 +1179,16 @@ function ownPaint(fields) {
     out.width = Number(fields.width);
     any = true;
   }
+  if (fields.dw != null) {
+    out.dw = Number(fields.dw);
+    any = true;
+  }
   if (fields.hl != null) {
     out.hl = Number(fields.hl);
+    any = true;
+  }
+  if (fields.dhl != null) {
+    out.dhl = Number(fields.dhl);
     any = true;
   }
   if (fields.dz != null) {

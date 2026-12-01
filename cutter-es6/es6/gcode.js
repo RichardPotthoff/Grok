@@ -91,12 +91,14 @@ function fmt(n) {
 function* arcSamples(pose, s, da, extra, p, state) {
   const len = Math.abs(s);
   const travel = len < 1e-9 || (extra && extra.width === 0);
-  const width = extra && extra.width != null ? extra.width : p.width || p.nozzle;
-  const hl = extra && extra.hl != null ? extra.hl : p.layer || 0.2;
-  // Δz is relative; absolute z on the extra is still accepted for older scripts.
+  const wMid = extra && extra.width != null ? extra.width : (p.width || p.nozzle);
+  const dw = extra && extra.dw != null ? extra.dw : 0;
+  const hlMid = extra && extra.hl != null ? extra.hl : (p.layer || 0.2);
+  const dhl = extra && extra.dhl != null ? extra.dhl : 0;
   const dz = extra && extra.dz != null ? extra.dz : 0;
   const zAbs = extra && extra.z != null ? extra.z : null;
-  const z = zAbs != null ? zAbs : (state.z + dz);
+  const zStart = state.z;
+
   const seg = p.seg || 1;
   const tol = p.tol || 0.05;
   let n = 1;
@@ -109,12 +111,17 @@ function* arcSamples(pose, s, da, extra, p, state) {
   }
   const ds = s / n;
   const dda = da / n;
-  const area = (width || 0) * hl * (p.flow || 1);
+  const area = (wMid || 0) * hlMid * (p.flow || 1);
   const ePer = area / FILAMENT_AREA(p.filament || 1.75);
+
   for (let i = 0; i < n; i++) {
+    const t = (i + 1) / n;
+    const width = wMid + (t - 0.5) * dw;
+    const hl = Math.max(0, hlMid + (t - 0.5) * dhl);
     stepPose(pose, ds, dda);
     state.s += Math.abs(ds);
     if (!travel) state.e += Math.abs(ds) * ePer;
+    const z = zAbs != null ? zAbs : zStart + dz * t;
     state.z = z;
     yield {
       x: pose[0],
@@ -134,7 +141,7 @@ export function* gcodeLines(block, printer = {}) {
   const p = printerDefaults(printer);
   yield startText(p);
   const pose = [0, 0, 0];
-  const state = { s: 0, e: 0, z: p.z0 ?? p.layer ?? 0.2 };
+  const state = { s: 0, e: 0, z: 0 };
   let prevTravel = true;
   let prevZ = null;
   for (const [s, da, extra] of block.arcs()) {
@@ -185,12 +192,9 @@ export function gcodeStats(block, printer = {}) {
 export function tubeMesh(block, printer = {}) {
   const p = printerDefaults(printer);
   const pose = [0, 0, 0];
-  const state = { s: 0, e: 0, z: p.z0 ?? p.layer ?? 0.2 };
+  const state = { s: 0, e: 0, z: 0 };
   const rings = [];
-  const z0 = p.z0 ?? p.layer ?? 0.2;
-  const w0 = (p.width || p.nozzle || 0.4) / 2;
-  const hl0 = p.layer || 0.2;
-  rings.push(ringAt(pose, z0, w0, hl0));
+  // no initial ring — the first sample establishes the start height
   for (const [s, da, extra] of block.arcs()) {
     for (const pt of arcSamples(pose, s, da, extra, p, state)) {
       if (pt.travel) continue;
