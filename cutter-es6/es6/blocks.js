@@ -58,18 +58,33 @@ export function arcIface(s, dtheta, dz = 0) {
   };
 }
 
-/** Compose A then B, both in A's incoming frame. Z deltas add. */
-export function composeIface(A, B) {
+/** Compose A then B into `out` (array or {dx,dy,dtheta,dz}). Returns `out`. */
+export function composeInto(out, A, B) {
   const a = pose3(A);
   const b = pose3(B);
   const c = Math.cos(a[2]);
   const s = Math.sin(a[2]);
-  return {
-    dx: a[0] + c * b[0] - s * b[1],
-    dy: a[1] + s * b[0] + c * b[1],
-    dtheta: a[2] + b[2],
-    dz: a[3] + b[3],
-  };
+  const dx = a[0] + c * b[0] - s * b[1];
+  const dy = a[1] + s * b[0] + c * b[1];
+  const dth = a[2] + b[2];
+  const dz = a[3] + b[3];
+  if (typeof out.length === "number") {
+    out[0] = dx;
+    out[1] = dy;
+    out[2] = dth;
+    out[3] = dz;
+    return out;
+  }
+  out.dx = dx;
+  out.dy = dy;
+  out.dtheta = dth;
+  out.dz = dz;
+  return out;
+}
+
+/** Compose A then B, both in A's incoming frame. Z deltas add. */
+export function composeIface(A, B) {
+  return composeInto({}, A, B);
 }
 
 /**
@@ -1295,7 +1310,8 @@ export class Paint extends Block {
   }
 
   computeInterface(ctx) {
-    return this.of.interface(ctx);
+    const paint = this.paintObject(ctx.paint);
+    return this.of.interface({ ...ctx, paint });
   }
 
   computeLength(ctx) {

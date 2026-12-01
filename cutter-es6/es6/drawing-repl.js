@@ -25,6 +25,7 @@ import {
   isBlock,
 } from "./blocks.js";
 import { asPose, ata, ataArcs, biarc, line } from "./connector.js";
+import { SpokeMesh } from "./spoke-mesh.js";
 import { siteGet, siteHas, siteList } from "./site.js";
 import { downloadLines, gcodeLines, gcodeStats, printerDefaults, tubeMesh, gcodeToMesh } from "./gcode.js";
 
@@ -140,6 +141,7 @@ export const API_HELP = [
   "scale(b, k)          scale lengths",
   "offset(b, d)         parallel curve, d to the right",
   "helix(outline, {hl, H, ew_bottom, ew_top})  helical extrusion, mid+gradient extras",
+  "spokeMesh({ostart, oline, istart, iline, H, hl, n, m, rfo, rfi, pitchO, pitchI, wo, wi})",
   "circle(b)            bounding circle {cx, cy, r, path, at}",
   "nearest(b, x, y)     nearest point on the path",
   "reverse(b)           leaf arcs last-to-first, same turns",
@@ -379,6 +381,9 @@ export class DrawingRepl {
       },
       helix(outline, opts) {
         return new Helix(outline, opts);
+      },
+      spokeMesh(opts) {
+        return new SpokeMesh(opts);
       },
       paint(b, style) {
         return new Paint(b, style);

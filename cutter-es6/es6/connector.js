@@ -1,12 +1,13 @@
 /**
  * Pose-to-pose connectors. Angles are radians.
  *
- * A pose is [x, y, θ]. asPose also accepts a typed array or
- * {dx, dy, dtheta} / {x, y, heading}, so a Block.interface() result
- * can be passed straight through.
+ * A pose is [x, y, θ, z?]. asPose also accepts a typed array or
+ * {dx, dy, dtheta, dz} / {x, y, heading, z}, so a Block.interface()
+ * result can be passed straight through.
  *
  * The returned block is in the start frame (origin, heading 0).
- * Its interface() equals the relative end pose.
+ * Its interface() equals the relative end pose. Gradient extras
+ * (dz, dw, dhl) are carried on the arcs.
  */
 
 import { Arc, Paint, Seq } from "./blocks.js";
@@ -22,11 +23,11 @@ function wrap(a) {
   return t;
 }
 
-/** User-facing: any pose-like value to [x, y, θ]. */
+/** User-facing: any pose-like value to [x, y, θ, z]. */
 export function asPose(p) {
-  if (p == null) return [0, 0, 0];
+  if (p == null) return [0, 0, 0, 0];
   if (typeof p.length === "number" && p.length >= 3 && typeof p[0] === "number") {
-    return [num(p[0]), num(p[1]), num(p[2])];
+    return [num(p[0]), num(p[1]), num(p[2]), num(p[3])];
   }
   if (p && typeof p === "object") {
     const at = p.at || p.startPoint;
@@ -34,9 +35,10 @@ export function asPose(p) {
       num(p.dx ?? p.x ?? at?.[0]),
       num(p.dy ?? p.y ?? at?.[1]),
       num(p.dtheta ?? p.heading ?? p.h ?? p.startAngle),
+      num(p.dz ?? p.z),
     ];
   }
-  throw new Error("pose must be [x, y, θ] or {dx, dy, dtheta}");
+  throw new Error("pose must be [x, y, θ, z?] or {dx, dy, dtheta, dz}");
 }
 
 function rel(from, to) {
@@ -49,6 +51,7 @@ function rel(from, to) {
     dx * Math.cos(th) - dy * Math.sin(th),
     dx * Math.sin(th) + dy * Math.cos(th),
     b[2] - a[2],
+    b[3] - a[3],
   ];
 }
 
@@ -56,7 +59,7 @@ function paintOf(opts) {
   if (!opts) return null;
   const fields = {};
   let any = false;
-  for (const key of ["stroke", "width", "fill", "dash", "line"]) {
+  for (const key of ["stroke", "width", "dw", "hl", "dhl", "dz", "fill", "dash", "line"]) {
     if (opts[key] != null) {
       fields[key] = opts[key];
       any = true;
