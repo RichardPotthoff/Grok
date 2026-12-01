@@ -1,82 +1,51 @@
 # Drawing REPL — progress
 
-Handoff for the next chat. Last updated 2026-11-26.
+Handoff for the next chat. Last updated 2026-12-02.
 
 **Goal:** arc-only turtle. Primitive is the circular arc. Live geometry is `[[s, Δθ], …]` plus a start pose. The document is a tree of **blocks** (stream operators); flatten only to draw, hit-test, or export. 3D-printing extrusion paths are the goal.
 
-**Source of truth:** `cutter-es6/` in this workspace and `RichardPotthoff/Grok` on `main`. Drawing REPL: `drawing_anyui.html`. Drawing reference: `drawing.html`. Cutter reference: `standalone.html`.
+**Source of truth:** `cutter-es6/` in this workspace and `RichardPotthoff/Grok` on `main`. Drawing REPL: `drawing_anyui.html`.
 
 Pages: https://richardpotthoff.github.io/Grok/cutter-es6/drawing_anyui.html
 
-Service worker: `cutter-offline-v68-20261124`. Hard-refresh after a deploy. Bump VERSION in sw.js when sources change.
+Service worker: bump VERSION in `sw.js` when sources change. Hard-refresh after a deploy.
 
-## Next conversation — 3D printing preview
+## Next conversation — ExtrudeBrickwork / cookie cutter
 
-Start here. The layer-slicing and ATA work is far enough along that the next focus is the 3D preview of the extrusion path.
+Start here. Combine a brickwork spine with a helical blade to reproduce the original cookie cutter.
 
-**What already exists for print / 3D:**
+**Reference (Python):**
+https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6e73ddfded936/cookiecutter.ipynb
 
-- `gcode(block, printer)` streams G1 lines. `downloadGcode` shares the file. `show3D(block, printer)` builds a rectangular tube and opens the 3D rail.
-- Z, bead width, and layer height ride on the arc extra: `seg(s, dθ, { z, hl, width })`. Volume is `width * hl * length`. No per-arc `z` falls back to `z0 + pitch * s`.
-- Print example (`Examples/print`) loads `await load("MeshCam/camMesh")` and uses `form()` for the dialog. It does not read the 2D page.
-- Right rail already has a 3D view (`preview3d`).
+**New block to add:** `ExtrudeBrickwork`
+- Prints a brickwork of extrusions in layers, at offsets to an outline path in the XY plane.
+- On top of that spine sits a `Helix` as the blade.
+- Result is the cookie cutter.
 
-**Layer cutting (usable, still rough):**
+**What already exists and should be reused:**
 
-- Horizontal cuts of an outline are done with a small `arcCutsY` + `walk` pair (buffer in, count out). `(z, T, κ)` view; `κ = 0` is the straight case. Interval `(0, s]`.
-- Enter/leave via `sin(heading) > 0`. Two `MinHeap`s, leapfrog pairing, no epsilon. User `Pose` class reuses one instance (`init`); lazy sin/cos cache is optional and probably a net loss on a single walk.
-- Outline + hole = array of `[startPose, block]`. Invisible arcs (`width === 0`) advance the pose but are not cut.
+- `helix(outline, {hl, H, ew_bottom, ew_top})` — helical extrusion. Mid-point + gradient extras (`width`/`dw`, `hl`/`dhl`, `dz`). Bottom bead ramps 0→hl; top holds Z at H and tapers hl→0 over the last loop. `interface()` Δz = H.
+- `spokeMesh({ostart, oline, istart, iline, H, hl, n, m, rfo, rfi, sa, wo, wi})` — alternating ATA spokes. Z is turns-based: `z = (parameter / L) * (hl / m)`, so hub and rim rise together. Extra m turns at the top taper hl. `sa` drifts the seam.
+- Relative extras: `{ width, dw, hl, dhl, dz }`. `width`/`hl` are mid-arc; `d*` are the total change start→end. `Reverse` flips the sign of the gradients. Walkers interpolate. Absolute `extra.z` still accepted.
+- `interface()` returns `[dx, dy, Δθ, Δz]`.
+- `composeInto(out, A, B)` writes a pose composition into a caller-supplied array (no allocation).
+- Placement: `place(block, [x, y, θ, z])`, `arrange([place, …])`, `plateCenter(block)`. `arrange` inserts a zero-width travel before each part: Z first if going up, XY first if going down. For now used to position parts on the 200 mm plate. Stacking and combining parts later — same mechanism. Collision rule is the Z-then-XY / XY-then-Z split; combining parts will usually have no Z component because they print directly on each other.
+- Connectors (`ata`, `line`, `biarc`) accept a 4th z and gradient extras. Spoke Δz/Δwidth/Δhl are distributed across ATA arcs by length so a multi-arc connector does not multiply the step.
+- G-code preview: `gcodeToMesh(source)` streams a File/Blob/async iterable (never buffers the whole file). `showGcode` and the 3D panel G-code button. Width inferred from ΔE.
+- 3D preview: Phong (default) and flat shaders, 200×200 build plate at z=0 (10 mm grid, thicker origin, transparent from below, ignored by camera fit). Settings dialog. Clear button. Shader and showPlate persist.
+- Examples: `Examples/helixDuck`, `Examples/spokeCam`. `Block` is on the REPL.
 
-**ATA / intersect (site modules):**
+**Open for the brickwork pass:**
 
-- `es6/intersect.js` + `es6/ata.js`. `load("geom")` or `load("geom/ataSigned")`. User store shadows site. `which` / `help`.
-- `rt = 0` line-line and circle-line use signed parameters. Finite-`rt` fillet and straight-middle still incomplete.
-- Examples live in a read-only `Examples/` folder in the Files tree. Activating one copies it into the user tree.
+- Layer offsets of the outline (the brickwork courses).
+- How the Helix blade attaches to the top of the spine (shared outline, Z handoff via interface Δz).
+- Whether `arrange` / `place` is the way to stack spine + blade, or a single block that owns both.
+- Collisions when combining: the Z/XY travel split covers the obvious cases; true part-on-part combining will need a closer look.
 
-**For the 3D preview pass, consider:**
+## Recent state (2026-11-26 … 2026-12-02)
 
-- Drive the tube / layer stack from the same `[pose, block]` pieces and the cut/fill segments, not from a separate MeshCam key.
-- Show per-layer beads (or the continuous tube) with the real `width` / `hl` / `z`.
-- Keep the preview allocation-light: reuse buffers, no per-arc objects on the hot path.
-- Confirm the existing `show3D` / `preview3d` path still works, then extend it.
-
-## Recent fixes (2026-11-26)
-
-**Helix / extrusion Z (nozzle position):**
-
-The tube was centered on the given `z` (`±hl/2`). The nozzle sits at `z` and the bead fills below it. `ringAt` now places the top of the rectangle at `z` and the bottom at `z - hl`. Topmost layer no longer floats above the intended height.
-
-**Sampling smoothness (`tol`):**
-
-`printer.tol` (default 0.05 mm) limits chord error in addition to max step `seg`. Tighter `tol` (and smaller `seg`) for the real printer; preview can stay looser. Sampling is shared by G-code and the mesh.
-
-**Shaders / normals:**
-
-Mesh loft now averages face normals at shared vertices so lighting can be smooth. Preview keeps the original directional shader (`"custom"`) and adds a Phong shader. Double-click / double-tap the 3D canvas to toggle. Model trait `shader` also selects (`"custom"` | `"phong"`).
-
-## What landed since 2026-11-04
-
-### Print and Z (2026-11-09 … 2026-11-17)
-...
-
-**Reported bug (2026-11-17):** with `rt` set to `0`, the length of the second arc was not zero. The user expected a zero middle (or second) arc for that input.
-
-**Current convention, which may be the bug:** in `ataCurve`, `Object.is(rt, 0)` selects `rtmax` and `Object.is(rt, -0)` selects `rtmin` — the extreme radii that still touch both circles with every arc length positive. A literal `0` is therefore not “no middle arc”; it is “largest valid radius.” `rt` omitted or non-finite keeps the tangent straight (`ataBlock`). Decide whether `+0`/`-0` should stay as the extremes, or whether `rt = 0` should collapse the middle arc to `s = 0`.
-
-**Where to look:**
-
-- `ata` / `ataArcs` / `ataCurve` / `ataBlock` / `solveCurve` / `buildCurve` / `rtBounds` in `es6/connector.js`.
-- `rtBounds` probes `solveCurve` repeatedly (`v *= 0.6` from a 16× span). That search is also the hot-path cost.
-- Infinite `r0`/`r1` still uses a `1e6` stand-in, then `flattenWide` collapses a huge radius to `Δθ = 0`.
-- `ataArcs` only avoids allocation for the straight-tangent case. Other cases call `ata()` and copy out.
-- End-pose check in `buildCurve` rejects a solution whose interface misses `(rx, ry, dh)` by more than `1e-3`. A near-miss can fall through to `ataBlock` and look like a wrong length.
-
-Keep exact arcs. Prefer a closed form or a tighter bound over the probe loop. Profile both correctness (end pose, arc lengths, the `rt = 0` case) and allocation.
-
-## What landed since 2026-11-04
-
-### Print and Z (2026-11-09 … 2026-11-17)
-
-- `gcode(block, printer)` streams G1 lines. `downloadGcode` shares the file alone (no title — a title became a second `text N.txt` on iPad). `show3D(block, printer)` builds the tube and opens the 3D rail.
-- Z, bead width, and layer height ride on the arc extra: `seg(s, dθ, { z, hl, width })`. Volume is `width * hl * length`. A `Z` word is written only when it changes. No per-arc `z` falls back to `z0 + pitch * s`.
-... [rest of file unchanged]
+- Nozzle Z is the top of the bead; tube fills `[z - hl, z]`.
+- `printer.tol` (default 0.05 mm) limits chord error. Shared by G-code and mesh.
+- Walkers start at z = 0. No phantom first ring.
+- Right rail: Preview / 3D / Objects / Log. Run does not auto-open views.
+- SW was `cutter-offline-v68-20261124`. Bump it.
