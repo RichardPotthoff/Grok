@@ -261,20 +261,71 @@ function topOf(block) {
  *   z_top     nozzle height = top of the bead = z0 + (layer + 1) * hl
  * Layers are cut at h = z0 + hl/2 + i*hl while h < z1. Spans go left to
  * right; inside a span the bricks follow extrusionOrder(n).
- * A span is split into n = ceil(span / wmax) equal bricks. When that makes
- * them narrower than wmin, n - 1 is used if it violates [wmin, wmax] less.
- * A span narrower than wmin gets one narrow brick (width < wmin).
+ * A span is split into n0 = ceil(span / wmax) equal bricks (a span narrower
+ * than wmin gets one narrow brick). With stagger (default), n0+1 is used
+ * when that keeps width >= wmin and the extra brick flips the count to the
+ * opposite parity of the overlapping span in the layer below (or of the
+ * layer index, if there is no overlap). A span that already fills with one
+ * brick (n0 == 1) is never split. stagger:false keeps the unstaggered n0
+ * (and the old n0-1 fallback when n0 would be narrower than wmin).
  * @param {Block} outline whole arrangement: outer outline, voids, beams
- * @param {{hl?:number, wmin?:number, wmax?:number, z0?:number, z1?:number, stats?:object}} [o]
+ * @param {{hl?:number, wmin?:number, wmax?:number, z0?:number, z1?:number, stagger?:boolean, stats?:object}} [o]
  */
+// Previous-layer span ends and brick counts, reused across layers (grows only).
+let _pa = new Float64Array(16), _pb = new Float64Array(16), _pn = new Int16Array(16), _pm = 0;
+let _ca = new Float64Array(16), _cb = new Float64Array(16), _cn = new Int16Array(16);
+
+function _growSpans(need) {
+  if (need <= _ca.length) return;
+  let cap = _ca.length;
+  while (cap < need) cap *= 2;
+  const na = new Float64Array(cap); na.set(_ca); _ca = na;
+  const nb = new Float64Array(cap); nb.set(_cb); _cb = nb;
+  const nn = new Int16Array(cap); nn.set(_cn); _cn = nn;
+}
+
+/** Brick count for a span of length `len`. See brickGenerator. */
+function brickCount(len, wmin, wmax, stagger, wantOdd) {
+  let n0 = Math.max(1, Math.ceil(len / wmax - 1e-9));
+  if (!stagger) {
+    if (n0 > 1 && len / n0 < wmin) {
+      const viol = (m) => {
+        const w = len / m;
+        return w < wmin ? wmin - w : w > wmax ? w - wmax : 0;
+      };
+      if (viol(n0 - 1) < viol(n0)) n0--;
+    }
+    return n0;
+  }
+  if (n0 === 1) return 1; // a single brick already fills the span
+  if ((n0 & 1) === (wantOdd ? 1 : 0)) return n0;
+  if (len / (n0 + 1) >= wmin - 1e-9) return n0 + 1;
+  return n0;
+}
+
+/** Overlapping previous-layer span with the largest overlap, or -1. */
+function overlappingPrev(a, b) {
+  let best = -1, bestOv = 0;
+  for (let i = 0; i < _pm; i++) {
+    const ov = Math.min(b, _pb[i]) - Math.max(a, _pa[i]);
+    if (ov > bestOv) {
+      bestOv = ov;
+      best = i;
+    }
+  }
+  return best;
+}
+
 export function* brickGenerator(outline, o = {}) {
   const hl = o.hl ?? 0.2;
   const wmin = o.wmin ?? 0.5;
   const wmax = o.wmax ?? 1.0;
   const z0 = o.z0 ?? 0;
   const z1 = o.z1 ?? topOf(outline);
+  const stagger = o.stagger !== false;
   const stats = o.stats;
   const row = [0, 0, 0, 0, 0, 0];
+  _pm = 0;
   for (let k = 0; ; k++) {
     const h = z0 + (k + 0.5) * hl;
     if (!(h < z1)) break;
@@ -282,14 +333,14 @@ export function* brickGenerator(outline, o = {}) {
     for (const [a, b] of spansAt(outline, h, stats)) {
       const len = b - a;
       if (len < 1e-9) continue;
-      let n = Math.max(1, Math.ceil(len / wmax - 1e-9));
-      if (n > 1 && len / n < wmin) {
-        const viol = (m) => {
-          const w = len / m;
-          return w < wmin ? wmin - w : w > wmax ? w - wmax : 0;
-        };
-        if (viol(n - 1) < viol(n)) n--;
-      }
+      let wantOdd = (k & 1) === 0; // even layer prefers odd n, if no overlap
+      const prev = stagger ? overlappingPrev(a, b) : -1;
+      if (prev >= 0) wantOdd = (_pn[prev] & 1) === 0;
+      const n = brickCount(len, wmin, wmax, stagger, wantOdd);
+      _growSpans(sp + 1);
+      _ca[sp] = a;
+      _cb[sp] = b;
+      _cn[sp] = n;
       const w = len / n;
       for (const i of extrusionOrder(n)) {
         row[0] = a + (i + 0.5) * w;
@@ -302,6 +353,11 @@ export function* brickGenerator(outline, o = {}) {
       }
       sp++;
     }
+    // swap current span table into "previous" for the next layer
+    const ta = _pa, tb = _pb, tn = _pn;
+    _pa = _ca; _pb = _cb; _pn = _cn;
+    _ca = ta; _cb = tb; _cn = tn;
+    _pm = sp;
   }
 }
 
