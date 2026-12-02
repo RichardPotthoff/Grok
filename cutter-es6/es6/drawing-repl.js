@@ -65,7 +65,9 @@ if (!part) {
     temp: 200,
     bed: 60,
     fan: 255,
-    speed: 1800,
+    nominalWidth: 0.75, // speed = min(maxSpeed, nominalSpeed * nominalWidth / width)
+    nominalSpeed: 20,   // mm/s at the nominal width
+    maxSpeed: 30,       // mm/s
     layer: 0.2,
     width: 0.45,
     pitch: 0,
@@ -75,7 +77,9 @@ if (!part) {
     { key: "temp", label: "Hotend C", value: p.temp },
     { key: "bed", label: "Bed C", value: p.bed },
     { key: "fan", label: "Fan 0-255", value: p.fan },
-    { key: "speed", label: "Speed mm/min", value: p.speed },
+    { key: "nominalSpeed", label: "Speed at nominal width mm/s", value: p.nominalSpeed },
+    { key: "maxSpeed", label: "Max speed mm/s", value: p.maxSpeed },
+    { key: "nominalWidth", label: "Nominal width mm", value: p.nominalWidth },
     { key: "pitch", label: "Z per mm", value: p.pitch },
     { key: "width", label: "Bead width", value: p.width },
   ]);
@@ -222,6 +226,77 @@ print("bricks", count);
 show(brickPreview(spine, opts), { width: 0.05 });
 `;
 
+export const SPINE_PRINT_SCRIPT = `// Print the cookie-cutter spine, then the blade.
+// Every brick of every layer is one bead along the outline, offset by the
+// brick's x. A bead starts thin (hl 0 -> full over rampLen), is full for one
+// lap, and ends over its own start with the complementary ramp (overlap) and
+// a zero-flow wipe. The next bead starts 'jog' mm further along (seams are
+// staggered over all layers). The nozzle is at the layer z all the time.
+// Speed per bead: v = min(maxSpeed, nominalSpeed * nominalWidth / width).
+const { spineWithBlade } = await load("brickwork");
+const oo = Infinity;
+const hs = 5.0;   // spine height
+const wst = 1.2;  // width of the neck at the top
+const w = 0.71;   // wall thickness
+const hl = 0.2;   // layer height
+
+// the cutter outline: duck, scaled to 2000 mm2
+const duckData = [
+  [94 / 6, 94 * deg], [5, -90 * deg], [5, 20 * deg], [3, 170 * deg],
+  [2, -20 * deg], [3, -90 * deg], [15, 220 * deg], [5.4, -135 * deg],
+  [13.297, 25 * deg], [3, -80 * deg], [4, 160 * deg],
+];
+const open = seq(...duckData.map((s) => seg(...s)));
+const closed = seq(open, biarc(open.interface(), [0, 0, 0]));
+const duck = scale(closed, Math.sqrt(2000 / Math.abs(closed.area())));
+
+// the cross-section (as in Examples/spineBrickwork)
+let outerHalf = seq(ata([0, 0, 0], [2.5, 1.8, 90 * deg], oo, 3, 0.5));
+outerHalf = seq(
+  outerHalf,
+  ata(outerHalf.interface(), [0.5 * wst, hs, 180 * deg], 1.5, 0, oo),
+  seg(0.5 * wst),
+);
+const spineOutline = seq(outerHalf, reverse(outerHalf));
+const voidHalf = seq(
+  ata([0, w, 0], [2.5 - w, 1.8, 90 * deg], oo, 3 - w, 0.5),
+  ata([2.5 - w, 1.8, 90 * deg], [0.25, hs - 1.2 * w, 180 * deg], 1.5 - w, 0, oo),
+  seg(0.25, 0),
+);
+const spineVoid = mirror(seq(voidHalf, reverse(voidHalf)));
+const spineBeam = repeat(
+  seq(seg(0.25), turn(90 * deg), seg(hs - 2.2 * w), turn(90 * deg), seg(0.25)),
+  2,
+);
+const spine = arrange([
+  place(spineOutline, [0, 0, 0]),
+  place(spineVoid, [0, w, 180 * deg]),
+  place(spineBeam, [0, w, 0]),
+]);
+
+const cutter = spineWithBlade(duck, spine, {
+  hl, wmin: 0.5, wmax: 1.0, z0: 0, z1: hs,
+  rampLen: 10, overlap: 10, wipe: 5, jog: 25,
+  blade: { H: 10, ew_top: 0.5 },
+});
+store("cutter", cutter);
+
+const p = printer({ tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 });
+const stats = gcodeStats(cutter, p);
+const beads = cutter.spine.beads();
+print("beads", beads.length, "layers", beads[beads.length - 1].layer + 1);
+print("filament mm", stats.filament.toFixed(0), "time min", stats.minutes.toFixed(1));
+print("seams (mm) of the first beads", beads.slice(0, 6).map((b) => b.seam.toFixed(1)).join(" "));
+
+// plate placement: the duck is centred on the 200 mm plate
+const job = arrange([place(cutter, plateCenter(duck))]);
+show(duck, { name: "duck", stroke: "ink" });
+show3D(job, p);
+
+const ask = await form("Save G-code?", [{ key: "save", label: "Save file (1 = yes)", value: 0 }]);
+if (ask && Number(ask.save) === 1) print("gcode", await downloadGcode("cutter.gcode", job, p));
+`;
+
 export const EXAMPLES = {
   "Examples/spoke": DEFAULT_SCRIPT,
   "Examples/star6": STAR6_SCRIPT,
@@ -231,6 +306,7 @@ export const EXAMPLES = {
   "Examples/helixDuck": HELIX_DUCK_SCRIPT,
   "Examples/spokeCam": SPOKE_CAM_SCRIPT,
   "Examples/spineBrickwork": SPINE_BRICKWORK_SCRIPT,
+  "Examples/spinePrint": SPINE_PRINT_SCRIPT,
 };
 
 export const API_HELP = [
@@ -248,6 +324,13 @@ export const API_HELP = [
   "load('brickwork')           {brickGenerator, brickPreview, brickRects, spansAt, walkArrange, cutsY, MinHeap, extrusionOrder}",
   "  brickGenerator(outline, {hl, wmin, wmax, z0, z1}) yields [x, z_top, width, layer, span, brick]",
   "  brickPreview(outline, opts)  outline + brick rectangles, for show()",
+  "  spineWithBlade(outline, cross, {hl, wmin, wmax, z0, z1, rampLen=10, overlap=10, wipe=5, jog=25, seam0, speed, blade:{H, ew_top}})",
+  "    printable spine: one closed bead per brick (hl 0→full over rampLen, full lap, complementary",
+  "    ramp over the overlap, zero-flow wipe), seam +jog per bead; then a Helix blade. Block with .spine, .helix",
+  "  new SpineBrickwork(outline, cross, opts)  the spine alone; .plan() .beads() .seamPose(d, a) .offsetLength(d)",
+  "printer({nominalWidth=0.75, nominalSpeed=20, maxSpeed=30, speed, travel, tol, seg, flow, …})",
+  "  bead speed v = min(maxSpeed, nominalSpeed*nominalWidth/width) mm/s; nominalSpeed 0 uses speed (mm/min)",
+  "  arc extra {z, hl, dhl, width, dw, speed}: E = ∫ width*hl ds, speed in mm/min overrides the rule",
   "arrange([place, …])          seq with Z-then-XY or XY-then-Z travels",
   "plateCenter(block, plate?)   pose that centers the bound on the plate",
   "circle(b)            bounding circle {cx, cy, r, path, at}",

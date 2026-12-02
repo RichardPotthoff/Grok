@@ -17,7 +17,7 @@
  * if you want to keep it.
  */
 
-import { Arc, Seq, Paint, asBlock } from "./blocks.js";
+import { Arc, Block, Helix, Seq, Slice, Paint, asBlock, composeIface, arcIface } from "./blocks.js";
 import { place, arrange } from "./place.js";
 
 const TAU = 2 * Math.PI;
@@ -414,4 +414,396 @@ export function brickStats(outline, o = {}) {
     area += r[2] * hl;
   }
   return { count, area };
+}
+
+/* ------------------------------------------------------------------------- *
+ * Printing the spine.
+ * ------------------------------------------------------------------------- */
+
+const SEAM_EPS = 1e-9;
+
+function wrapAngle(a) {
+  return Math.atan2(Math.sin(a), Math.cos(a));
+}
+
+/** Offset length of one arc. Same rule as emitArc: s' = s - d * dθ (a hinge becomes a fillet). */
+function offsetLength(s, th, d) {
+  return Math.abs(th) >= 1e-12 ? s - d * th : s;
+}
+
+/** Advance pose [x, y, θ] by one arc, in place. */
+function stepArc(pose, s, th) {
+  const h = 0.5 * th;
+  const chord = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+  pose[0] += chord * Math.cos(pose[2] + h);
+  pose[1] += chord * Math.sin(pose[2] + h);
+  pose[2] += th;
+}
+
+/**
+ * The printed spine: for every layer and every brick one closed bead along
+ * the outline, offset sideways by the brick's x, with the width of the brick.
+ *
+ * The block is a lazy arc stream like Helix: [s, Δθ, extra] rows (one reused
+ * row, copy to keep). It starts at the first point of `outline` (heading 0 in
+ * the block's frame), travels to the first bead and so on. Every row carries
+ * an absolute nozzle height `extra.z` (top of the bead).
+ *
+ * One bead (R = rampLen, Ro = overlap, W = wipe, Lo = length of the offset
+ * outline), distance u along the bead:
+ *   [0, R]            hl rises 0 → full          (nozzle at layer z, thin start)
+ *   [R, Lo]           full bead
+ *   [Lo, Lo + Ro]     hl falls full → 0          (covers the start again)
+ *   [Lo + Ro, +W]     hl 0: wipe, no flow, print speed
+ * Over the overlap the two ramps add up to one full bead, so the volume of a
+ * bead is exactly width * hl * Lo. Then a pen-up jog (width 0) to the next
+ * bead, whose start seam is `jog` further along the neutral outline (the seam
+ * keeps advancing over all beads of all layers, in neutral-axis length, so
+ * the seams of one layer are staggered).
+ *
+ * Widths set the speed in the exporter (printer nominalWidth, nominalSpeed,
+ * maxSpeed); the block only sets `extra.speed` when opts.speed is given.
+ *
+ * Offset convention: the bead x > 0 goes to the side offset(outline, +x) goes.
+ * Not meant to sit under reverse / mirror / offset / scale.
+ *
+ * With `stopAtSingle` (default) the layers stop at the first layer that is a
+ * single brick: that is where the blade starts. plan().blade has its width and
+ * the neutral seam the blade continues at (see spineWithBlade). With no single
+ * brick layer, opts.blade (an object or true) puts the blade on top of the last
+ * layer, its bottom width opts.blade.ew_bottom or min(wmax, width of the last layer).
+ *
+ * @param {Block} outline closed neutral-axis outline of the cutter
+ * @param {Block|Iterable} crossSection the brickGenerator input (outline +
+ *   voids + beams) or an iterable of brick rows [x, z_top, width, layer, span, brick]
+ * @param {{hl?:number, wmin?:number, wmax?:number, z0?:number, z1?:number,
+ *   stagger?:boolean, rampLen?:number, overlap?:number, wipe?:number,
+ *   jog?:number, seam0?:number, stopAtSingle?:boolean, speed?:number, blade?:object|boolean}} [opts]
+ *   rampLen 10, overlap = rampLen, wipe 5, jog 25 (mm); speed in mm/min.
+ */
+export class SpineBrickwork extends Block {
+  constructor(outline, crossSection, opts = {}, fields = {}) {
+    super("spine", fields);
+    this.outline = asBlock(outline);
+    this.cross = crossSection;
+    const rampLen = Number(opts.rampLen ?? 10);
+    this.opts = {
+      hl: opts.hl ?? 0.2,
+      wmin: opts.wmin ?? 0.5,
+      wmax: opts.wmax ?? 1.0,
+      z0: opts.z0 ?? 0,
+      z1: opts.z1,
+      stagger: opts.stagger !== false,
+      rampLen,
+      overlap: Number(opts.overlap ?? rampLen),
+      wipe: Number(opts.wipe ?? 5),
+      jog: Number(opts.jog ?? 25),
+      seam0: Number(opts.seam0 ?? 0),
+      stopAtSingle: opts.stopAtSingle !== false,
+      speed: opts.speed == null ? undefined : Number(opts.speed),
+      blade: opts.blade || null,
+    };
+    this._plan = null;
+  }
+
+  /**
+   * Neutral outline and the bead list. Cached.
+   * @returns {{n:number, S:number[], T:number[], C:number[], Ln:number,
+   *   beads:object[], blade:object|null, bladeSeam:number, zEnd:number, clamped:number}}
+   */
+  plan() {
+    if (this._plan) return this._plan;
+    const o = this.opts;
+    const S = [], T = [];
+    for (const row of this.outline.arcs()) {
+      S.push(row[0]);
+      T.push(row[1] || 0);
+    }
+    const n = S.length;
+    const C = new Array(n + 1);
+    C[0] = 0;
+    for (let i = 0; i < n; i++) C[i + 1] = C[i] + S[i];
+    const Ln = C[n];
+    const rows = [];
+    const src = isBlockLike(this.cross)
+      ? brickGenerator(this.cross, { hl: o.hl, wmin: o.wmin, wmax: o.wmax, z0: o.z0, z1: o.z1, stagger: o.stagger })
+      : this.cross;
+    for (const r of src) rows.push(Array.from(r));
+    const perLayer = new Map();
+    for (const r of rows) perLayer.set(r[3], (perLayer.get(r[3]) || 0) + 1);
+    let stop = Infinity;
+    let blade = null;
+    if (o.stopAtSingle) {
+      const layers = [...perLayer.keys()].sort((a, b) => a - b);
+      for (const k of layers) {
+        if (perLayer.get(k) === 1) {
+          stop = k;
+          const r = rows.find((q) => q[3] === k);
+          blade = { layer: k, width: r[2], x: r[0], z: r[1] - o.hl };
+          break;
+        }
+      }
+    }
+    if (!blade && o.blade && rows.length) {
+      // no single-brick layer: the blade goes on top of the last layer
+      const top = rows[rows.length - 1][3];
+      let a = Infinity, b = -Infinity;
+      for (const r of rows) {
+        if (r[3] !== top) continue;
+        a = Math.min(a, r[0] - 0.5 * r[2]);
+        b = Math.max(b, r[0] + 0.5 * r[2]);
+      }
+      const bo = typeof o.blade === "object" ? o.blade : {};
+      blade = { layer: top + 1, width: bo.ew_bottom ?? Math.min(o.wmax, b - a), x: 0, z: rows[rows.length - 1][1] };
+    }
+    const beads = [];
+    let zEnd = 0;
+    for (const r of rows) {
+      if (r[3] >= stop) break;
+      const k = beads.length;
+      beads.push({
+        k,
+        x: r[0],
+        z: r[1],
+        w: r[2],
+        layer: r[3],
+        span: r[4],
+        brick: r[5],
+        seam: Ln > 0 ? (((o.seam0 + k * o.jog) % Ln) + Ln) % Ln : 0,
+      });
+      zEnd = r[1];
+    }
+    const bladeSeam = Ln > 0 ? (((o.seam0 + beads.length * o.jog) % Ln) + Ln) % Ln : 0;
+    if (blade) blade.seam = bladeSeam;
+    this._plan = { n, S, T, C, Ln, beads, blade, bladeSeam, zEnd, clamped: 0 };
+    return this._plan;
+  }
+
+  /** Bead table [{k, x, z, w, layer, span, brick, seam}], copies. */
+  beads() {
+    return this.plan().beads.map((b) => ({ ...b }));
+  }
+
+  /** Length of the outline offset by d, as it is printed (degenerate arcs count 0). */
+  offsetLength(d) {
+    const P = this.plan();
+    let L = 0;
+    for (let i = 0; i < P.n; i++) L += Math.max(0, offsetLength(P.S[i], P.T[i], d));
+    return L;
+  }
+
+  /**
+   * Pose of the offset outline at neutral position a (block frame), and the
+   * arc index / fraction it falls into. The sideways shift of the start is d
+   * toward the side where offset() shortens a left turn.
+   */
+  seamPose(d, a, out = [0, 0, 0]) {
+    const P = this.plan();
+    const { n, S, T, C, Ln } = P;
+    let i0 = 0;
+    let f0 = 0;
+    if (Ln > 0) {
+      const aa = ((a % Ln) + Ln) % Ln;
+      i0 = n - 1;
+      for (let i = 0; i < n; i++) {
+        if (S[i] > SEAM_EPS && aa >= C[i] - SEAM_EPS && aa < C[i + 1] - SEAM_EPS) {
+          i0 = i;
+          break;
+        }
+      }
+      f0 = Math.min(1, Math.max(0, (aa - C[i0]) / S[i0]));
+    }
+    const pose = [0, d, 0];
+    for (let i = 0; i < i0; i++) stepArc(pose, Math.max(0, offsetLength(S[i], T[i], d)), T[i]);
+    if (f0 > 0) stepArc(pose, Math.max(0, offsetLength(S[i0] * f0, T[i0] * f0, d)), T[i0] * f0);
+    out[0] = pose[0];
+    out[1] = pose[1];
+    out[2] = pose[2];
+    out.i0 = i0;
+    out.f0 = f0;
+    return out;
+  }
+
+  /** Pen-up move from `cur` to `to` (both [x, y, θ]); Z first when it goes up. cur is updated. */
+  *_travel(cur, to, zFrom, zTo, extra, row) {
+    const up = zTo > zFrom + 1e-9;
+    const down = zTo < zFrom - 1e-9;
+    extra.width = 0;
+    extra.dw = 0;
+    extra.hl = 0;
+    extra.dhl = 0;
+    extra.dz = 0;
+    extra.speed = undefined;
+    extra.z = up ? zTo : zFrom;
+    if (up) {
+      row[0] = 0;
+      row[1] = 0;
+      yield row;
+    }
+    const c = Math.cos(cur[2]);
+    const s = Math.sin(cur[2]);
+    const dx = to[0] - cur[0];
+    const dy = to[1] - cur[1];
+    const rx = c * dx + s * dy;
+    const ry = -s * dx + c * dy;
+    const len = Math.hypot(rx, ry);
+    const dh = wrapAngle(to[2] - cur[2]);
+    if (len > 1e-9) {
+      const aim = Math.atan2(ry, rx);
+      row[0] = 0;
+      row[1] = aim;
+      yield row;
+      row[0] = len;
+      row[1] = 0;
+      yield row;
+      row[0] = 0;
+      row[1] = wrapAngle(dh - aim);
+      yield row;
+    } else if (Math.abs(dh) > 1e-12) {
+      row[0] = 0;
+      row[1] = dh;
+      yield row;
+    }
+    cur[0] = to[0];
+    cur[1] = to[1];
+    cur[2] += dh;
+    if (down) {
+      extra.z = zTo;
+      row[0] = 0;
+      row[1] = 0;
+      yield row;
+    }
+  }
+
+  *arcs(_ctx = {}) {
+    const P = this.plan();
+    const o = this.opts;
+    const { n, S, T } = P;
+    if (!(n > 0) || !(P.Ln > 0)) return;
+    const extra = { width: 0, dw: 0, hl: 0, dhl: 0, dz: 0, z: 0, speed: undefined };
+    const row = [0, 0, extra];
+    const cur = [0, 0, 0];
+    const start = [0, 0, 0];
+    let zNow = 0;
+    for (const b of P.beads) {
+      const d = b.x;
+      this.seamPose(d, b.seam, start);
+      yield* this._travel(cur, start, zNow, b.z, extra, row);
+      zNow = b.z;
+
+      const Lo = this.offsetLength(d);
+      if (!(Lo > 0)) continue;
+      const R = Math.min(Math.max(0, o.rampLen), 0.5 * Lo);
+      const Ro = Math.min(Math.max(0, o.overlap), 0.5 * Lo);
+      const W = Math.max(0, o.wipe);
+      const total = Lo + Ro + W;
+      const hlFull = o.hl;
+      const hlAt = (u) => {
+        if (u <= 0) return R > 0 ? 0 : hlFull;
+        if (u < R) return (hlFull * u) / R;
+        if (u <= Lo) return hlFull;
+        if (u < Lo + Ro) return (hlFull * (Lo + Ro - u)) / Ro;
+        return 0;
+      };
+      const marks = [R, Lo, Lo + Ro];
+      const { i0, f0 } = start;
+      let u = 0;
+      let j = 0;
+      let guard = 0;
+      while (u < total - 1e-9 && guard++ < 1e7) {
+        const m = j % (n + 1);
+        j++;
+        let idx, g0, g1;
+        if (m === 0) {
+          idx = i0;
+          g0 = f0;
+          g1 = 1;
+        } else if (m === n) {
+          idx = i0;
+          g0 = 0;
+          g1 = f0;
+        } else {
+          idx = (i0 + m) % n;
+          g0 = 0;
+          g1 = 1;
+        }
+        const gl = g1 - g0;
+        if (!(gl > 1e-12)) continue;
+        const th = T[idx] * gl;
+        let s = offsetLength(S[idx] * gl, th, d);
+        if (s < 0) {
+          s = 0;
+          P.clamped++;
+        }
+        if (s <= 1e-12 && Math.abs(th) < 1e-12) continue;
+        let ua = u;
+        const u1 = Math.min(u + s, total);
+        // split this arc at the ramp marks it contains
+        const cuts = [];
+        for (const mk of marks) if (mk > ua + 1e-9 && mk < u1 - 1e-9) cuts.push(mk);
+        cuts.push(u1);
+        for (const ub of cuts) {
+          const frac = s > 1e-12 ? (ub - ua) / s : 1;
+          const ss = s > 1e-12 ? s * frac : 0;
+          const tt = th * frac;
+          const h0 = hlAt(ua);
+          const h1 = hlAt(ub);
+          extra.width = b.w;
+          extra.dw = 0;
+          extra.hl = 0.5 * (h0 + h1);
+          extra.dhl = h1 - h0;
+          extra.dz = 0;
+          extra.z = b.z;
+          extra.speed = o.speed;
+          row[0] = ss;
+          row[1] = tt;
+          yield row;
+          stepArc(cur, ss, tt);
+          ua = ub;
+        }
+        u = u1;
+      }
+    }
+    if (P.blade) {
+      const to = this.seamPose(0, P.bladeSeam, [0, 0, 0]);
+      yield* this._travel(cur, to, zNow, zNow, extra, row);
+    }
+  }
+
+  computeInterface(_ctx) {
+    let acc = { dx: 0, dy: 0, dtheta: 0, dz: 0 };
+    for (const [s, da] of this.arcs()) acc = composeIface(acc, arcIface(s, da));
+    acc.dz = this.plan().zEnd;
+    return acc;
+  }
+}
+
+function isBlockLike(x) {
+  return x != null && typeof x.arcs === "function" && typeof x.interface === "function";
+}
+
+/** Shortcut: new SpineBrickwork(outline, crossSection, opts). */
+export function spineBrickwork(outline, crossSection, opts = {}) {
+  return new SpineBrickwork(outline, crossSection, opts);
+}
+
+/**
+ * Spine followed by the tapering blade: the layers up to the first
+ * single-brick layer, then a Helix on the neutral axis (offset 0) that
+ * starts at the seam where the spine ended, with that layer's width as
+ * its bottom width. Returns a Seq with .spine and .helix attached.
+ * @param {{H?:number, ew_top?:number, hl?:number}} [opts.blade]
+ */
+export function spineWithBlade(outline, crossSection, opts = {}) {
+  const spine = new SpineBrickwork(outline, crossSection, { ...opts, blade: opts.blade || true });
+  const P = spine.plan();
+  if (!P.blade) return spine;
+  const bo = opts.blade || {};
+  const hl = bo.hl ?? spine.opts.hl;
+  const lap = new Slice(spine.outline, P.bladeSeam, P.bladeSeam + P.Ln);
+  const helix = new Helix(lap, { hl, H: bo.H ?? 10, ew_bottom: P.blade.width, ew_top: bo.ew_top ?? 0.5 });
+  const out = new Seq([spine, helix]);
+  out.spine = spine;
+  out.helix = helix;
+  return out;
 }

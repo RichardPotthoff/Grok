@@ -7,6 +7,17 @@
  *
  * Curves are sampled into G1s. Max step is `seg` mm; chord error is limited by `tol`.
  * Straight arcs are one G1.
+ *
+ * Extrusion: E per mm = width * hl * flow / filament area, integrated along each
+ * sample, so a gradient (dw, dhl) is exact, not just its mid value.
+ *
+ * Speed: one rule for every bead, so the flow stays constant while the bead is
+ * wide, and the width is set by the flow once the nozzle is at its top speed:
+ *   v = min(maxSpeed, nominalSpeed * nominalWidth / width)      [mm/s]
+ * (nominalSpeed 0 switches it off and `speed` is used). An arc may carry its
+ * own `extra.speed` (mm/min) which wins. Speed is re-evaluated when the width
+ * changes by more than 0.005 mm, like the FullControl StepGenerator.
+ * Zero-flow samples (hl 0) print at the same speed: that is the wipe.
  */
 
 const FILAMENT_AREA = (d) => Math.PI * (d / 2) ** 2;
@@ -18,8 +29,11 @@ export function printerDefaults(over = {}) {
     layer: 0.2,
     filament: 1.75,
     flow: 1,
-    speed: 1800,
-    travel: 6000,
+    speed: 1800,        // mm/min, used only when nominalSpeed is 0
+    travel: 6000,       // mm/min
+    nominalWidth: 0.75, // w0 of the speed rule, mm
+    nominalSpeed: 20,   // v0 of the speed rule, mm/s at width w0 (0 = off, use `speed`)
+    maxSpeed: 30,       // vmax, mm/s (reached at width w0 * v0 / vmax)
     temp: 200,
     bed: 60,
     fan: 255,
@@ -78,13 +92,31 @@ function fmt(n) {
   return (Math.round(n * 1000) / 1000).toFixed(3);
 }
 
+/** Print speed in mm/min for a bead of this width (see the header). */
+export function speedFor(p, width) {
+  const v0 = p.nominalSpeed;
+  if (!(v0 > 0) || !(width > 0)) return p.speed;
+  const w0 = p.nominalWidth > 0 ? p.nominalWidth : width;
+  let v = (v0 * w0) / width;
+  if (p.maxSpeed > 0 && v > p.maxSpeed) v = p.maxSpeed;
+  return v * 60;
+}
+
+/** Mean of w(t) * h(t) over t in [0, 1] for linear w (a0 to a1) and h (b0 to b1). */
+function meanProduct(a0, a1, b0, b1) {
+  return (a0 * b0 + a1 * b1) / 3 + (a0 * b1 + a1 * b0) / 6;
+}
+
 /**
  * Sample one arc into points. Z, bead width, and layer height come from
  * the arc's extra when set, otherwise from the printer.
  *   extra.z   absolute nozzle Z at the end of this arc (constant along it)
  *   extra.hl  layer height (bead fills [z - hl, z])
  *   extra.width  bead width
- * Volume is width * hl * length. Z is emitted only when it changes.
+ *   extra.dw, extra.dhl  change over the arc (hl and width are mid values)
+ *   extra.speed  feed in mm/min, otherwise the speed rule
+ * Volume is the integral of width * hl over the length. Z is emitted only
+ * when it changes.
  *
  * Sampling: max step `seg`, and chord error limited by `tol`.
  */
@@ -97,6 +129,7 @@ function* arcSamples(pose, s, da, extra, p, state) {
   const dhl = extra && extra.dhl != null ? extra.dhl : 0;
   const dz = extra && extra.dz != null ? extra.dz : 0;
   const zAbs = extra && extra.z != null ? extra.z : null;
+  const fAbs = extra && extra.speed != null ? extra.speed : null;
   const zStart = state.z;
 
   const seg = p.seg || 1;
@@ -111,18 +144,34 @@ function* arcSamples(pose, s, da, extra, p, state) {
   }
   const ds = s / n;
   const dda = da / n;
-  const area = (wMid || 0) * hlMid * (p.flow || 1);
-  const ePer = area / FILAMENT_AREA(p.filament || 1.75);
+  const flow = p.flow || 1;
+  const filament = FILAMENT_AREA(p.filament || 1.75);
 
   for (let i = 0; i < n; i++) {
+    const t0 = i / n;
     const t = (i + 1) / n;
+    const w0 = wMid + (t0 - 0.5) * dw;
     const width = wMid + (t - 0.5) * dw;
+    const h0 = Math.max(0, hlMid + (t0 - 0.5) * dhl);
     const hl = Math.max(0, hlMid + (t - 0.5) * dhl);
     stepPose(pose, ds, dda);
     state.s += Math.abs(ds);
-    if (!travel) state.e += Math.abs(ds) * ePer;
+    if (!travel) state.e += (Math.abs(ds) * meanProduct(w0, width, h0, hl) * flow) / filament;
     const z = zAbs != null ? zAbs : zStart + dz * t;
     state.z = z;
+    let f;
+    if (travel) {
+      f = p.travel;
+      state.wq = null; // the next strand gets its own speed
+    } else if (fAbs != null) {
+      f = fAbs;
+    } else {
+      if (state.wq == null || Math.abs(width - state.wq) > 0.005) {
+        state.wq = width;
+        state.fw = speedFor(p, width);
+      }
+      f = state.fw;
+    }
     yield {
       x: pose[0],
       y: pose[1],
@@ -131,7 +180,7 @@ function* arcSamples(pose, s, da, extra, p, state) {
       travel,
       width,
       hl,
-      f: travel ? p.travel : p.speed,
+      f,
     };
   }
 }
@@ -141,8 +190,8 @@ export function* gcodeLines(block, printer = {}) {
   const p = printerDefaults(printer);
   yield startText(p);
   const pose = [0, 0, 0];
-  const state = { s: 0, e: 0, z: 0 };
-  let prevTravel = true;
+  const state = { s: 0, e: 0, z: 0, wq: null, fw: 0 };
+  let lastF = null;
   let prevZ = null;
   for (const [s, da, extra] of block.arcs()) {
     for (const pt of arcSamples(pose, s, da, extra, p, state)) {
@@ -152,32 +201,45 @@ export function* gcodeLines(block, printer = {}) {
         prevZ = pt.z;
       }
       if (!pt.travel) words.push(`E${fmt(pt.e)}`);
-      if (pt.travel !== prevTravel) words.push(`F${Math.round(pt.f || p.speed)}`);
-      prevTravel = pt.travel;
+      const f = Math.round(pt.f || p.speed);
+      if (f !== lastF) {
+        words.push(`F${f}`);
+        lastF = f;
+      }
       yield words.join(" ");
     }
   }
   yield endText(p);
 }
 
-/** Totals without keeping the lines. Volume uses each arc's width and hl. */
+/** Totals without keeping the lines. Volume uses each arc's width and hl, gradients included. */
 export function gcodeStats(block, printer = {}) {
   const p = printerDefaults(printer);
   let length = 0;
   let filament = 0;
+  let seconds = 0;
   let zMax = p.z0 ?? p.layer ?? 0.2;
+  const area = FILAMENT_AREA(p.filament || 1.75);
   for (const [s, , extra] of block.arcs()) {
     const len = Math.abs(s);
     length += len;
-    if (len < 1e-9 || (extra && extra.width === 0)) continue;
+    if (len < 1e-9 || (extra && extra.width === 0)) {
+      seconds += (len * 60) / (p.travel || 6000);
+      continue;
+    }
     const width = extra && extra.width != null ? extra.width : p.width || p.nozzle;
+    const dw = extra && extra.dw != null ? extra.dw : 0;
     const hl = extra && extra.hl != null ? extra.hl : p.layer || 0.2;
+    const dhl = extra && extra.dhl != null ? extra.dhl : 0;
     const z = extra && extra.z != null ? extra.z : (p.z0 ?? hl) + (p.pitch || 0) * length;
     if (z > zMax) zMax = z;
-    filament += (len * width * hl * (p.flow || 1)) / FILAMENT_AREA(p.filament || 1.75);
+    const h0 = Math.max(0, hl - 0.5 * dhl);
+    const h1 = Math.max(0, hl + 0.5 * dhl);
+    filament += (len * meanProduct(width - 0.5 * dw, width + 0.5 * dw, h0, h1) * (p.flow || 1)) / area;
+    const f = extra && extra.speed != null ? extra.speed : speedFor(p, width);
+    seconds += (len * 60) / (f || 1800);
   }
-  const minutes = length / (p.speed || 1800);
-  return { length, filament, minutes, zMax };
+  return { length, filament, minutes: seconds / 60, zMax };
 }
 
 /**
@@ -192,13 +254,30 @@ export function gcodeStats(block, printer = {}) {
 export function tubeMesh(block, printer = {}) {
   const p = printerDefaults(printer);
   const pose = [0, 0, 0];
-  const state = { s: 0, e: 0, z: 0 };
+  const state = { s: 0, e: 0, z: 0, wq: null, fw: 0 };
   const rings = [];
+  // A strand ends at a travel, and where the flow stays at zero (a wipe):
+  // the next ring then starts a new strand, so no ribbon joins the jogs.
+  let brk = true;
+  let lastZero = false;
   // no initial ring — the first sample establishes the start height
   for (const [s, da, extra] of block.arcs()) {
     for (const pt of arcSamples(pose, s, da, extra, p, state)) {
-      if (pt.travel) continue;
-      rings.push(ringAt(pose, pt.z, (pt.width || 0.4) / 2, pt.hl || 0.2));
+      if (pt.travel) {
+        brk = true;
+        lastZero = false;
+        continue;
+      }
+      const zero = pt.hl <= 1e-9;
+      if (zero && lastZero) {
+        brk = true;
+        continue;
+      }
+      const ring = ringAt(pose, pt.z, (pt.width || 0.4) / 2, pt.hl);
+      ring.brk = brk;
+      brk = false;
+      lastZero = zero;
+      rings.push(ring);
     }
   }
   return loft(rings);
@@ -261,6 +340,7 @@ function loft(rings) {
   };
 
   for (let i = 0; i < nRings - 1; i++) {
+    if (rings[i + 1].brk) continue; // new strand: no faces back to the previous ring
     for (let k = 0; k < nPer; k++) {
       const k1 = (k + 1) % nPer;
       const i0 = i * nPer + k;
@@ -329,6 +409,7 @@ export async function gcodeToMesh(source, printer = {}) {
   let absE = true;
   let x = 0, y = 0, z = p.z0 ?? nominalHl, e = 0;
   let heading = 0;
+  let wasExtruding = false;
   const rings = [];
 
   const parseWords = (line) => {
@@ -372,7 +453,12 @@ export async function gcodeToMesh(source, printer = {}) {
       const volume = de * filamentArea;
       const width = Math.max(0.05, volume / (len * nominalHl));
       const pose = [nx, ny, heading];
-      rings.push(ringAt(pose, nz, width / 2, nominalHl));
+      const ring = ringAt(pose, nz, width / 2, nominalHl);
+      ring.brk = !wasExtruding;
+      rings.push(ring);
+      wasExtruding = true;
+    } else {
+      wasExtruding = false;
     }
 
     x = nx; y = ny; z = nz; e = ne;

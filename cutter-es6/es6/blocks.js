@@ -1282,6 +1282,10 @@ function ownPaint(fields) {
     out.z = Number(fields.z);
     any = true;
   }
+  if (fields.speed != null) {
+    out.speed = Number(fields.speed);
+    any = true;
+  }
   if (fields.fill != null) {
     out.fill = fields.fill;
     any = true;

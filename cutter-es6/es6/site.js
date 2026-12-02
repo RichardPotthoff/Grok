@@ -61,6 +61,12 @@ add("brickwork/cutsY", brickwork.cutsY,
 add("brickwork/extrusionOrder", brickwork.extrusionOrder,
   "extrusionOrder(n) — print order of n lines side by side");
 add("brickwork/MinHeap", brickwork.MinHeap, "MinHeap — numbers in a Float64Array: push, pop, peek, clear, length");
+add("brickwork/SpineBrickwork", brickwork.SpineBrickwork,
+  "new SpineBrickwork(outline, crossSection, {hl, wmin, wmax, z0, z1, rampLen, overlap, wipe, jog, seam0, speed, stopAtSingle, blade}) — printable beads of every brick, one lap each");
+add("brickwork/spineBrickwork", brickwork.spineBrickwork,
+  "spineBrickwork(outline, crossSection, opts) — the spine block alone");
+add("brickwork/spineWithBlade", brickwork.spineWithBlade,
+  "spineWithBlade(outline, crossSection, {…spine opts, blade:{H, ew_top, hl}}) — spine, then a Helix blade from the same seam");
 
 /** Module bag for load("brickwork") */
 site.set("brickwork", {
@@ -73,6 +79,9 @@ site.set("brickwork", {
   cutsY: brickwork.cutsY,
   extrusionOrder: brickwork.extrusionOrder,
   MinHeap: brickwork.MinHeap,
+  SpineBrickwork: brickwork.SpineBrickwork,
+  spineBrickwork: brickwork.spineBrickwork,
+  spineWithBlade: brickwork.spineWithBlade,
 });
 
 export function siteHas(key) {

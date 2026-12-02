@@ -42,6 +42,12 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Whether `arrange` / `place` is the way to stack spine + blade, or a single block that owns both.
 - Collisions when combining: the Z/XY travel split covers the obvious cases; true part-on-part combining will need a closer look.
 
+## Spine printing (v71)
+
+`brickwork.js`: `SpineBrickwork(outline, crossSection, opts)` and `spineWithBlade(outline, crossSection, opts)` (Examples/spinePrint). One closed bead per brick, `x` = offset, bead `z` = layer top, nozzle at that z all the time. Per bead: `hl` ramps 0→full over `rampLen` (10 mm), one full lap, complementary ramp-down over `overlap` (10 mm, the two ramps add up to one bead), zero-flow `wipe` (5 mm), pen-up jog, next seam `jog` (25 mm) further along the neutral outline, over all beads and layers. The spine stops at the first single-brick layer; the Helix blade continues at the next seam on the neutral axis with that layer's width as `ew_bottom`.
+
+`gcode.js`: E is the integral of `width*hl` per sample (gradients exact). Speed rule `v = min(maxSpeed, nominalSpeed*nominalWidth/width)` (printer: 20 mm/s at 0.75 mm, max 30 mm/s; `nominalSpeed: 0` uses `speed`); `extra.speed` (mm/min) overrides. `tubeMesh` / `gcodeToMesh` start a new strand after a travel and skip the zero-flow wipe.
+
 ## Recent state (2026-11-26 … 2026-12-02)
 
 - Nozzle Z is the top of the bead; tube fills `[z - hl, z]`.

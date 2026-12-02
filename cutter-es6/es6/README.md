@@ -15,7 +15,7 @@ Vanilla modules — no React, no bundler. GitHub Pages can serve them as-is.
 | `path-xform.js` | Exact rotate / mirror / stitch |
 | `turtle-cmd.js` | Stack tape (`ah`, `loop`, `seg`, `emit`, …) |
 | `blocks.js` | Lazy block classes (`Arc`, `Seq`, `Repeat`, …) + relative `interface()` |
-| `brickwork.js` | Brickwork of an extruded cross-section: `brickGenerator`, `brickPreview`, leapfrog `spansAt` |
+| `brickwork.js` | Brickwork of an extruded cross-section: `brickGenerator`, `brickPreview`, leapfrog `spansAt`; printing it: `SpineBrickwork`, `spineWithBlade` |
 | `drawing-repl.js` | Constrained JS REPL (`define`, `show`) over blocks |
 | `webgl-cutter.js` | `WebGLCutter` 3D preview |
 | `curve-editor-widget.js` | anywidget `_esm` render |
