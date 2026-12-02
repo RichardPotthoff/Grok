@@ -173,6 +173,55 @@ const mesh = spokeMesh({
 show3D(mesh);
 `;
 
+export const SPINE_BRICKWORK_SCRIPT = `// Cookie-cutter spine: cross-section outline and its brickwork.
+// Frame: x = offset from the cutter outline, y = z. Solid lies to the left of
+// the walking direction: outer outline CCW, void CW (mirror), beam CCW.
+const { brickGenerator, brickPreview } = await load("brickwork");
+const oo = Infinity;
+const hs = 5.0;   // spine height
+const wst = 1.2;  // width of the neck at the top
+const w = 0.71;   // wall thickness
+const hl = 0.2;   // layer height
+
+let outerHalf = seq(ata([0, 0, 0], [2.5, 1.8, 90 * deg], oo, 3, 0.5));
+outerHalf = seq(
+  outerHalf,
+  ata(outerHalf.interface(), [0.5 * wst, hs, 180 * deg], 1.5, 0, oo),
+  seg(0.5 * wst),
+);
+const spineOutline = seq(outerHalf, reverse(outerHalf));
+
+const voidHalf = seq(
+  ata([0, w, 0], [2.5 - w, 1.8, 90 * deg], oo, 3 - w, 0.5),
+  ata([2.5 - w, 1.8, 90 * deg], [0.25, hs - 1.2 * w, 180 * deg], 1.5 - w, 0, oo),
+  seg(0.25, 0),
+);
+const spineVoid = mirror(seq(voidHalf, reverse(voidHalf)));
+const spineBeam = repeat(
+  seq(seg(0.25), turn(90 * deg), seg(hs - 2.2 * w), turn(90 * deg), seg(0.25)),
+  2,
+);
+
+// the whole cross-section: outer outline + void + beam
+const spine = arrange([
+  place(spineOutline, [0, 0, 0]),
+  place(spineVoid, [0, w, 180 * deg]),
+  place(spineBeam, [0, w, 0]),
+]);
+store("spine", spine);
+
+// bricks: [x_center (offset), z_top (nozzle), width, layer, span, brick]
+const opts = { hl, wmin: 0.5, wmax: 1.0, z0: 0, z1: hs };
+let count = 0;
+for (const [x, z, bw, layer, span, i] of brickGenerator(spine, opts)) {
+  if (layer < 6) print(layer, span, i, x.toFixed(3), z.toFixed(2), bw.toFixed(3));
+  count++;
+}
+print("bricks", count);
+
+show(brickPreview(spine, opts), { width: 0.05 });
+`;
+
 export const EXAMPLES = {
   "Examples/spoke": DEFAULT_SCRIPT,
   "Examples/star6": STAR6_SCRIPT,
@@ -181,6 +230,7 @@ export const EXAMPLES = {
   "Examples/geom": GEOM_SCRIPT,
   "Examples/helixDuck": HELIX_DUCK_SCRIPT,
   "Examples/spokeCam": SPOKE_CAM_SCRIPT,
+  "Examples/spineBrickwork": SPINE_BRICKWORK_SCRIPT,
 };
 
 export const API_HELP = [
@@ -195,6 +245,9 @@ export const API_HELP = [
   "helix(outline, {hl, H, ew_bottom, ew_top})  helical extrusion, mid+gradient extras",
   "spokeMesh({ostart, oline, istart, iline, H, hl, n, m, rfo, rfi, sa, pitchO, pitchI, wo, wi})",
   "place(block, [x, y, θ, z])   absolute target pose",
+  "load('brickwork')           {brickGenerator, brickPreview, brickRects, spansAt, walkArrange, cutsY, MinHeap, extrusionOrder}",
+  "  brickGenerator(outline, {hl, wmin, wmax, z0, z1}) yields [x, z_top, width, layer, span, brick]",
+  "  brickPreview(outline, opts)  outline + brick rectangles, for show()",
   "arrange([place, …])          seq with Z-then-XY or XY-then-Z travels",
   "plateCenter(block, plate?)   pose that centers the bound on the plate",
   "circle(b)            bounding circle {cx, cy, r, path, at}",

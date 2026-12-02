@@ -11,6 +11,7 @@ import {
   intersectLineLine,
   intersect,
 } from "./intersect.js";
+import * as brickwork from "./brickwork.js";
 
 /** path → value. Paths use the same slash form as user scripts. */
 export const site = new Map();
@@ -42,6 +43,36 @@ site.set("geom", {
   intersectCL: intersectCircleLine,
   intersectLL: intersectLineLine,
   intersect,
+});
+
+// brickwork/
+add("brickwork/brickGenerator", brickwork.brickGenerator,
+  "brickGenerator(outline, {hl, wmin, wmax, z0, z1}) — yields [x, z_top, width, layer, span, brick]");
+add("brickwork/brickPreview", brickwork.brickPreview,
+  "brickPreview(outline, opts) — outline plus brick rectangles, for show()");
+add("brickwork/brickRects", brickwork.brickRects,
+  "brickRects(bricks, {hl, fills, stroke, lineWidth}) — rectangle block for a brick stream");
+add("brickwork/spansAt", brickwork.spansAt,
+  "spansAt(outline, h) — solid spans [x0, x1] of the line y = h (leapfrog over enter/leave heaps)");
+add("brickwork/walkArrange", brickwork.walkArrange,
+  "walkArrange(block, start?) — absolute arc rows [x, y, θ, s, dθ], pen-up moves skipped");
+add("brickwork/cutsY", brickwork.cutsY,
+  "cutsY(x, y, θ, s, dθ, h, buf) — cuts of y = h with one arc, triples [s, Δθ, x]");
+add("brickwork/extrusionOrder", brickwork.extrusionOrder,
+  "extrusionOrder(n) — print order of n lines side by side");
+add("brickwork/MinHeap", brickwork.MinHeap, "MinHeap — numbers in a Float64Array: push, pop, peek, clear, length");
+
+/** Module bag for load("brickwork") */
+site.set("brickwork", {
+  brickGenerator: brickwork.brickGenerator,
+  brickPreview: brickwork.brickPreview,
+  brickRects: brickwork.brickRects,
+  brickStats: brickwork.brickStats,
+  spansAt: brickwork.spansAt,
+  walkArrange: brickwork.walkArrange,
+  cutsY: brickwork.cutsY,
+  extrusionOrder: brickwork.extrusionOrder,
+  MinHeap: brickwork.MinHeap,
 });
 
 export function siteHas(key) {
