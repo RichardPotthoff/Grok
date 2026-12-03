@@ -307,6 +307,8 @@ export const EXAMPLES = {
   "Examples/spokeCam": SPOKE_CAM_SCRIPT,
   "Examples/spineBrickwork": SPINE_BRICKWORK_SCRIPT,
   "Examples/spinePrint": SPINE_PRINT_SCRIPT,
+  // Same script as spinePrint: the complete duck cookie cutter (spine + Helix blade).
+  "Examples/duckCookieCutter": SPINE_PRINT_SCRIPT,
 };
 
 export const API_HELP = [
@@ -852,6 +854,57 @@ export function describe(v) {
   return String(v);
 }
 
+export function isExamplesPath(name) {
+  const n = String(name || "").replace(/\\/g, "/");
+  return n === "Examples" || n.startsWith("Examples/");
+}
+
+export function isTrashPath(name) {
+  const n = String(name || "").replace(/\\/g, "/");
+  return n === "trash" || n.startsWith("trash/");
+}
+
+function uniqueScriptName(name, taken) {
+  if (!taken.has(name)) return name;
+  let i = 2;
+  while (taken.has(`${name}-${i}`)) i += 1;
+  return `${name}-${i}`;
+}
+
+/**
+ * Examples/ is a built-in read-only folder. Drop stored copies that still
+ * match the JS string, and move any edited copy to trash/Examples/... so
+ * the user's changes are not lost.
+ */
+export function migrateExampleScripts(scripts, examples = EXAMPLES) {
+  const list = Array.isArray(scripts) ? scripts : [];
+  const taken = new Set();
+  for (const s of list) {
+    const name = s && s.name != null ? String(s.name) : "";
+    if (name && !isExamplesPath(name)) taken.add(name);
+  }
+  const kept = [];
+  const moved = [];
+  const dropped = [];
+  for (const s of list) {
+    const name = s && s.name != null ? String(s.name) : "";
+    if (!isExamplesPath(name)) {
+      kept.push(s);
+      continue;
+    }
+    const builtin = Object.prototype.hasOwnProperty.call(examples, name) ? examples[name] : undefined;
+    if (builtin != null && String(s.text || "") === String(builtin)) {
+      dropped.push({ id: s && s.id, name });
+      continue;
+    }
+    const dest = uniqueScriptName(name.startsWith("trash/") ? name : "trash/" + name, taken);
+    taken.add(dest);
+    kept.push({ ...s, name: dest });
+    moved.push({ id: s && s.id, from: name, to: dest });
+  }
+  return { scripts: kept, moved, dropped };
+}
+
 export function newScript(name = "Script", text = "") {
   return {
     id: "s" + Math.random().toString(36).slice(2, 8),
@@ -874,16 +927,26 @@ export function loadSession() {
     }
     const data = JSON.parse(raw);
     if (data && Array.isArray(data.scripts) && data.scripts.length) {
+      const incoming = data.scripts.map((s, i) => ({
+        id: s.id || "s" + i,
+        name: s.name || "Script " + (i + 1),
+        text: String(s.text || ""),
+        ok: s.ok === true,
+      }));
+      const migration = migrateExampleScripts(incoming);
+      const scripts = migration.scripts.length ? migration.scripts : [newScript("spoke", DEFAULT_SCRIPT)];
+      let active = 0;
+      const prev = incoming[clampIndex(data.active, incoming.length)];
+      if (prev) {
+        const idx = scripts.findIndex((s) => s.id === prev.id);
+        active = idx >= 0 ? idx : 0;
+      }
       return {
-        scripts: data.scripts.map((s, i) => ({
-          id: s.id || "s" + i,
-          name: s.name || "Script " + (i + 1),
-          text: String(s.text || ""),
-          ok: s.ok === true,
-        })),
-        active: clampIndex(data.active, data.scripts.length),
+        scripts,
+        active,
         shader: data.shader === "flat" ? "flat" : "phong",
         showPlate: data.showPlate !== false,
+        exampleMigration: { moved: migration.moved, dropped: migration.dropped },
       };
     }
     if (data && typeof data.script === "string") {
@@ -900,7 +963,7 @@ export function saveSession(session) {
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({
-        scripts: session.scripts.map((s) => ({
+        scripts: session.scripts.filter((s) => !isExamplesPath(s && s.name)).map((s) => ({
           id: s.id,
           name: s.name,
           text: s.text,

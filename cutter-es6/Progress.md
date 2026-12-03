@@ -1,6 +1,6 @@
 # Drawing REPL — progress
 
-Handoff for the next chat. Last updated 2026-12-02.
+Handoff for the next chat. Last updated 2026-12-03.
 
 **Goal:** arc-only turtle. Primitive is the circular arc. Live geometry is `[[s, Δθ], …]` plus a start pose. The document is a tree of **blocks** (stream operators); flatten only to draw, hit-test, or export. 3D-printing extrusion paths are the goal.
 
@@ -33,7 +33,7 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Connectors (`ata`, `line`, `biarc`) accept a 4th z and gradient extras. Spoke Δz/Δwidth/Δhl are distributed across ATA arcs by length so a multi-arc connector does not multiply the step.
 - G-code preview: `gcodeToMesh(source)` streams a File/Blob/async iterable (never buffers the whole file). `showGcode` and the 3D panel G-code button. Width inferred from ΔE.
 - 3D preview: Phong (default) and flat shaders, 200×200 build plate at z=0 (10 mm grid, thicker origin, transparent from below, ignored by camera fit). Settings dialog. Clear button. Shader and showPlate persist.
-- Examples: `Examples/helixDuck`, `Examples/spokeCam`. `Block` is on the REPL.
+- Examples: `Examples/helixDuck`, `Examples/spokeCam`, `Examples/spineBrickwork`, `Examples/spinePrint`, `Examples/duckCookieCutter` (same script as spinePrint). `Block` is on the REPL. The Examples folder is read-only; built-in strings are used directly and are not stored in localStorage.
 
 **Open for the brickwork pass:**
 
@@ -47,6 +47,14 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 `brickwork.js`: `SpineBrickwork(outline, crossSection, opts)` and `spineWithBlade(outline, crossSection, opts)` (Examples/spinePrint). One closed bead per brick, `x` = offset, bead `z` = layer top, nozzle at that z all the time. Per bead: `hl` ramps 0→full over `rampLen` (10 mm), one full lap, complementary ramp-down over `overlap` (10 mm, the two ramps add up to one bead), zero-flow `wipe` (5 mm), pen-up jog, next seam `jog` (25 mm) further along the neutral outline, over all beads and layers. The spine stops at the first single-brick layer; the Helix blade continues at the next seam on the neutral axis with that layer's width as `ew_bottom`.
 
 `gcode.js`: E is the integral of `width*hl` per sample (gradients exact). Speed rule `v = min(maxSpeed, nominalSpeed*nominalWidth/width)` (printer: 20 mm/s at 0.75 mm, max 30 mm/s; `nominalSpeed: 0` uses `speed`); `extra.speed` (mm/min) overrides. `tubeMesh` / `gcodeToMesh` start a new strand after a travel and skip the zero-flow wipe.
+
+
+## Examples folder, trash, and 3D grid (v72)
+
+- `Examples/duckCookieCutter` is the complete duck cookie cutter print (spine + Helix blade). It reuses the `SPINE_PRINT_SCRIPT` text already used by `Examples/spinePrint`.
+- Examples is a read-only folder: opening an example uses the JS string constant and is not copied into localStorage. Stored `Examples/...` copies that still match the built-in text are dropped on load; edited copies are moved to `trash/Examples/...`. Edits can be kept with **Save copy** under a user path.
+- **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
+- 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
 ## Recent state (2026-11-26 … 2026-12-02)
 

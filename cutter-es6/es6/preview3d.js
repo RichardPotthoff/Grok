@@ -3,7 +3,8 @@
  *
  * Shaders: "phong" (default) or "flat" (directional / axis-colored normals).
  * Optional 200×200 build plate at z=0 with a 10 mm grid. The plate is not
- * included in the camera fit and is transparent when viewed from below.
+ * included in the camera fit. The grid is equally visible from above and
+ * below. Center lines (x=100, y=100) carry 1/5/10 mm ruler ticks.
  */
 
 import * as M4 from "./m4.js";
@@ -289,10 +290,10 @@ export class PathView {
       }
     }
 
-    // Build plate (lines). Transparent from below.
+    // Build plate (lines). Same alpha from above and below. Depth test
+    // keeps the mesh in front when looking down; depth writes are off so
+    // the see-through plate does not occlude the model from below.
     if (this.showPlate && this._plate) {
-      const el = this.camera.elev;
-      const fromBelow = el < -0.05;
       const prog = this._progs.line;
       gl.useProgram(prog);
       const pos = gl.getAttribLocation(prog, "a_position");
@@ -306,12 +307,14 @@ export class PathView {
       gl.enableVertexAttribArray(col);
       gl.vertexAttribPointer(col, 3, gl.FLOAT, false, 24, 12);
       gl.uniformMatrix4fv(mat, false, new Float32Array(mvp));
-      gl.uniform1f(alpha, fromBelow ? 0.12 : 0.85);
+      gl.uniform1f(alpha, 0.85);
 
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
       gl.lineWidth(1);
       gl.drawArrays(gl.LINES, 0, this._plate.count);
+      gl.depthMask(true);
       gl.disable(gl.BLEND);
     }
   }
@@ -328,10 +331,12 @@ function compile(gl, type, src) {
   return sh;
 }
 
-/** 200×200 plate at z=0, 10 mm grid, thicker axes at 0. Origin at corner. */
-function buildPlate() {
+/** 200×200 plate at z=0, 10 mm grid, thicker axes at 0. Origin at corner.
+ *  Ruler ticks on the center lines (x=100, y=100): 1 / 5 / 10 mm. */
+export function buildPlate() {
   const size = 200;
   const step = 10;
+  const mid = size / 2;
   const verts = [];
   const push = (x, y, z, r, g, b) => {
     verts.push(x, y, z, r, g, b);
@@ -344,6 +349,19 @@ function buildPlate() {
     push(i, size, 0, ...c);
     push(0, i, 0, ...c);
     push(size, i, 0, ...c);
+  }
+  // Subtle ruler ticks on the two center grid lines, like a scale:
+  // 1 mm short, 5 mm a bit longer, 10 mm longest.
+  const tick = [0.50, 0.46, 0.40];
+  const tickLen = (i) => (i % 10 === 0 ? 2.4 : i % 5 === 0 ? 1.6 : 0.8);
+  for (let i = 0; i <= size; i += 1) {
+    const L = tickLen(i);
+    // ticks on x = mid, extending along ±x
+    push(mid - L, i, 0, ...tick);
+    push(mid + L, i, 0, ...tick);
+    // ticks on y = mid, extending along ±y
+    push(i, mid - L, 0, ...tick);
+    push(i, mid + L, 0, ...tick);
   }
   return {
     vertices: new Float32Array(verts),

@@ -18,6 +18,8 @@ import {
   PRINT_SCRIPT,
   EXAMPLES,
   DrawingRepl,
+  isExamplesPath,
+  isTrashPath,
   loadSession,
   newScript,
   saveSession,
@@ -46,6 +48,10 @@ let rightOpen = false;
 const rightViews = new Set(); // "preview" | "objects" | "log" — multi-select
 const hiddenScripts = new Set();
 
+// Opened built-in example (not stored). null when a user script is active.
+let examplePath = null;
+let exampleDirty = false;
+
 const editors = scripts.map(
   (s, i) =>
     new ScriptWidget({
@@ -55,6 +61,13 @@ const editors = scripts.map(
       layout: { ...fill, height: "100%" },
     }),
 );
+
+const exampleEditor = new ScriptWidget({
+  id: "script-example",
+  value: "",
+  name: "",
+  layout: { ...fill, height: "100%" },
+});
 
 function editorText(i) {
   return editors[i] ? editors[i].get("value") || "" : "";
@@ -66,12 +79,16 @@ function scriptName(i) {
 
 function persist() {
   scripts.forEach((s, i) => {
+    if (isExamplesPath(scriptName(i)) || isExamplesPath(s.name)) return;
     s.text = editorText(i);
     s.name = editors[i].get("name") || s.name;
   });
+  const stored = scripts.filter((s, i) => !isExamplesPath(scriptName(i)) && !isExamplesPath(s.name));
+  let storedActive = stored.indexOf(scripts[active]);
+  if (storedActive < 0) storedActive = 0;
   saveSession({
-    scripts,
-    active,
+    scripts: stored,
+    active: storedActive,
     shader: preview3d.get("shader") || "phong",
     showPlate: preview3d.get("showPlate") !== false,
   });
@@ -95,6 +112,8 @@ const btnPrint = new Button({ description: "Print" });
 const btnClearStore = new Button({ description: "Clear store" });
 const btnClearCanvas = new Button({ description: "Clear" });
 const btnRename = new Button({ description: "Rename" });
+const btnEmptyTrash = new Button({ description: "Empty trash" });
+const btnSaveCopy = new Button({ description: "Save copy" });
 const btnDone = new Button({ description: "Done" });
 const btnHideOutput = new Button({ description: "Output" });
 
@@ -258,7 +277,7 @@ const fileTree = new Tree({
 const filesHead = new HBox({
   wrap: true,
   gap: "4px",
-  children: [btnNew, btnRename, btnZipDown, btnZipUp, btnSpoke, btnStar, btnSlice, btnPrint],
+  children: [btnNew, btnRename, btnEmptyTrash, btnZipDown, btnZipUp, btnSpoke, btnStar, btnSlice, btnPrint],
   layout: {
     display: "flex",
     flexWrap: "wrap",
@@ -422,9 +441,10 @@ function publishStrokes() {
 function refreshFilesList() {
   const nodes = [];
   const seen = new Set();
-  // user scripts
+  // user scripts (Examples/ is built-in and never listed from storage)
   scripts.forEach((s, i) => {
     const name = scriptName(i);
+    if (isExamplesPath(name)) return;
     const parts = name.split("/").filter(Boolean);
     let parent = "";
     for (let k = 0; k < parts.length - 1; k++) {
@@ -466,6 +486,11 @@ function renameScript(idx) {
   if (!next) return;
   const name = next.trim().replace(/^\/+|\/+$/g, "");
   if (!name || name === cur) return;
+  if (isExamplesPath(name)) {
+    repl.note("Examples is read-only");
+    publishLog();
+    return;
+  }
   editors[idx].set("name", name);
   editors[idx].save_changes();
   scripts[idx].name = name;
@@ -486,6 +511,11 @@ function renameFolder(dir) {
   if (!next) return;
   const to = next.trim().replace(/^\/+|\/+$/g, "");
   if (!to || to === dir) return;
+  if (isExamplesPath(to)) {
+    repl.note("Examples is read-only");
+    publishLog();
+    return;
+  }
   scripts.forEach((s, i) => {
     const name = scriptName(i);
     if (name === dir || name.startsWith(dir + "/")) {
@@ -507,25 +537,193 @@ function renameFolder(dir) {
 }
 
 function updateHideOutputButton() {
-  const id = scripts[active]?.id;
+  const id = examplePath ? exampleScriptId(examplePath) : scripts[active]?.id;
   const hidden = id && hiddenScripts.has(id);
   btnHideOutput.set("description", hidden ? "Output off" : "Output on");
   btnHideOutput.set("button_style", hidden ? "" : "primary");
   btnHideOutput.save_changes();
 }
 
+function clearExampleState() {
+  examplePath = null;
+  exampleDirty = false;
+}
+
+function exampleScriptId(path) {
+  return "ex:" + path;
+}
+
+function openConfirm(title, message, confirmLabel) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:50;";
+    const card = document.createElement("form");
+    card.style.cssText = "background:#f7f3ea;padding:16px;border-radius:8px;min-width:260px;max-width:90vw;display:flex;flex-direction:column;gap:10px;";
+    const h = document.createElement("div");
+    h.textContent = title || "Confirm";
+    h.style.fontWeight = "600";
+    const p = document.createElement("div");
+    p.textContent = message || "";
+    p.style.cssText = "font-size:14px;line-height:1.4;";
+    const buttons = document.createElement("div");
+    buttons.style.cssText = "display:flex;gap:8px;justify-content:flex-end;";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Cancel";
+    const ok = document.createElement("button");
+    ok.type = "submit";
+    ok.textContent = confirmLabel || "OK";
+    buttons.append(cancel, ok);
+    card.append(h, p, buttons);
+    overlay.append(card);
+    document.body.append(overlay);
+    const close = (value) => {
+      overlay.remove();
+      resolve(value);
+    };
+    cancel.onclick = () => close(false);
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) close(false);
+    });
+    card.onsubmit = (e) => {
+      e.preventDefault();
+      close(true);
+    };
+  });
+}
+
+function openLeaveExampleDialog() {
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:50;";
+    const card = document.createElement("div");
+    card.style.cssText = "background:#f7f3ea;padding:16px;border-radius:8px;min-width:280px;max-width:90vw;display:flex;flex-direction:column;gap:10px;";
+    const h = document.createElement("div");
+    h.textContent = "Examples is read-only";
+    h.style.fontWeight = "600";
+    const p = document.createElement("div");
+    p.textContent = "Save a copy of your edits, or discard them? The built-in example itself will not change.";
+    p.style.cssText = "font-size:14px;line-height:1.4;";
+    const buttons = document.createElement("div");
+    buttons.style.cssText = "display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Cancel";
+    const discard = document.createElement("button");
+    discard.type = "button";
+    discard.textContent = "Discard";
+    const save = document.createElement("button");
+    save.type = "button";
+    save.textContent = "Save copy";
+    buttons.append(cancel, discard, save);
+    card.append(h, p, buttons);
+    overlay.append(card);
+    document.body.append(overlay);
+    const close = (value) => {
+      overlay.remove();
+      resolve(value);
+    };
+    cancel.onclick = () => close(null);
+    discard.onclick = () => close("discard");
+    save.onclick = () => close("save");
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) close(null);
+    });
+  });
+}
+
+function saveExampleCopy() {
+  if (!examplePath) return false;
+  const suggested = examplePath.replace(/^Examples\//, "") || "script";
+  const next = prompt("Examples is read-only. Save a copy as:", suggested);
+  if (!next) return false;
+  const name = next.trim().replace(/^\/+|\/+$/g, "");
+  if (!name) return false;
+  if (isExamplesPath(name)) {
+    repl.note("Examples is read-only — pick a path outside Examples/");
+    publishLog();
+    return false;
+  }
+  const text = exampleEditor.get("value") || "";
+  const idx = scripts.findIndex((s, i) => scriptName(i) === name);
+  exampleDirty = false;
+  if (idx >= 0) {
+    editors[idx].set("value", text);
+    editors[idx].save_changes();
+    scripts[idx].text = text;
+    persist();
+    openEditor(idx);
+    repl.note("saved copy " + name);
+    publishLog();
+    return true;
+  }
+  addScript(name, text);
+  repl.note("saved copy " + name);
+  publishLog();
+  return true;
+}
+
+async function confirmLeaveExample() {
+  if (!examplePath) return true;
+  if (!exampleDirty) {
+    clearExampleState();
+    return true;
+  }
+  const choice = await openLeaveExampleDialog();
+  if (choice === null) return false;
+  if (choice === "save") {
+    if (!saveExampleCopy()) return false;
+    return true;
+  }
+  clearExampleState();
+  return true;
+}
+
+function openExample(path) {
+  const text = EXAMPLES[path];
+  if (!text) return;
+  examplePath = path;
+  exampleDirty = false;
+  exampleEditor.set("name", path);
+  exampleEditor.set("value", text);
+  exampleEditor.save_changes();
+  scriptContainer.set("children", [exampleEditor]);
+  scriptContainer.save_changes();
+  scriptNameLabel.set("value", `<span class="panel-label">${path} (example)</span>`);
+  scriptNameLabel.save_changes();
+  updateEditorHead();
+  updateHideOutputButton();
+  leftOpen = true;
+  leftView = "editor";
+  applyLayout();
+  refreshFilesList();
+  repl.note("opened " + path + " (read-only folder — Save copy to keep edits)");
+  publishLog();
+}
+
+function updateEditorHead() {
+  const kids = [btnDone, btnRun, btnHideOutput, btnCopy];
+  if (examplePath) kids.push(btnSaveCopy);
+  kids.push(scriptNameLabel);
+  editorHead.set("children", kids);
+  editorHead.save_changes();
+}
+
 function showEditor(idx) {
   const ed = editors[idx];
   if (!ed) return;
+  clearExampleState();
   active = idx;
   scriptContainer.set("children", [ed]);
   scriptContainer.save_changes();
   scriptNameLabel.set("value", `<span class="panel-label">${scriptName(idx)}</span>`);
   scriptNameLabel.save_changes();
+  updateEditorHead();
   updateHideOutputButton();
 }
 
-function openEditor(idx) {
+async function openEditor(idx) {
+  if (!(await confirmLeaveExample())) return;
   leftOpen = true;
   leftView = "editor";
   showEditor(idx);
@@ -533,7 +731,8 @@ function openEditor(idx) {
   refreshFilesList();
 }
 
-function showFiles() {
+async function showFiles() {
+  if (!(await confirmLeaveExample())) return;
   leftOpen = true;
   leftView = "files";
   applyLayout();
@@ -601,13 +800,13 @@ async function runOne(idx, { quiet = false } = {}) {
   const s = scripts[idx];
   if (s) {
     s.ok = false;
-    saveSession({ scripts, active, shader: preview3d.get("shader") || "phong", showPlate: preview3d.get("showPlate") !== false });
+    persist();
   }
   try {
     await repl.run(src, { scriptId: s && s.id, scriptName: scriptName(idx), quiet });
     if (s) {
       s.ok = true;
-      saveSession({ scripts, active, shader: preview3d.get("shader") || "phong", showPlate: preview3d.get("showPlate") !== false });
+      persist();
     }
     return true;
   } catch {
@@ -617,7 +816,19 @@ async function runOne(idx, { quiet = false } = {}) {
 
 async function runScript() {
   persist();
-  await runOne(active, { quiet: false });
+  if (examplePath) {
+    try {
+      await repl.run(exampleEditor.get("value") || "", {
+        scriptId: exampleScriptId(examplePath),
+        scriptName: examplePath,
+        quiet: false,
+      });
+    } catch {
+      /* logged by the REPL */
+    }
+  } else {
+    await runOne(active, { quiet: false });
+  }
   publishObjects();
   publishLog();
   publishStrokes();
@@ -625,6 +836,9 @@ async function runScript() {
 }
 
 function addScript(name, text) {
+  if (isExamplesPath(name)) {
+    name = String(name).replace(/^Examples\/?/, "") || "script";
+  }
   persist();
   const s = newScript(name, text);
   scripts.push(s);
@@ -668,7 +882,7 @@ btnLogClear.onClick(() => {
 });
 btnCopy.onClick(async () => {
   persist();
-  const text = editorText(active);
+  const text = examplePath ? exampleEditor.get("value") || "" : editorText(active);
   try {
     await navigator.clipboard.writeText(text);
     repl.note("copied script");
@@ -796,6 +1010,7 @@ function uploadScripts() {
         let path = root ? entry.name.slice(root.length) : entry.name;
         path = path.replace(/\.js$/i, "").replace(/^\/+|\/+$/g, "");
         if (!path) continue;
+        if (isExamplesPath(path)) path = path.replace(/^Examples\/?/, "") || "script";
         const idx = scripts.findIndex((s, i) => scriptName(i) === path);
         if (idx >= 0) {
           editors[idx].set("value", entry.text);
@@ -827,8 +1042,14 @@ function uploadScripts() {
   };
   input.click();
 }
-btnNew.onClick(() => {
+btnNew.onClick(async () => {
   const cwd = fileTree.get("cwd") || "";
+  if (isExamplesPath(cwd)) {
+    repl.note("Examples is read-only");
+    publishLog();
+    return;
+  }
+  if (!(await confirmLeaveExample())) return;
   const base = "Script " + (scripts.length + 1);
   addScript(cwd ? cwd + "/" + base : base, "");
 });
@@ -864,8 +1085,18 @@ btnClearCanvas.onClick(() => {
 });
 btnDone.onClick(() => showFiles());
 btnRename.onClick(() => {
+  if (examplePath) {
+    repl.note("Examples is read-only — use Save copy");
+    publishLog();
+    return;
+  }
   const sel = fileTree.get("selected") || "";
   const cwd = fileTree.get("cwd") || "";
+  if (sel.startsWith("ex:") || isExamplesPath(sel) || isExamplesPath(cwd)) {
+    repl.note("Examples is read-only");
+    publishLog();
+    return;
+  }
   if (sel.startsWith("s:")) {
     const idx = scripts.findIndex((s) => "s:" + s.id === sel);
     if (idx >= 0) renameScript(idx);
@@ -873,6 +1104,83 @@ btnRename.onClick(() => {
   }
   if (sel) renameFolder(sel);
   else if (cwd) renameFolder(cwd);
+});
+
+function bindScriptEditor(ed) {
+  ed.on("msg:custom", (msg) => {
+    if (msg && msg.event === "run") runScript();
+  });
+}
+
+async function emptyTrash() {
+  const idxs = [];
+  scripts.forEach((s, i) => {
+    if (isTrashPath(scriptName(i)) || isTrashPath(s.name)) idxs.push(i);
+  });
+  if (!idxs.length) {
+    repl.note("trash is empty");
+    publishLog();
+    return;
+  }
+  const ok = await openConfirm(
+    "Empty trash",
+    "Permanently delete " + idxs.length + " script" + (idxs.length === 1 ? "" : "s") + " in trash? This cannot be undone.",
+    "Empty trash",
+  );
+  if (!ok) return;
+  const remove = new Set(idxs);
+  const wasInTrash = examplePath ? false : isTrashPath(scriptName(active));
+  for (let i = scripts.length - 1; i >= 0; i--) {
+    if (!remove.has(i)) continue;
+    const id = scripts[i].id;
+    scripts.splice(i, 1);
+    editors.splice(i, 1);
+    if (id) {
+      repl.uses = repl.uses.filter((u) => u.scriptId !== id);
+      hiddenScripts.delete(id);
+    }
+    if (active === i) active = -1;
+    else if (active > i) active -= 1;
+  }
+  if (!scripts.length) {
+    const s = newScript("Script", "");
+    scripts.push(s);
+    const ed = new ScriptWidget({
+      id: "script-" + s.id,
+      value: "",
+      name: "Script",
+      layout: { ...fill, height: "100%" },
+    });
+    bindScriptEditor(ed);
+    ed.on("change:value", () => {
+      if (s.ok) {
+        s.ok = false;
+        persist();
+      }
+    });
+    editors.push(ed);
+    active = 0;
+  }
+  if (active < 0 || active >= scripts.length || wasInTrash) {
+    active = Math.max(0, Math.min(active, scripts.length - 1));
+    leftView = "files";
+    leftOpen = true;
+    applyLayout();
+  } else if (leftView === "editor") {
+    showEditor(active);
+  }
+  persist();
+  refreshFilesList();
+  publishStrokes();
+  publishLog();
+  if (stage.fit) stage.fit();
+  repl.note("emptied trash (" + idxs.length + " deleted)");
+  publishLog();
+}
+
+btnEmptyTrash.onClick(() => emptyTrash());
+btnSaveCopy.onClick(() => {
+  if (!saveExampleCopy()) return;
 });
 
 fileTree.on("msg:custom", (msg) => {
@@ -892,25 +1200,10 @@ fileTree.on("msg:custom", (msg) => {
   }
   if (msg.event === "activate" && String(msg.id).startsWith("ex:")) {
     const path = String(msg.id).slice(3);
-    const text = EXAMPLES[path];
-    if (!text) return;
-    // copy into the user tree (same path) and open it
-    let idx = scripts.findIndex((s, i) => scriptName(i) === path);
-    if (idx < 0) {
-      const s = newScript(path, text);
-      scripts.push(s);
-      editors.push(new ScriptWidget({
-        id: "script-" + s.id,
-        value: text,
-        name: path,
-        layout: { ...fill, height: "100%" },
-      }));
-      idx = scripts.length - 1;
-      persist();
-    }
-    openEditor(idx);
-    repl.note("copied " + path + " → user");
-    publishLog();
+    if (!EXAMPLES[path]) return;
+    confirmLeaveExample().then((ok) => {
+      if (ok) openExample(path);
+    });
   }
   if (msg.event === "toggle") {
     const open = new Set(fileTree.get("open") || []);
@@ -921,13 +1214,14 @@ fileTree.on("msg:custom", (msg) => {
   }
 });
 btnHideOutput.onClick(() => {
-  const id = scripts[active]?.id;
+  const id = examplePath ? exampleScriptId(examplePath) : scripts[active]?.id;
   if (!id) return;
   if (hiddenScripts.has(id)) hiddenScripts.delete(id);
   else hiddenScripts.add(id);
   updateHideOutputButton();
   publishStrokes();
-  repl.note(hiddenScripts.has(id) ? "output hidden for " + scriptName(active) : "output shown for " + scriptName(active));
+  const label = examplePath || scriptName(active);
+  repl.note(hiddenScripts.has(id) ? "output hidden for " + label : "output shown for " + label);
   publishLog();
 });
 
@@ -1061,9 +1355,7 @@ objects.on("msg:custom", (msg) => {
 });
 
 editors.forEach((ed, i) => {
-  ed.on("msg:custom", (msg) => {
-    if (msg && msg.event === "run") runScript();
-  });
+  bindScriptEditor(ed);
   ed.on("change:value", () => {
     const s = scripts[i];
     if (s && s.ok) {
@@ -1071,6 +1363,13 @@ editors.forEach((ed, i) => {
       persist();
     }
   });
+});
+
+bindScriptEditor(exampleEditor);
+exampleEditor.on("change:value", () => {
+  if (!examplePath) return;
+  const builtin = EXAMPLES[examplePath] || "";
+  exampleDirty = (exampleEditor.get("value") || "") !== builtin;
 });
 
 function openForm(title, fields) {
@@ -1163,6 +1462,17 @@ async function boot() {
     const s = scripts.find((row) => row.id === id);
     return !!(s && !s.ok);
   };
+  const migration = session.exampleMigration;
+  if (migration && (migration.dropped.length || migration.moved.length)) {
+    persist();
+    if (migration.dropped.length) {
+      repl.note("removed " + migration.dropped.length + " stored copy/copies of Examples (built-in is used instead)");
+    }
+    for (const m of migration.moved) {
+      repl.note("moved edited " + m.from + " → " + m.to);
+    }
+    publishLog();
+  }
   if (scripts.length) openEditor(active);
   requestAnimationFrame(() => requestAnimationFrame(() => stage.fit()));
 }
