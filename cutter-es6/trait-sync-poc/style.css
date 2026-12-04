@@ -1,0 +1,38 @@
+:root { color-scheme: light dark; --bg:#f4f5f7; --card:#fff; --ink:#1b1f24; --mut:#667; --line:#d5d9e0; --fe:#1565c0; --be:#2e7d32; --warn:#b26a00; --bad:#c62828; }
+@media (prefers-color-scheme: dark) { :root { --bg:#14161a; --card:#1e2127; --ink:#e8eaed; --mut:#99a; --line:#343a44; --fe:#64b5f6; --be:#81c784; --warn:#ffb74d; --bad:#ef5350; } }
+* { box-sizing: border-box; }
+body { margin:0; padding: env(safe-area-inset-top) 10px 24px; background:var(--bg); color:var(--ink); font: 16px/1.4 -apple-system, system-ui, sans-serif; -webkit-text-size-adjust:100%; }
+header h1 { font-size: 20px; margin: 12px 0 4px; } header h1 small { font-weight: normal; color: var(--mut); font-size: 14px; display:block; }
+.hint { color: var(--mut); font-size: 14px; margin: 6px 0 10px; }
+code, pre, textarea { font-family: ui-monospace, Menlo, monospace; }
+#status { font-size: 14px; }
+.pill { display:inline-block; padding: 2px 10px; border-radius: 12px; font-size: 13px; margin-right: 6px; background: var(--line); }
+.pill.ok { background: #2e7d3233; color: var(--be); } .pill.bad { background:#c6282833; color: var(--bad); } .pill.warn { background:#b26a0033; color: var(--warn); }
+#match { margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--card); border: 2px solid var(--line); font-size: 15px; }
+#match.ok { border-color: var(--be); } #match.bad { border-color: var(--bad); } #match.wait { border-color: var(--warn); }
+main { display: grid; grid-template-columns: 1fr; gap: 12px; }
+@media (min-width: 960px) { main { grid-template-columns: 1fr 1fr; align-items: start; } }
+.side { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; }
+.side h2 { margin: 0 0 8px; font-size: 18px; } #fe h2 { color: var(--fe); } #be h2 { color: var(--be); }
+.side h2 small { font-weight: normal; color: var(--mut); font-size: 13px; }
+.files { border: 1px solid var(--line); border-radius: 8px; max-height: 260px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.files .folder { padding: 4px 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--mut); background: var(--bg); position: sticky; top: 0; }
+.files button { display:block; width:100%; text-align:left; border:0; border-top: 1px solid var(--line); background: transparent; color: var(--ink); padding: 11px 12px; min-height: 44px; font: inherit; }
+.files button.sel { background: #1565c026; font-weight: 600; }
+#be .files button.sel { background: #2e7d3226; }
+.bar { display:flex; flex-wrap:wrap; gap: 8px; margin: 8px 0; align-items:center; }
+button.act, .bar a.act, .card h3 button { font: inherit; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); text-decoration:none; display:inline-flex; align-items:center; }
+button.primary { background: var(--fe); color: #fff; border-color: transparent; } #be button.primary { background: var(--be); }
+button:disabled { opacity: .5; }
+.name { font-weight: 600; word-break: break-all; } .dirty { color: var(--warn); font-size: 13px; }
+textarea { width:100%; height: 240px; font-size: 16px; /* >=16px stops iOS zoom on focus */ line-height: 1.35; padding: 8px; border:1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); tab-size: 2; white-space: pre; overflow: auto; }
+.stats { display:grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 14px; margin: 8px 0; }
+.stats dt { color: var(--mut); } .stats dd { margin:0; word-break: break-all; }
+pre { background: var(--bg); border:1px solid var(--line); border-radius: 8px; padding: 8px; font-size: 12px; overflow:auto; max-height: 220px; margin: 6px 0; white-space: pre; }
+.err { color: var(--bad); }
+.logs { margin-top: 12px; } .card { background: var(--card); border:1px solid var(--line); border-radius: 12px; padding: 12px; }
+.card h3 { margin: 0 0 6px; font-size: 16px; display:flex; justify-content: space-between; align-items:center; }
+.card h3 button { min-height: 32px; }
+#msglog { max-height: 300px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.sim { background: #b26a0022; border-left: 4px solid var(--warn); padding: 6px 10px; font-size: 13px; border-radius: 6px; margin: 6px 0; }
+footer { color: var(--mut); font-size: 12px; margin-top: 14px; }
