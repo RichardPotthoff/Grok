@@ -4,7 +4,10 @@
 		"$(MODULES)/base/instrumentation/manifest.json"
 	],
 	"modules": {
-		"*": "./main",
+		"*": [
+			"./main",
+			"./steps"
+		],
 		"es6/*": [
 			"../es6/blocks",
 			"../es6/path-xform",
@@ -20,8 +23,10 @@
 		"es6-cb/*": [
 			"../es6-cb/cutter-cb",
 			"../es6-cb/gcode-sink",
+			"../es6-cb/gcode-bytes",
 			"../es6-cb/bench-cases",
-			"../es6-cb/bench-util"
+			"../es6-cb/bench-util",
+			"../es6-cb/fuzz-format"
 		]
 	},
 	"preload": [

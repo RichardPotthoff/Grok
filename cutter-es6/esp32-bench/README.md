@@ -1,12 +1,17 @@
 # esp32-bench — duck cookie cutter on real hardware (Moddable SDK, ESP32)
 
-Runs on the device, one after the other (output via `trace()`):
+Runs on the device, one after the other (output via `trace()`); the steps are in `steps.js` (shared with
+`bench-host/`, the desktop build of the same script), `main.js` only runs them from a `Timer`:
 
 1. build the duck job (`es6-cb/bench-cases.js`) and the callback state
 2. arcs-only drain: generator `job.arcs()` vs callback `cutterArcsCb` (3 drains each)
-3. full G-code: shipped generator `gcodeLines` vs callback + `gcodeSink` (1 drain each);
-   lines are counted, never stored
-4. checksum passes: FNV-1a 32 of the whole G-code text for both (`Hasher`, `es6-cb/bench-util.js`)
+3. formatter fuzz on the device (~12k values, a few tens of seconds): the byte number formatters of
+   `es6-cb/gcode-bytes.js` against `fmt()` of this very engine; `mismatches=` must be 0
+4. full G-code (1 drain each, lines/bytes counted, never stored): shipped generator `gcodeLines`;
+   callback + `gcodeSink` (strings); callback + per-character `put(byte)` emitter (`gcode-bytes.js`);
+   callback + 512-byte buffer emitter; callback + 512-byte buffer emitter with the digit loop (no table)
+5. checksum passes: FNV-1a 32 of the whole G-code text for gen, cb+sink, char put and buffer
+   (`Hasher` / `ByteHasher`, `es6-cb/bench-util.js`); all four must print the same value
 
 Each step prints ms per drain (`Time.ticks`), rows / lines / bytes, GC count per drain and
 `XS Slot Heap Used`, `XS Chunk Heap Used`, `System Free Memory` from the `Instrumentation`
@@ -74,7 +79,13 @@ A plain release build (no `-d`, no `-i`) suppresses serial output, so it shows n
 
 ## What to compare
 
-- On the device, `checksum gen` and `checksum cb` must be equal (same text from both paths).
+- On the device, all four `checksum …` lines must be equal (same text from every path), and the
+  formatter fuzz must say `mismatches=0`. Richard's first run (v73b) printed `2f230e05`, 35,331 lines.
+- New in v74: compare `gcode cb + char put`, `cb + buffer 512` and `cb + buffer 512, digit loop` with
+  `gcode callback + gcodeSink` (35.2 s measured before). Prediction from the desktop xst ratio (~310×):
+  about 60 s / 58 s / 73 s, 0 GC. If the device is faster than that, soft-float `toFixed` was the
+  expensive part and the emitters win. See `../docs/benchmarks-callback-vs-generator.md` 9.
+- Host check of the same script and preload (no device): `cd bench-host && MODDABLE=… sh run.sh`.
 - Desktop reference (same `Hasher`; `node ../es6-cb/bench-checksum.js`):
   Node `21b25adc`, 35,329 lines, 1,125,017 B; xst (instrumented, Linux) `2f230e05`, 35,331 lines;
   plain xst `56d204ec`, 35,334 lines. Engines differ only where `ceil(len/seg)` flips on ~10 mm

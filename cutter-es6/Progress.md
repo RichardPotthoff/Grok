@@ -56,6 +56,13 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## Byte G-code emitters, device numbers (v74)
+
+- `es6-cb/gcode-bytes.js`: `gcodeBytes(printer, put)` (per-character) and `gcodeBuf(printer, buf, flush)` (reused Uint8Array). Same G-code bytes as `gcodeLines` (md5 / FNV checked, duck + spokeCam, Node + xst + xst_instr), digits generated one by one from `Math.round(x*1000)` (what `fmt` does), 3-digit table. Fuzzed against `fmt` (16 M values Node, 8 M per xst build): 0 mismatches. Node 11 → 4.9 ms, XS desktop slower than the string sink (188 vs 110 ms), 30 KB instead of 23 MB allocated, 0 GC. Hardware decides.
+- `esp32-bench`: steps moved to `steps.js` (+ char put / buffer / digit-loop steps, formatter fuzz on the device, byte checksums); `esp32-bench/bench-host/` runs the same steps on the desktop with the same preload.
+- ESP32 numbers measured by Richard (v73b, `-i`, 240 MHz) are in `docs/benchmarks-callback-vs-generator.md` section 8.
+- SW `cutter-offline-v74-20261205`.
+
 ## Preload-safe brickwork scratch buffers (v73b)
 
 - On-device `esp32-bench` died in `buildDuck` (`TypeError: not extensible or not writable` in `cutsY`): preloaded `es6/brickwork.js` had frozen module-level typed arrays. Scratch buffers for `spansAt` / `brickGenerator` are now function-local. G-code output is unchanged. SW `cutter-offline-v73b-20261205`.

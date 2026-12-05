@@ -7,6 +7,10 @@ reasons are here, and the scripts in `../es6-cb/` re-run everything.
 **Decision.** The browser front end keeps the generator API (`Block.arcs()`), which V8 runs well.
 For Moddable XS / ESP32 the callback versions in `../es6-cb/` are the recommended path.
 `es6/gcode.js gcodeLines` now builds each line with plain string concatenation (same bytes).
+Measured on the ESP32 (section 8): callback + `gcodeSink` is 1.3× faster than generator + `gcodeLines`
+(35.2 s vs 46.7 s) and 3× fewer GCs. A byte-by-byte emitter (`../es6-cb/gcode-bytes.js`, section 9) builds
+no strings at all: 2.5× faster than the string sink in Node, but on the desktop XS 1.7× *slower*; the
+hardware run of its steps decides whether it is worth using on the device.
 
 ## 1. What was compared
 
@@ -187,7 +191,11 @@ plus `xst-instr.patch.txt` (against Moddable SDK 10.1.1 `xs/tools/xst.c`), which
 `XS_HEAP`, `XS_HEAP_INC`, `XS_STACK` into the creation record. Without it, `run-xs.sh` still runs
 equality and timing.
 
-ESP32 hardware: `../esp32-bench/README.md`.
+ESP32 hardware: `../esp32-bench/README.md`. The byte emitters: `node bench-fuzz-format.js 2` (millions of
+values, 0 mismatches expected; xst via the wrapper as for the other scripts), `node bench-compare.js duck spoke`
+(checks gen = cb = put = buffer = digit loop for the whole file), variants 4–8 of `bench-drains.js`
+(`run-xs.sh` loops 0..8), `bench-mem-xs.js` for allocation and float-op counts, and
+`../esp32-bench/bench-host/run.sh` for the device script on the desktop with the device's preload.
 
 ## 7. Preloaded modules on ESP32 (fixed in this follow-up)
 
@@ -223,3 +231,157 @@ Live state is small (lines are streamed); the tens of MB in the tables above
 are total garbage, not peak. Leave the sizes as they are; if a later on-device
 run reports an out-of-memory, raise `chunk.initial` first (there is ~100 KB
 system free to borrow).
+
+## 8. ESP32 hardware results (measured by Richard, 2026-12-05)
+
+ESP-WROOM-32, 240 MHz, `mcconfig -i -m -p esp32/nodemcu` (instrumented release build), Moddable 10.1.x,
+code = v73 + v73b (preload fix), manifest `creation` as in `esp32-bench/manifest.json`
+(chunk 64 KB + 4 KB, slots 6144 + 512, stack 1024). Ratios are against the desktop xst_instr numbers of
+section 3 (12.4 / 4.7 / 151 / 112 ms).
+
+| step | ESP32 ms / drain | GC / drain | desktop xst_instr ms | ESP32 / desktop |
+| --- | --- | --- | --- | --- |
+| build duck job (`buildDuck`) | 6034 | | | |
+| `cutterCbState` | 3225 | | | |
+| arcs generator `job.arcs()` | 3209.7 | 31 | 12.4 | 259× |
+| arcs callback `cutterArcsCb` | 988.3 | 0 | 4.7 | 210× |
+| G-code generator `gcodeLines` | 46,691 | 441 | 151 | 309× |
+| G-code callback + `gcodeSink` | 35,215 | 137 | 112 | 314× |
+
+- Checksums: generator and callback both `2f230e05`, 35,331 lines = the instrumented desktop xst value,
+  so the device produces the same text as xst_instr (and `ceil(len/seg)` flips the same way).
+- Heap: peak chunk ≈ 50 KB of 64 KB, slot ≈ 68 KB of 98 KB, ≈ 107 KB system free. Nothing near out-of-memory.
+- The device runs XS ~210–314× slower than the desktop xst_instr, fairly uniform across steps. The ESP32
+  has only a single-precision FPU, so every double operation (`Math.sin`, `/`, `toFixed`) is a software
+  routine.
+- The callback path wins on the device as on the desktop: 3.2 s → 1.0 s for the arcs alone, and ~47 s →
+  ~35 s for the whole file, with GCs 441 → 137 (G-code) and 31 → 0 (arcs). Its ratio to the desktop is a
+  little worse (314× vs 309×), i.e. the device does not make the callback advantage larger or smaller.
+- A full duck file takes ~35–47 s at 1.1 MB, i.e. ~24–32 KB/s of G-code text (about 190–260 kbit/s).
+  A 115200 baud UART moves 11.5 KB/s, so the formatter is *not* the bottleneck when sending to a
+  printer over a serial line; it is when writing to SD / Wi-Fi.
+
+## 9. Byte-by-byte G-code emitters (`es6-cb/gcode-bytes.js`, v74)
+
+Idea (Richard): format the numbers without building strings: generate the digits one by one,
+most significant first, and hand each character on at once, so nothing is concatenated, nothing is
+allocated and nothing is buffered. Two variants, same bytes as `gcodeLines`:
+
+- `gcodeBytes(printer, put, opts)`: calls `put(byte)` for every character. Nothing is buffered
+  anywhere; the consumer sees a byte stream (a UART FIFO, a hasher, an `Array.push`, a `Uint8Array`).
+- `gcodeBuf(printer, buf, flush, opts)`: same emitter writing into one reused `Uint8Array`
+  (≥ 256 B, e.g. 512), calling `flush(buf, n)` when it is nearly full (and once at the end, then `n` may be
+  smaller). In XS a typed-array store costs about as much as a call, so there is no speed difference to
+  `put`; it is the natural shape for `file.write(buf)` / `serial.write(buf)`.
+
+Sampling is the same as in `gcodeSink`: callback arcs → `n = Math.ceil(len / seg)` (no epsilon) → `s`, `θ`
+per sample → words. `opts.loop = true` selects the formatter that extracts digits with `(a / p) | 0` and a
+powers-of-ten table (one float division per digit) instead of 3-digit table lookups.
+
+### 9.1 What is printed (`toFixed` equivalence)
+
+`gcodeLines` prints `fmt(x) = (Math.round(x * 1000) / 1000).toFixed(3)`, **not** bare `toFixed(3)`.
+Bare `toFixed(3)` is a different function: in ~8 % of random inputs the two differ ("1.0005".toFixed(3)
+is "1.000" because the double is 1.000499999999999989…, while `x * 1000` rounds to exactly 1000.5 in floating
+point, `Math.round` gives 1001 and `fmt` prints "1.001"). So the emitter computes
+`v = Math.round(x * 1000)` (the same double product, the same JS rounding: half up, toward +∞) and then
+only has to print the integer `v` with a dot before the last three digits:
+
+- at least four digits (`0.050`, `0.000`), `-` only if `v < 0`, so `-0`, `-0.0004` print `0.000`,
+  exactly as `fmt` does (`(-0).toFixed(3)` is `"0.000"`, and `Math.round(-0.4)` is `-0` whose sign `toFixed`
+  drops; `-0.0005` rounds to `-0` as well → `0.000`, `-0.0006` → `-0.001`);
+- `NaN`, `±Infinity`, `|v| ≥ 1e15` (table version: 1e9), or a `v` that is not an integer: fall back to the
+  string `fmt(x)` ("NaN", "1e+21") written character by character. Never hit by a print, but it keeps the
+  output equal to `fmt` for every double. The non-integer case is real: an older plain xst returns the
+  subnormal `Math.round(±5e-324 * 1000)` unchanged (current XS, V8 and xst_instr give ±0) and the fuzz
+  found that; `fmt` then prints "-0.000" for it, so the formatter checks `(v | 0) !== v`;
+- F words are `Math.round(f || speed)` and printed with the integer printer (`putInt` / `bufInt`);
+  `F` only when it changed, header / footer from `startText` / `endText` as text.
+
+Digits: for |v| < 1e9 (every coordinate on a plate), `lo = a % 1000` and `ip = ((a - lo) / 1000) | 0`
+(`a = |v|`), then the integer part is printed with at most 3 table lookups in `D3` ("000".."999", filled at
+load time, i.e. at build time with preload, living in flash) and the fraction with one lookup. That is **one**
+float division per number; the digit-loop variant needs one per digit. On XS `/` is always a double operation
+(soft-float on the ESP32: instrumentation "Floating Point" counts it), while `%`, `-`, `*` and `|` on
+integers stay integer operations.
+
+### 9.2 Equality and fuzz (desktop)
+
+- Whole files, duck and spokeCam: generator, callback + sink, callback + char `put`, callback + buffer
+  (512) and buffer + digit loop are byte-identical in Node, xst, xst_instr (md5 values of section 3;
+  FNV-1a Node `21b25adc` / `4cc997d2` (spoke), xst_instr `2f230e05`, plain xst `56d204ec`; the host preload
+  build prints `56d204ec`, 35,334 lines, 1,125,166 B for all four checksums). Line splitting of the byte
+  stream (`LineSplitter`) gives the same line list as the line strings.
+- `es6-cb/fuzz-format.js`: put, buffer, put-loop and buffer-loop formatters against `fmt(x)`; `putInt` /
+  `bufInt` against `String(v)`; in the engine it runs on (the same script runs in the ESP32 bench with
+  ~12k values). Deterministic xorshift PRNG; categories: ±edge values ±1 ulp (0, -0, ±5e-324, 0.0005,
+  0.0015, …, 1e9 limits, 1e15, 2^53, Infinity, NaN); uniform ±300; E in 0..5000; k/2000 ±ulps (exact halves,
+  the hard case); k/1000 ±ulps; 0.001 added repeatedly (accumulated error as in the arcs); tiny log-uniform;
+  around the table limit; |x| < 0.002; log-uniform 1e-3..1e30; around 1e12; random bit patterns; F integers.
+  **Result (final code): Node 24 16,000,362 values, 0 mismatches; plain xst 8,000,362, 0; xst_instr
+  8,000,362, 0.** (The first run on plain xst had 29,568 mismatches, all ±5e-324-type values, see 9.1;
+  fixed by the integrality guard, re-run clean in all three.)
+  Bare `toFixed(3)` differs from `fmt` in 7.7 % of the same values (informational counter in the output).
+- The fuzz catches deliberate bugs (mutation test: `+1e-9` in the rounding gives 99,076 mismatches,
+  `v <= 0` for the sign 67,995), so a clean run means something.
+
+### 9.3 Measurements (desktop; XS = xst_instr with huge fixed heaps, no GC while timing)
+
+duck (35,319 yields, 1,125,166 B):
+
+| variant | Node ms | Node alloc | XS ms | XS allocated | XS float ops |
+| --- | --- | --- | --- | --- | --- |
+| generator + `gcodeLines` | 17 | 29.7 MB | 152.5 | 50,302,936 | 2,096,188 |
+| callback + `gcodeSink` (strings) | 11–12 | 23.1 MB | 110.5 | 23,150,568 | 2,066,784 |
+| callback + char `put` (bytes counted) | 4.5 | 13.3 MB† | 193 | 30,232 | 2,102,243 |
+| callback + buffer 512 | 4.9 | 13.6 MB† | 188 | 32,192 | 2,102,243 |
+| callback + buffer 512, digit loop | 7.0 | 13.0 MB† | 235 | 32,256 | 3,514,836 |
+| (ref) sampling only, no text | 2.0 | 13.8 MB† | 60.7 | 6,072 | 1,712,979 |
+| (ref) 1.125 M empty `put` calls | 1.3 | 6 KB | 64.0 | 576 | 2 |
+
+spokeCam H = 10 (17,376 lines, 647,645 B): generator 41 ms / 882 ms XS / 443,663,432 B; sink 9.7 / 136.5 /
+14,704,368; put 5.9 / 193 / 30,112; buffer 6.3 / 194 / 32,072; digit loop 8.8 / 233 / 32,136; sampling
+only 3.3 / 106.7. † Node alloc for the emitters is V8 boxing doubles in the shared sampling code
+(formatting itself allocates nothing); "bytes counted" means the consumer only counts, so the timings are
+the producer's cost. Run-to-run noise in Node ±10 %, in XS ±2 %.
+
+Reading the table:
+
+- **Node**: 2.5× faster than the string sink, 3.8× than the generator + `gcodeLines`, no GC pressure.
+- **XS, desktop**: 1.7× *slower* than the sink (193 / 188 vs 110.5 ms). The sampling alone is 60.7 ms,
+  1.125 M empty `put` calls are 64 ms and ~1.1 M typed-array stores cost about the same: **in XS a call or
+  a store costs ~55 ns, and 32 bytes per line add up to more than the native `toFixed` + `+` that
+  the string path uses** (both are single native calls that do the work in C). The table formatter
+  cuts the float operations from 3.5 M to 2.1 M and the time from 235 to 188 ms vs the digit loop.
+- The emitters allocate 30 KB instead of 23 MB: 0 GC during the whole file, versus 137 GCs (sink) and
+  441 (generator) on the device. GC pauses are what make the device runs uneven, but the hardware run of the
+  generator → sink step (46.7 → 35.2 s) shows GC is a small part of the time.
+- When the consumer is itself per byte (a hash, a UART FIFO, a CRC), the emitter is as fast or faster:
+  checksum pass on the host build (Hasher on lines vs ByteHasher): sink 378 ms, put 354 ms, buffer 336 ms.
+  The string path then pays `charCodeAt` per character on top.
+
+### 9.4 ESP32 estimate (not measured)
+
+At the measured ~310× (210× for call-heavy code): char `put` ≈ 60 s, buffer ≈ 58 s, digit loop ≈ 73 s (≈ 40 s
+at 210×), against 35.2 s measured for the sink. The ratio on the device may be better than the desktop's:
+the soft-float `toFixed` (dtoa) is a long routine of 64-bit integer operations on a 32-bit core, while the
+emitter's integer `%` / `|` / table lookups stay in 31-bit integers — or worse, if the per-call cost of the
+interpreter grows relative to native code. Only the hardware run decides: `esp32-bench` prints all variants
+plus the checksum for each. Expect `gc/drain=0.0` and `chunkUsed` unchanged for the emitters.
+
+### 9.5 Benefits, drawbacks, complexity
+
+Benefits: no per-line strings, ~0 allocation and 0 GC in XS; 2.5× faster in Node; consumer sees
+bytes (matches `file.write`, serial, hashing); output is identical to `gcodeLines` and the equivalence is
+tested by fuzz on the device itself.
+
+Drawbacks: slower than the string sink in desktop XS (and probably on the ESP32 unless `toFixed` is slow);
+a second copy of the line format (word order, optional words) that must be kept in sync by hand with
+`gcode.js` / `gcode-sink.js` (the md5 and `bench-compare.js` checks catch drift); about 350 lines of code (`gcode-bytes.js`, mostly comments)
+and a hand-written number formatter, whose rounding has to equal `fmt`, instead of `toFixed(3)`; the
+fallback path for out-of-range numbers; `D3` is a 3 KB table (flash with preload, RAM otherwise).
+
+Not done (possible): `DataView.setUint32` / `Uint32Array` stores of 4 digits at a time would halve
+the number of stores in the buffer variant; the per-line fixed text ("G1 X", " Y", " E") could be copied
+with one `buf.set(prefix, n)` call instead of byte by byte (a native copy, ~ one call); both would
+reduce the 1.1 M stores, and only a measurement tells whether they beat the string sink in XS.

@@ -24,3 +24,26 @@ export class Hasher {
   }
   hex() { return (this.h >>> 0).toString(16).padStart(8, "0"); }
 }
+
+/**
+ * Same checksum as Hasher but fed with bytes (gcode-bytes.js): put(byte) or flush(buf, n).
+ * h / bytes / lines (= number of "\n" bytes = physical lines) are comparable with Hasher.
+ */
+export class ByteHasher {
+  constructor() { this.reset(); }
+  reset() { this.h = 0x811c9dc5; this.lines = 0; this.bytes = 0; }
+  put(b) { this.h = Math.imul(this.h ^ b, 0x01000193); this.bytes++; if (b === 10) this.lines++; }
+  flush(buf, n) {
+    let h = this.h, l = 0;
+    for (let i = 0; i < n; i++) { const b = buf[i]; if (b === 10) l++; h = Math.imul(h ^ b, 0x01000193); }
+    this.h = h; this.bytes += n; this.lines += l;
+  }
+  hex() { return (this.h >>> 0).toString(16).padStart(8, "0"); }
+}
+
+/** Turn emitted bytes back into text lines: out(line) per "\n" (for md5 / diff against gcodeLines output). ASCII only. */
+export class LineSplitter {
+  constructor(out) { this.out = out; this.cur = ""; }
+  put(b) { if (b === 10) { this.out(this.cur); this.cur = ""; } else this.cur += String.fromCharCode(b); }
+  flush(buf, n) { for (let i = 0; i < n; i++) this.put(buf[i]); }
+}
