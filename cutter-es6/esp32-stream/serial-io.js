@@ -13,8 +13,17 @@
  * callback may never come and a thrown "output full" would leave the interrupt off forever. This module
  * therefore does not wait for onWritable to attempt a write (uart-stream.js also kicks every 8 ms),
  * swallows only "output full" / "would overflow", and counts any other exception.
+ *
+ * v78: the receive side is also polled (rxPollMs, default 5 ms; serial.read() reads the FIFO directly), so
+ * paced mode works even if the UART interrupt never reaches JS. Options for the "silent UART" hunt:
+ *   port    0..2  (default 2: GPIO17 = TX, GPIO16 = RX; UART1 or UART0 go through the GPIO matrix)
+ *   driver  "moddable" (default, ECMA-419 serial.c) | "idf" (ESP-IDF uart driver via uartdiag-native.c)
+ *   route   "iomux" (default, whatever uart_set_pin chose) | "matrix" (force the GPIO matrix after open)
+ *   callbacks false = no onWritable / onReadable at all (no interrupt involved; polling only)
  */
 import Serial from "embedded:io/serial";
+import Timer from "timer";
+import UartDiag from "uartdiag";
 import { CELL } from "es6-cb/gcode-ring";
 
 export function errorText(e) {
@@ -28,16 +37,30 @@ export function isOutputFull(e) {
   return s.indexOf("output full") >= 0 || s.indexOf("would overflow") >= 0;
 }
 
+function idfSerial(port, tx, rx, baud) {
+  const err = UartDiag.idfOpen(port, tx, rx, baud);
+  if (err !== 0) throw new Error("uart_driver_install failed: esp_err " + err);
+  return {
+    write(view) { if (UartDiag.idfWrite(port, view) !== view.byteLength) throw new Error("output full"); },
+    read(buf) { return UartDiag.idfRead(port, buf); },
+    close() { UartDiag.idfClose(port); },
+  };
+}
+
 /**
- * @param {{baud: number, device?: string, port?: number, transmit?: number, receive?: number}} o
+ * @param {{baud: number, device?: string, port?: number, transmit?: number, receive?: number, driver?: string, route?: string, callbacks?: boolean, rxPollMs?: number}} o
  * @returns {{attach(ring, stream): void, write(pos, k): boolean, writeRaw(data): boolean, close(): void, baud: number, diag: object}}
  */
 export function openSerial(o) {
   const lin = !!o.device;
   let stream = null, ring = null, known = 0, onRaw = null;
-  let cells = null, scratch = new Uint8Array(CELL), parts = [];
+  let cells = null, scratch = new Uint8Array(Math.max(CELL, 128)), parts = [];
   const rx = new Uint8Array(64);
-  const diag = { onWritable: 0, lastWritable: 0, writes: 0, refused: 0, writeErrors: 0, lastError: "", loggedError: false };
+  const portNo = o.port ?? 2, tx = o.transmit ?? 17, rxPin = o.receive ?? 16;
+  const driver = lin ? "pty" : (o.driver || "moddable"), route = o.route || "iomux";
+  const callbacks = o.callbacks !== false;
+  const diag = { onWritable: 0, lastWritable: 0, writes: 0, refused: 0, writeErrors: 0, lastError: "", loggedError: false,
+    rxCallback: 0, rxPolled: 0, port: portNo, driver, route };
   const report = (s) => { try { trace(s + "\n"); } catch (e) {} };
 
   function tryWrite(view) {
@@ -59,35 +82,44 @@ export function openSerial(o) {
     }
   }
 
-  const opts = {
-    baud: o.baud, format: "buffer",
-    onWritable(count) {
+  function deliver(bytes, n) {
+    if (stream) stream.readable(bytes, n);
+    if (onRaw) onRaw(bytes, n);
+  }
+  /** read everything the port has (callback path or poll path); returns the byte count */
+  function drainRx() {
+    let total = 0;
+    if (lin) {
+      const ab = serial.read();
+      if (ab) { const u = new Uint8Array(ab); total = u.length; deliver(u, u.length); }
+      return total;
+    }
+    for (;;) {
+      const n = serial.read(rx);
+      if (!(n > 0)) break;
+      total += n;
+      deliver(rx, n);
+    }
+    return total;
+  }
+
+  const opts = { baud: o.baud, format: "buffer" };
+  if (callbacks) {
+    opts.onWritable = function (count) {
       known = count;
       diag.onWritable++;
       diag.lastWritable = count;
       if (stream) stream.writable(count);
-    },
-    onReadable(count) {
-      if (lin) {
-        const ab = this.read();
-        if (ab) {
-          const u = new Uint8Array(ab);
-          if (stream) stream.readable(u, u.length);
-          if (onRaw) onRaw(u, u.length);
-        }
-        return;
-      }
-      for (;;) {
-        const n = this.read(rx);
-        if (!(n > 0)) break;
-        if (stream) stream.readable(rx, n);
-        if (onRaw) onRaw(rx, n);
-      }
-    },
-  };
+    };
+    opts.onReadable = function (count) { diag.rxCallback += drainRx(); };
+  }
   if (lin) opts.device = o.device;
-  else { opts.port = o.port ?? 2; opts.transmit = o.transmit ?? 17; opts.receive = o.receive ?? 16; }
-  const serial = new Serial(opts);
+  else { opts.port = portNo; opts.transmit = tx; opts.receive = rxPin; }
+  const serial = driver === "idf" ? idfSerial(portNo, tx, rxPin, o.baud) : new Serial(opts);
+  if (!lin && route === "matrix") UartDiag.route(portNo, tx, rxPin, 1);
+  const pollMs = lin ? 0 : (o.rxPollMs ?? 5);
+  let pollTimer = null;
+  if (pollMs > 0 || driver === "idf") pollTimer = Timer.repeat(() => { diag.rxPolled += drainRx(); }, pollMs > 0 ? pollMs : 5);
 
   function part(k) {                     // view of length k over the scratch (ESP32) / ArrayBuffer (lin)
     let v = parts[k];
@@ -95,8 +127,14 @@ export function openSerial(o) {
     return v;
   }
   return {
-    baud: o.baud,
+    baud: o.baud, portNo, tx, rx: rxPin, driver, route,
     diag,
+    /** read what is in the receive FIFO now (also used when no interrupt callback arrives); returns bytes */
+    poll() { const n = drainRx(); diag.rxPolled += n; return n; },
+    loop(on) { if (UartDiag.native && !lin) UartDiag.loop(portNo, !!on); },
+    txCount() { return UartDiag.native && !lin ? UartDiag.txCount(portNo) : -1; },
+    rxCount() { return UartDiag.native && !lin ? UartDiag.rxCount(portNo) : -1; },
+    regs(out) { return UartDiag.native && !lin ? UartDiag.regs(portNo, tx, rxPin, out) : false; },
     set onRaw(fn) { onRaw = fn; },
     get onRaw() { return onRaw; },
     /** use this port for a stream (ring = its gcodeRing); hands over what the port last said it can take */
@@ -134,6 +172,11 @@ export function openSerial(o) {
       }
       return tryWrite(v);
     },
-    close() { stream = null; onRaw = null; serial.close(); },
+    close() {
+      stream = null; onRaw = null;
+      if (pollTimer) { Timer.clear(pollTimer); pollTimer = null; }
+      if (!lin && UartDiag.native) UartDiag.loop(portNo, false);
+      serial.close();
+    },
   };
 }

@@ -34,6 +34,8 @@ import { cutterCursor, cursorReset } from "es6-cb/cutter-cursor";
 import { gcodeRing, DONE } from "es6-cb/gcode-ring";
 import { uartStream, RUNNING } from "es6-cb/uart-stream";
 import { openSerial } from "serial-io";
+import UartDiag from "uartdiag";
+import { makeDiag } from "diag-tests";
 import { startWiFi } from "wifi-session";
 import { newGcState, accumulateGc } from "gc-delta";
 import wifiLocal from "wifi-local";
@@ -74,6 +76,7 @@ const cfg = {
   sliceMs: num(config.sliceMs, 5), ring: num(config.ring, 2048), hash: config.hash !== "0",
   httpPort: num(config.httpPort, 80), device: config.serialDevice || "",
   tx: num(config.txPin, 17), rx: num(config.rxPin, 16),
+  uartPort: num(config.uartPort, 2), uartDriver: config.uartDriver || "moddable", uartRoute: config.uartRoute || "iomux",
 };
 
 // ---- 1. job ----
@@ -122,10 +125,28 @@ const results = {};
 
 // ---- streaming ----
 let port = null, stream = null, ring = null, last = null, lastLog = 0, startHeap = null;
-function startStream(mode, baud, inflight) {
+let portKey = "";
+/** o: {baud, port, transmit, receive, driver, route, callbacks?, rxPollMs?}; reopened when anything changes */
+function openPortFor(o) {
+  const key = JSON.stringify(o);
+  if (port && portKey !== key) closePort();
+  if (!port) { port = openSerial(cfg.device ? { device: cfg.device, baud: o.baud } : o); portKey = key; }
+  return port;
+}
+function closePort() {
+  stopUartTest();
+  if (port) { try { port.close(); } catch (e) { log("port close: " + e); } port = null; portKey = ""; }
+}
+/** the UART the stream / uart test use: config defaults, overridden by ?port=&driver=&route= */
+function uartOpts(baud, q) {
+  q = q || {};
+  const p = num(q.port, cfg.uartPort);
+  return { baud, port: p, transmit: num(q.tx, cfg.tx), receive: num(q.rx, cfg.rx), driver: q.driver || cfg.uartDriver, route: q.route || cfg.uartRoute };
+}
+function startStream(mode, baud, inflight, q) {
   if (stream && stream.state === RUNNING) return { error: "running" };
-  if (port && port.baud !== baud) { port.close(); port = null; }
-  if (!port) port = openSerial(cfg.device ? { device: cfg.device, baud } : { port: 2, transmit: cfg.tx, receive: cfg.rx, baud });
+  diag.stop();
+  openPortFor(uartOpts(baud, q));
   cursorReset(cursor);
   ring = gcodeRing(printer, cursor, { ring: cfg.ring, now: ms });
   startHeap = heap();
@@ -142,7 +163,7 @@ function startStream(mode, baud, inflight) {
     } });
   port.attach(ring, stream);
   stream.start();
-  log(`stream start: mode=${mode} baud=${baud}${mode === "paced" ? " inflight=" + inflight : ""} ring=${cfg.ring} slice=${cfg.sliceMs} ms`);
+  log(`stream start: mode=${mode} baud=${baud}${mode === "paced" ? " inflight=" + inflight : ""} ring=${cfg.ring} slice=${cfg.sliceMs} ms uart${port.portNo} tx=GPIO${port.tx} rx=GPIO${port.rx} driver=${port.driver} route=${port.route}`);
   return { ok: true };
 }
 function status() {
@@ -154,7 +175,9 @@ function status() {
     onWritable: s.onWritable, lastWritable: s.lastWritable,
     writes: s.writes, refused: s.refused, acks: s.acks,
     writeErrors: d.writeErrors || 0, lastWriteError: d.lastError || "",
-    uart: d, uartTest: uartTestInfo(),
+    uart: { ...d, txFifo: port ? port.txCount() : -1, rxFifo: port ? port.rxCount() : -1 },
+    uartCfg: { port: cfg.uartPort, tx: cfg.tx, rx: cfg.rx, driver: cfg.uartDriver, route: cfg.uartRoute, native: !!UartDiag.native },
+    uartTest: uartTestInfo(), diag: diag.status(),
     heap: h, peak: { chunk: peak.chunk, slot: peak.slot, minFree: peak.minFree === Infinity ? -1 : peak.minFree },
     wifi: wifiInfo, tests: results };
 }
@@ -171,11 +194,6 @@ let uartTest = null;
 function uartTestInfo() {
   return uartTest ? { running: true, n: uartTest.n, baud: uartTest.baud } : { running: false };
 }
-function ensurePort(baud) {
-  if (port && port.baud !== baud) { port.close(); port = null; }
-  if (!port) port = openSerial(cfg.device ? { device: cfg.device, baud } : { port: 2, transmit: cfg.tx, receive: cfg.rx, baud });
-  return port;
-}
 function rxText(bytes, n) {
   let s = "";
   for (let i = 0; i < n; i++) {
@@ -191,34 +209,57 @@ function stopUartTest() {
   log("uart test stop after " + uartTest.n + " lines");
   uartTest = null;
 }
-function startUartTest(baud) {
+function startUartTest(baud, q) {
   if (stream && stream.state === RUNNING) return { error: "stream running; /stop first" };
   stopUartTest();
-  ensurePort(baud);
+  diag.stop();
+  openPortFor(uartOpts(baud, q));
   port.onRaw = (bytes, n) => { log("uart rx: " + rxText(bytes, n)); };
   const tick = () => {
     if (!uartTest) return;
     uartTest.n++;
     const line = "uart2 test " + uartTest.n + "\n";
+    const before = port.txCount();
     const ok = port.writeRaw(line);
+    const after = port.txCount();
     const d = port.diag;
     log("uart test " + uartTest.n + (ok ? " written" : " write refused") +
       (d.writeErrors ? " writeErrors=" + d.writeErrors + " " + d.lastError : "") +
-      " onWritable=" + d.onWritable + " last=" + d.lastWritable);
+      " onWritable=" + d.onWritable + " last=" + d.lastWritable + " rxCallback=" + d.rxCallback + " rxPolled=" + d.rxPolled +
+      (before >= 0 ? " txFifo " + before + "->" + after : ""));
+    if (uartTest.n % 5 === 1) { const l = diag.snapshotLine(port); if (l) log("uart test " + l); }
   };
   uartTest = { n: 0, baud, timer: null };
   tick();
   uartTest.timer = Timer.repeat(tick, 1000);
-  log("uart test start: baud=" + baud + " (jumper GPIO16 to GPIO17 for loopback, or watch the FTDI in tio)");
-  return { ok: true, baud };
+  log(`uart test start: baud=${baud} uart${port.portNo} tx=GPIO${port.tx} rx=GPIO${port.rx} driver=${port.driver} route=${port.route} (watch the FTDI in tio; /loopback and /square test the pins)`);
+  return { ok: true, baud, port: port.portNo, driver: port.driver, route: port.route };
 }
+
+// ---- hardware diagnostics (diag-tests.js): /square /pinread /loopback /fifoprobe /regs ----
+const Digital = (typeof device !== "undefined" && device.io && device.io.Digital) || null;
+const diag = makeDiag({
+  Timer, now: ms, log, Digital, UartDiag,
+  defaults: { baud: cfg.baud, port: cfg.uartPort, tx: cfg.tx, rx: cfg.rx, driver: cfg.uartDriver, route: cfg.uartRoute },
+  busy: () => (stream && stream.state === RUNNING ? "stream running; /stop first" : null),
+  openPort: (o) => { stopUartTest(); return openPortFor(o); },
+  closePort,
+});
 
 // ---- HTTP ----
 const PAGE = `<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>esp32-stream</title>
-<style>body{font:15px -apple-system,sans-serif;margin:1em}pre{background:#eee;padding:.6em;white-space:pre-wrap}button{font-size:1em;margin:.2em}</style>
+<style>body{font:15px -apple-system,sans-serif;margin:1em}pre{background:#eee;padding:.6em;white-space:pre-wrap}button{font-size:1em;margin:.2em}fieldset{margin:.4em 0;padding:.2em .5em}</style>
 <h3>esp32-stream</h3><div><button onclick="go('/start?mode=paced')">start paced</button><button onclick="go('/start?mode=free')">start free</button><button onclick="go('/uarttest')">uart test</button><button onclick="go('/stop')">stop</button>
-<select id=b><option>115200<option>230400<option>460800<option>921600</select></div><pre id=s>…</pre>
-<script>function go(u){if(u.startsWith('/start')||u.startsWith('/uarttest'))u+=(u.indexOf('?')>=0?'&':'?')+'baud='+b.value;fetch(u).then(r=>r.json()).then(show)}
+<select id=b><option>115200<option>230400<option>460800<option>921600<option>9600</select>
+uart<select id=p><option>2<option>1</select><select id=d><option>moddable<option>idf</select><select id=r><option>iomux<option>matrix</select></div>
+<fieldset><legend>pin / UART diagnostics (stop the stream first)</legend>
+<button onclick="go('/square?pin=17&hz=2')">square 17 @2Hz</button><button onclick="go('/square?pin=17&burst=1')">square 17 burst</button><button onclick="go('/square?pin=16&hz=2')">square 16 @2Hz</button><button onclick="go('/pinread?pin=16')">read pin 16</button><button onclick="go('/pinread?pin=17')">read pin 17</button><br>
+<button onclick="go('/loopback?internal=1')">loopback internal</button><button onclick="go('/loopback')">loopback 16-17 jumper</button><button onclick="go('/fifoprobe?baud=9600')">fifo probe 9600</button><button onclick="go('/regs')">registers</button></fieldset>
+<pre id=s>…</pre>
+<script>function go(u){const o=u.split('?')[0],sep=()=>u.indexOf('?')>=0?'&':'?';
+if(['/start','/uarttest','/loopback'].indexOf(o)>=0)u+=sep()+'baud='+b.value;
+if(['/start','/uarttest','/loopback','/fifoprobe','/regs'].indexOf(o)>=0)u+=sep()+'port='+p.value+'&driver='+d.value+'&route='+r.value;
+fetch(u).then(r=>r.json()).then(show)}
 function show(j){s.textContent=JSON.stringify(j,null,1)}setInterval(()=>fetch('/status').then(r=>r.json()).then(show).catch(()=>{}),1000)</script>`;
 function route(contentType, text) {
   const data = ArrayBuffer.fromString(text);
@@ -248,17 +289,22 @@ function startHttp() {
         const p = request.path;
         if (p === "/") return route("text/html", PAGE);
         if (p === "/status") return json(status());
-        if (p === "/stop") { if (stream) stream.stop(); stopUartTest(); return json(status()); }
+        if (p === "/stop") { if (stream) stream.stop(); stopUartTest(); diag.stop(); return json(status()); }
         if (p === "/start") {
           const q = query(request.query);
           const mode = q.mode === "free" ? "free" : "paced";
-          const r = startStream(mode, num(q.baud, cfg.baud), num(q.n, cfg.inflight));
+          const r = startStream(mode, num(q.baud, cfg.baud), num(q.n, cfg.inflight), q);
           return json({ ...r, ...status() });
         }
         if (p === "/uarttest") {
           const q = query(request.query);
-          const r = startUartTest(num(q.baud, cfg.baud));
+          const r = startUartTest(num(q.baud, cfg.baud), q);
           return json({ ...r, ...status() });
+        }
+        if (p === "/square" || p === "/pinread" || p === "/loopback" || p === "/fifoprobe" || p === "/regs") {
+          const q = query(request.query);
+          const r = p === "/regs" ? diag.regs(q) : diag[p.slice(1)](q);
+          return json({ ...r, status: status() });
         }
       },
     });
@@ -311,7 +357,14 @@ function after() {
   log(`ready: heap ${JSON.stringify(sampleHeap())} peak ${JSON.stringify({ chunk: peak.chunk, slot: peak.slot, minFree: peak.minFree === Infinity ? -1 : peak.minFree })}`);
   if (cfg.mode === "paced" || cfg.mode === "free") startStream(cfg.mode, cfg.baud, cfg.inflight);
   else if (cfg.mode === "uarttest") startUartTest(cfg.baud);
-  else log("waiting for GET /start?mode=paced|free or /uarttest (or mcconfig ... autostart=paced|uarttest)");
+  else if (cfg.mode === "loopback" || cfg.mode === "loopback-internal" || cfg.mode === "fifoprobe" || cfg.mode === "regs" ||
+    cfg.mode === "square" || cfg.mode === "square-burst" || cfg.mode === "pinread") {
+    const m = cfg.mode;
+    const r = m === "loopback-internal" ? diag.loopback({ internal: "1" }) : m === "square-burst" ? diag.square({ burst: "1" }) :
+      m === "fifoprobe" ? diag.fifoprobe({ baud: "9600" }) : diag[m]({});
+    log(`autostart ${m}: ${JSON.stringify(r)}`);
+  }
+  else log("waiting for GET /start?mode=paced|free, /uarttest, /loopback, /square ... (or mcconfig ... autostart=paced|uarttest|loopback|loopback-internal|fifoprobe|regs|square|square-burst|pinread)");
 }
 
 // ---- boot chain ----

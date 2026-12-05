@@ -45,9 +45,11 @@ comment line. Comment stripping is not implemented yet (it changes the bytes; ch
 | `wifi-session.js` | connect / retry / scan state machine (injectable `WiFi` + `Timer`, tested by `host/test-wifi-session.js`) |
 | `gc-delta.js` | accumulate the `-i` GC counter, which the instruments dump resets every second |
 | `wifi-local.js` | optional local credentials stub (`export default null`); see "Passwords and special characters" |
-| `serial-io.js` | ECMA-419 `embedded:io/serial` (UART2, GPIO16 RX / GPIO17 TX) for `es6-cb/uart-stream.js`; zero-copy cell writes; only `"output full"` is swallowed |
+| `serial-io.js` | ECMA-419 `embedded:io/serial` (UART2, GPIO16 RX / GPIO17 TX; `port`, `driver`, `route` options) for `es6-cb/uart-stream.js`; zero-copy cell writes; only `"output full"` is swallowed; receive is also polled every 5 ms |
+| `diag-tests.js` | `/square`, `/pinread`, `/loopback`, `/fifoprobe`, `/regs` (injectable, tested by `host/test-diag.js`) |
+| `uartdiag.js`, `uartdiag-native.c` | ESP32 only: UART / GPIO-matrix register reads, internal loopback bit, edge counter, forced GPIO-matrix routing, and the ESP-IDF uart driver as an alternative transport; `host/uartdiag-stub.js` on the Linux host |
 | `manifest.json` | ESP32 + `x-cli-lin`; config defaults; heap sizes (see below) |
-| `exit-device.js`, `host/` | host build: `host.c` (glib main loop), `exit-lin.js`, `config-lin.js` (config from `ESP32_STREAM_*` env), `run-host.sh`, `test-wifi-session.js`, `test-uart-kick.js` |
+| `exit-device.js`, `host/` | host build: `host.c` (glib main loop), `exit-lin.js`, `config-lin.js` (config from `ESP32_STREAM_*` env), `run-host.sh`, `test-wifi-session.js`, `test-uart-kick.js`, `test-diag.js` |
 | `pi/printer_sim.py` | printer simulator for the other end of UART2 (Raspberry Pi) |
 | `pi/esp32log.py` | console logger: RTS reset, timestamps, repeated lines collapsed, stops at `stream done` |
 | `../es6-cb/cutter-cursor.js` | the arc rows as a pull cursor (explicit state machine, no generator) |
@@ -55,8 +57,10 @@ comment line. Comment stripping is not implemented yet (it changes the bytes; ch
 | `../es6-cb/uart-stream.js` | free / paced streaming over any ECMA-419-like serial port |
 
 Config keys (`mcconfig … key=value`; defaults in `manifest.json`): `ssid`, `password`, `autostart` (`paced` |
-`free` | empty), `baud` (115200), `inflight` (4), `sliceMs` (5), `ring` (2048), `hash` (1 = checksum while
-sending), `httpPort` (80), `txPin` (17), `rxPin` (16), `testBytes` (98304).
+`free` | `uarttest` | `loopback` | `loopback-internal` | `fifoprobe` | `regs` | `square` | `square-burst` |
+`pinread` | empty), `baud` (115200), `inflight` (4), `sliceMs` (5), `ring` (2048), `hash` (1 = checksum while
+sending), `httpPort` (80), `txPin` (17), `rxPin` (16), `uartPort` (2; 1 puts UART1 on the same GPIO17 / GPIO16
+through the GPIO matrix), `uartDriver` (`moddable` | `idf`), `uartRoute` (`iomux` | `matrix`), `testBytes` (98304).
 
 ## Wiring (FTDI TTL-232R-3V3 cable = G-code port)
 
@@ -265,3 +269,88 @@ second and logs any bytes received on GPIO16 as `uart rx: …`.
 Then `/stop` (or the Stop button), start `printer_sim.py` if you want a paced run, and tap **start paced**.
 The progress line should show `writes` and `lines` increasing, and the checksum at the end must be
 `2f230e05`.
+
+### v77 hardware result: writes accepted, nothing on the wire (what v78 adds)
+
+`/uarttest` at 115200 logged `uart test N written onWritable=0 last=0` for N = 1…29, no write errors, and
+`tio` on `/dev/gcode-uart` showed nothing; the FTDI RX LED never lit. Two facts and one inference:
+
+- Confirmed (source): `xs_serial_write` refuses (`"output full"`) when the request is larger than the free
+  TX FIFO space (`128 - txfifo_cnt`). 29 lines of about 14 bytes (about 400 bytes) were accepted with no
+  refusal at 14 B/s, so the hardware FIFO counter went down: the UART2 transmitter is clocked and shifting
+  (inferred from the counter; the registers were not read).
+- Confirmed (source): `uart_param_config()` in IDF 6.1 enables the UART2 bus clock and resets it, so a gated
+  UART clock is unlikely. The TX pin is connected by `uart_set_pin()`: for UART2 and GPIO17 / GPIO16 that is
+  the direct IO_MUX connection, otherwise the GPIO matrix.
+- Not explained: `onWritable` stayed 0 although the TX-empty interrupt is enabled in the constructor and the
+  FIFO was empty (level interrupt: it should have fired at once). So either the UART2 interrupt does not
+  reach `serial_isr`, or `serialDeliver` is not reached. Together with "no LED" that points at (a) the pin /
+  cable / board (nothing leaves GPIO17), and (b) a separate, probably interrupt-level problem. v78 separates
+  them. The suspects, in the order the tests below check them: the TX pin or the cable; the pin routing
+  (`uart_set_pin` IO_MUX direct vs GPIO matrix); the UART peripheral (clock / baud); the UART interrupt.
+
+**v78 tools** (buttons on the page, `curl 'http://<IP>/…'`, or `autostart=`; all log to the console and
+put the result under `diag` in `/status`; the stream must be stopped first):
+
+| URL | does | needs |
+| --- | --- | --- |
+| `/fifoprobe?baud=9600&port=2` | closes the pins' other users, writes 8 byte chunks until `output full`, then polls the hardware TX FIFO counter every 5 ms until it is empty. Reports bytes accepted, the measured drain time vs. the expected one (`bytes x 10 / baud`), and whether room returned | nothing connected |
+| `/loopback?internal=1` | sets the UART's internal loopback bit (TX wired to RX inside the chip), writes 64 bytes, reads them back by polling the RX FIFO and compares. Reports bytes written / read, `match`, FIFO counts over time, edge counts on the UART TXD signal, the GPIO17 pad and the UART RXD signal, and how many bytes came through the interrupt callback vs. polling | nothing connected |
+| `/loopback` | same with the pins: GPIO17 -> GPIO16 | jumper GPIO17 to GPIO16, FTDI wires off those pins |
+| `/square?pin=17&hz=2` | closes the UART and toggles GPIO17 with `embedded:io/digital` every 250 ms (`hz` 0.1…200); `&burst=1` instead does 2000 back-to-back toggles every 200 ms (logs the toggle rate). Idles high on `/stop` | FTDI RXD (yellow) on GPIO17 |
+| `/pinread?pin=16` | logs every level change of the pin (pull-up on; `&pull=0` off). Type in `tio`: each byte drops the line low | FTDI TXD (orange) on GPIO16 |
+| `/regs?port=2&tx=17&rx=16` | decoded UART status / interrupt / clock registers and the pad / IO_MUX / GPIO-matrix registers, as one console line and JSON | – |
+| `/uarttest` | as before, plus `txFifo before->after` per write, `rxCallback` / `rxPolled`, and a register line every 5th write | – |
+
+Query options accepted by `/start`, `/uarttest`, `/loopback`, `/fifoprobe`, `/regs` (and the page selects):
+`port=1|2` (UART number; default config `uartPort`), `driver=moddable|idf`, `route=iomux|matrix`, `tx=`, `rx=`.
+`port=1` uses UART1 on GPIO17 / GPIO16 through the GPIO matrix (UART1's own pins are the flash pins).
+`driver=idf` replaces the Moddable serial with the ESP-IDF uart driver (`uart_driver_install`, its own ring
+buffers and ISR, `uartdiag-native.c`); writes go to its 1 KB ring and are refused (`output full`) when they
+do not fit, reads are polled. `route=matrix` forces the GPIO matrix (pad function GPIO, TX through
+`gpio_matrix_output`, RX through `gpio_matrix_input`) after the port is open. None of these is the default.
+Receive polling (every 5 ms) is now always on, so paced mode no longer depends on the UART interrupt.
+
+**Test sequence (do them in order; each result tells you what to do next)**
+
+1. Flash v78 (build, deploy). Open `http://<IP>/`. Leave the FTDI connected for now.
+2. **fifo probe 9600** (page button, or `/fifoprobe?baud=9600`). Expect `accepted 128`, `drainedAtMs` about
+   133, verdict "transmitter runs at the right baud".
+   - `accepted` 128 and `drainedAtMs=-1` ("never drained"): the UART transmitter is not running; look at
+     the `regs:` line (`clk=OFF` / `reset=ASSERTED`) and send it.
+   - drain time far from 133 ms: baud / clock problem; send the `regs:` line (`baud~`).
+   - verdict "runs": the transmitter works; continue.
+3. **loopback internal** (`/loopback?internal=1`). Expect `wrote 64 read 64 match=true`.
+   - OK: UART2's TX and RX state machines work, with no pins involved. Note `viaCallback` vs `viaPoll`: if
+     `viaCallback` is 0 the UART2 interrupt does not reach JS (v78 does not need it any more, but send it).
+   - `TXD toggles but the internal loopback received nothing`: send the whole `diag loopback RESULT` line.
+4. Remove the FTDI data wires from GPIO16 / GPIO17 (leave GND if you like) and jumper GPIO17 to GPIO16.
+   **loopback jumper** (`/loopback`). Expect `read 64 match=true`.
+   - OK: the pins and routing are fine; the problem is on the FTDI side (cable, adapter, which wire is on
+     which pin, `tio` device). Go to step 6.
+   - `UART TXD toggles but the GPIO pad does not follow` (edges `txPad=0`): pin routing. Try
+     `/loopback?route=matrix`, then `/loopback?port=1`, then `/loopback?driver=idf`, and send which one works.
+   - `the TX pad toggles but the UART RXD signal does not`: the jumper is on the wrong pin / loose (or GPIO16
+     is not RX2 on this board; try `&tx=17&rx=16` against the silkscreen RX2 / TX2).
+5. If step 4 failed and a variant works, use it for real: `mcconfig … uartRoute=matrix` (or `uartPort=1`,
+   `uartDriver=idf`), or the page selects for a one-off.
+6. Reconnect the FTDI: orange (cable TXD) to GPIO16, yellow (cable RXD) to GPIO17, black to GND. Start
+   `tio -b 115200 -d 8 -p none -s 1 -f none /dev/gcode-uart`. Then **square 17 @2Hz**: the FTDI RX LED should
+   blink about twice a second (the line is low for 250 ms, so `tio` may also show `\0` bytes), or
+   **square 17 burst** (clear flicker, `tio` shows garbage).
+   - LED blinks: GPIO17 -> yellow -> FTDI is fine; the UART signal just was not reaching the pin (step 4 would
+     have failed) or the baud differs; run `/uarttest` with the variant that worked in step 4.
+   - No LED: the pin, board or cable: GPIO17 may not be the TX2 pad on your board, or the yellow wire is on
+     the wrong pin. Try `/square?pin=16` (move the yellow wire to GPIO16) to find out which pin works.
+7. **read pin 16** (`/pinread?pin=16`), then type in `tio`. Each keystroke should log `pin 16 -> 0` and
+   `-> 1` lines: the FTDI TX -> GPIO16 path works. No edges: orange wire / pin / the FTDI TX LED does not
+   light either (`tio` device).
+8. **uart test** again with whatever fixed it; the FTDI should show `uart2 test N`. Then `/stop`, start the
+   paced stream; the checksum must be `2f230e05`.
+
+**What this does and does not prove**: the register decode (`/regs`, and the `regs:` line in `/loopback`
+and `/fifoprobe`) is new, untested on hardware code (it was compiled for esp32/nodemcu on IDF 6.1 and the
+logic is unit tested on a simulated UART, but never run on a chip). The registers are read, not changed
+(except the loopback bit during `/loopback?internal=1` and `route=matrix`, which reconfigures the two pads).
+Moddable's older `pins/serial` is not in this SDK version (10.1.1), so there is no second Moddable driver to
+fall back on; `driver=idf` is the fallback.

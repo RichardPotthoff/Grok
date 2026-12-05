@@ -56,6 +56,14 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## UART2 diagnostics: loopback, square wave, FIFO probe, port / driver / route options (v78)
+
+- v77 hardware: `/uarttest` at 115200 logged `written onWritable=0` for 29 lines (no `output full`, so the TX FIFO counter drained), `tio` saw nothing, FTDI RX LED dark. Wiring orange->GPIO16, yellow->GPIO17, black->GND on an ESP-WROOM-32 (D0WDQ6, no PSRAM), IDF 6.1.
+- New (diag-tests.js + uartdiag-native.c, ESP32 only): `/square?pin=17&hz=2[&burst=1]`, `/pinread?pin=16`, `/loopback?baud=&port=[&internal=1][&n=]`, `/fifoprobe?baud=9600`, `/regs`; page buttons; `autostart=loopback|loopback-internal|fifoprobe|regs|square|square-burst|pinread`. Loopback reports written / read / match, FIFO counts over time, edges on the UART TXD signal / GPIO17 pad / UART RXD signal, interrupt callback vs polled bytes, and a verdict naming the fault. FIFO probe measures the drain time against bytes x 10 / baud.
+- Options: `uartPort` / `?port=` (UART1 or UART2 on GPIO17 / GPIO16), `uartDriver=idf` (ESP-IDF uart driver instead of Moddable serial.c), `uartRoute=matrix` (force the GPIO matrix). None is the default: the root cause is not proven. RX is now polled every 5 ms in addition to the interrupt callback (harmless, makes paced mode independent of the UART ISR).
+- Research (IDF 6.1 uart.c, Moddable serial.c): `uart_param_config` enables + resets the UART2 bus clock; `uart_set_pin` uses IO_MUX direct for GPIO17 / GPIO16 on UART2; serial.c is consistent with that. The never-firing onWritable (the TX-empty interrupt is enabled in the constructor and the FIFO is empty) is not explained by the source. Not tested on hardware; the ESP32 firmware compiles (esp32/nodemcu, IDF 6.1) and the logic runs against a simulated UART in `host/test-diag.js`.
+- SW `cutter-offline-v78-20261205`.
+
 ## UART2 kick: don't wait for onWritable (v77)
 
 - First v76 stream (Richard, Wi-Fi up at 10.0.0.39, start paced 115200): `progress` every 10 s showed `lines=0 bytes=0 z=0.2 maxSlice=19 maxWriteGap=0`. The producer ran (ring filled, Z moved) but nothing reached the FTDI. `uart-stream.pump()` only wrote while `txFree>0`, and `txFree` is set by `onWritable`.

@@ -6,6 +6,9 @@
 		"$(EMBEDDED)/network/http/server"
 	],
 	"config": {
+		"uartPort": "2",
+		"uartDriver": "moddable",
+		"uartRoute": "iomux",
 		"baud": "115200",
 		"inflight": "4",
 		"autostart": "",
@@ -20,6 +23,7 @@
 		"*": [
 			"./main",
 			"./serial-io",
+			"./diag-tests",
 			"./wifi-session",
 			"./gc-delta"
 		],
@@ -50,6 +54,8 @@
 		"es6/*",
 		"es6-cb/*",
 		"serial-io",
+		"diag-tests",
+		"uartdiag",
 		"wifi-session",
 		"gc-delta",
 		"wifi-local"
@@ -57,9 +63,12 @@
 	"platforms": {
 		"esp32": {
 			"modules": {
-				"platform-exit": "./exit-device"
+				"platform-exit": "./exit-device",
+				"uartdiag": "./uartdiag",
+				"*": "./uartdiag-native"
 			},
 			"include": [
+				"$(EMBEDDED)/io/digital",
 				"$(EMBEDDED)/io/serial",
 				"$(EMBEDDED)/network/interface/wifi",
 				"$(EMBEDDED)/io/socket"
@@ -78,6 +87,7 @@
 					"$(MODULES)/base/timer/modTimer"
 				],
 				"platform-exit": "./host/exit-lin",
+				"uartdiag": "./host/uartdiag-stub",
 				"embedded:provider/builtin": "$(EMBEDDED)/provider/builtin/lin/provider",
 				"embedded:io/serial": "$(IO)/serial/lin/*",
 				"config/serial": "$(IO)/serial/config",

@@ -1,0 +1,14 @@
+/* Linux host build: no ESP32 registers; serial-io.js and diag-tests.js check UartDiag.native. */
+export default class UartDiag {
+  static regs() { return false; }
+  static txCount() { return -1; }
+  static rxCount() { return -1; }
+  static loop() {}
+  static route() {}
+  static edges() {}
+  static idfOpen() { return -1; }
+  static idfWrite() { return 0; }
+  static idfRead() { return 0; }
+  static idfClose() {}
+}
+UartDiag.native = false;

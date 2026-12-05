@@ -560,3 +560,16 @@ and logs any other exception once. A Node test with a 128-byte FIFO whose `onWri
 `write` throws `"output full"` still completes the duck file (checksum `21b25adc`, same as `gcodeLines` on Node).
 `GET /uarttest` writes `uart2 test N\n` once a second for a loopback or tio check.
 
+### 10.7 v77 on hardware: accepted but silent (v78 diagnostics)
+
+With v77 the first `/uarttest` line was written and so were 28 more (~14 B each at 1 line/s, no `output full`),
+yet `tio` on the FTDI showed nothing and its RX LED never lit; `onWritable` stayed 0. A refusal needs
+`txfifo_cnt > 128 - n`; no refusal in ~400 bytes means `UART_STATUS.txfifo_cnt` fell, i.e. the UART2 transmitter
+shifted bytes out (inferred, registers not read). IDF 6.1 `uart_param_config` enables and resets the UART2 bus
+clock and `uart_set_pin` connects GPIO17 / GPIO16 through IO_MUX function 4; Moddable `serial.c` adds only the
+ISR (`esp_intr_alloc`), the TX-empty threshold and polled FIFO access. Nothing in the source explains the missing
+`onWritable` or the silent pin, so v78 measures instead of guessing: drain time vs. `bytes x 10 / baud` (clock,
+baud), internal loopback (UART core), external loopback with edge counts on the TXD signal, the pad and the RXD
+signal (pin routing), a GPIO square wave on the pin (cable / board / FTDI LED), and register dumps. Options for
+UART number, the ESP-IDF driver and forced GPIO-matrix routing are in place, none is the default until a test
+shows which one fixes it.
