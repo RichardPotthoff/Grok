@@ -56,6 +56,13 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## G-code streaming over UART2 + Wi-Fi status page (v75)
+
+- ESP32 v74 results (Richard): byte emitters 0 GC, buffer 40.4 s vs string sink 32.6 s (counting) but 66.0 vs 73.8 s with a per-byte consumer; device ratio ~295× (sink) vs ~215× (emitters); fuzz 12,365 / 0 on the device. Docs 8.1 / 9.4.
+- `es6-cb/cutter-cursor.js` (pull cursor, bit-identical rows), resumable sampler in `gcode-bytes.js`, `gcode-ring.js` (ring producer), `uart-stream.js` (free / paced streaming), `bench-stream.js`.
+- `esp32-stream/`: UART2 streaming (ECMA-419 serial), Wi-Fi station (ssid / password on the mcconfig command line), HTTP `/`, `/status`, `/start`, `/stop`, GC and event-loop latency tests; Linux host build against a pty + `pi/printer_sim.py`; `pi/esp32log.py`; udev port names in the README. Docs section 10.
+- SW `cutter-offline-v75-20261205`.
+
 ## Byte G-code emitters, device numbers (v74)
 
 - `es6-cb/gcode-bytes.js`: `gcodeBytes(printer, put)` (per-character) and `gcodeBuf(printer, buf, flush)` (reused Uint8Array). Same G-code bytes as `gcodeLines` (md5 / FNV checked, duck + spokeCam, Node + xst + xst_instr), digits generated one by one from `Math.round(x*1000)` (what `fmt` does), 3-digit table. Fuzzed against `fmt` (16 M values Node, 8 M per xst build): 0 mismatches. Node 11 → 4.9 ms, XS desktop slower than the string sink (188 vs 110 ms), 30 KB instead of 23 MB allocated, 0 GC. Hardware decides.

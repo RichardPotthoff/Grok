@@ -11,7 +11,7 @@ XST=${XST:-xst}
 run $XST bench-compare.js duck spoke
 for c in duck spoke; do run $XST bench-time.js $c; done
 if [ -n "$XSTI" ]; then
-  for c in duck spoke; do for i in 0 1 2 3 4 5 6 7 8; do
+  for c in duck spoke; do for i in 0 1 2 3 4 5 6 7 8 9; do
     XS_CHUNK=2000000000 XS_CHUNK_INC=0 XS_HEAP=40000000 XS_HEAP_INC=0 run $XSTI bench-mem-xs.js $c $i
   done; done
 fi

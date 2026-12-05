@@ -61,7 +61,7 @@ for (let i = 0; i < 1000; i++) {
 }
 
 /* UTF-8 of a string (header / footer text, slow-path numbers): out(byte) for each byte */
-function utf8(s, out) {
+export function utf8(s, out) {
   for (let i = 0; i < s.length; i++) {
     let c = s.charCodeAt(i);
     if (c < 0x80) out(c);
@@ -155,18 +155,24 @@ export function sampler(printer, line) {
   const tol = p.tol || 0.05;
   const flow = p.flow || 1;
   const filament = FILAMENT_AREA(p.filament || 1.75);
+  // Per-row state, so that a row can be paused between two G1 lines and resumed (UART streaming with
+  // flow control, gcode-ring.js): rowStart() copies everything it needs out of `extra` (the caller reuses
+  // and overwrites it), rowRun(room) emits G1 lines until done (true) or room() says no (false).
+  let rTravel = false, rW = 0, rDw = 0, rHl = 0, rDhl = 0, rDz = 0, rZAbs = null, rFAbs = null;
+  let rZStart = 0, rN = 0, rDs = 0, rDda = 0, rI = 0;
   // same as gcodeSink.row (arcSamples + gcodeLines body fused)
-  function row(s, da, extra) {
+  function rowStart(s, da, extra) {
     const len = Math.abs(s);
     const travel = len < 1e-9 || (extra && extra.width === 0);
-    const wMid = extra && extra.width != null ? extra.width : (p.width || p.nozzle);
-    const dw = extra && extra.dw != null ? extra.dw : 0;
-    const hlMid = extra && extra.hl != null ? extra.hl : (p.layer || 0.2);
-    const dhl = extra && extra.dhl != null ? extra.dhl : 0;
-    const dz = extra && extra.dz != null ? extra.dz : 0;
-    const zAbs = extra && extra.z != null ? extra.z : null;
-    const fAbs = extra && extra.speed != null ? extra.speed : null;
-    const zStart = state.z;
+    rTravel = travel;
+    rW = extra && extra.width != null ? extra.width : (p.width || p.nozzle);
+    rDw = extra && extra.dw != null ? extra.dw : 0;
+    rHl = extra && extra.hl != null ? extra.hl : (p.layer || 0.2);
+    rDhl = extra && extra.dhl != null ? extra.dhl : 0;
+    rDz = extra && extra.dz != null ? extra.dz : 0;
+    rZAbs = extra && extra.z != null ? extra.z : null;
+    rFAbs = extra && extra.speed != null ? extra.speed : null;
+    rZStart = state.z;
     let n = 1;
     if (!travel && Math.abs(da) > 1e-9 && len > 1e-9) {
       // open issue kept for identical output: Math.ceil(len / seg) without epsilon (docs 5.1)
@@ -176,9 +182,17 @@ export function sampler(printer, line) {
       const nAng = Math.max(1, Math.ceil(Math.abs(da) / maxAlpha));
       n = Math.max(nLen, nAng);
     }
-    const ds = s / n;
-    const dda = da / n;
-    for (let i = 0; i < n; i++) {
+    rN = n;
+    rDs = s / n;
+    rDda = da / n;
+    rI = 0;
+  }
+  /** @param {null | (() => boolean)} room  called before every G1; false = pause (call rowRun again later) */
+  function rowRun(room) {
+    const n = rN, ds = rDs, dda = rDda, travel = rTravel, wMid = rW, dw = rDw, hlMid = rHl, dhl = rDhl;
+    const dz = rDz, zAbs = rZAbs, fAbs = rFAbs, zStart = rZStart;
+    for (let i = rI; i < n; i++) {
+      if (room !== null && !room()) { rI = i; return false; }
       const t0 = i / n;
       const t = (i + 1) / n;
       const w0 = wMid + (t0 - 0.5) * dw;
@@ -210,8 +224,11 @@ export function sampler(printer, line) {
       if (fr !== lastF) { wantF = true; lastF = fr; }
       line(pose[0], pose[1], z, wantZ, state.e, !travel, fr, wantF);
     }
+    rI = n;
+    return true;
   }
-  return { p, row };
+  function row(s, da, extra) { rowStart(s, da, extra); rowRun(null); }
+  return { p, row, rowStart, rowRun, state };
 }
 
 /**
@@ -242,7 +259,7 @@ export function gcodeBytes(printer, put, opts) {
 
 /* ======================= variant 2: reused Uint8Array, flush(buf, n) ======================= */
 
-const MAXLINE = 192; // longest possible G1 line incl. slow-path numbers is < 160 bytes
+export const MAXLINE = 192; // longest possible G1 line incl. slow-path numbers is < 160 bytes
 
 /** fmt(x) into buf at n, table version (see putFixed3); returns the new n. Caller guarantees MAXLINE bytes of room. */
 export function bufFixed3(buf, n, x) {

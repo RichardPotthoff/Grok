@@ -7,10 +7,12 @@ reasons are here, and the scripts in `../es6-cb/` re-run everything.
 **Decision.** The browser front end keeps the generator API (`Block.arcs()`), which V8 runs well.
 For Moddable XS / ESP32 the callback versions in `../es6-cb/` are the recommended path.
 `es6/gcode.js gcodeLines` now builds each line with plain string concatenation (same bytes).
-Measured on the ESP32 (section 8): callback + `gcodeSink` is 1.3× faster than generator + `gcodeLines`
-(35.2 s vs 46.7 s) and 3× fewer GCs. A byte-by-byte emitter (`../es6-cb/gcode-bytes.js`, section 9) builds
-no strings at all: 2.5× faster than the string sink in Node, but on the desktop XS 1.7× *slower*; the
-hardware run of its steps decides whether it is worth using on the device.
+Measured on the ESP32 (section 8): callback + `gcodeSink` is 1.3–1.4× faster than generator + `gcodeLines`
+(32.6–35.2 s vs 45.4–46.7 s) with 3× fewer GCs. The byte-by-byte emitter (`../es6-cb/gcode-bytes.js`,
+section 9) builds no strings and allocates nothing (0 GC on the device); it is 1.24× slower than the string
+sink when only bytes are counted (40.4 vs 32.6 s), but 11 % *faster* when the consumer handles bytes
+(checksum pass 66.0 vs 73.8 s), which is what a UART does. **For streaming: callback + buffer emitter,
+flushed to the UART** (section 10, `../esp32-stream`). Printing needs ~1 KB/s; the device makes ~25 KB/s.
 
 ## 1. What was compared
 
@@ -191,7 +193,7 @@ plus `xst-instr.patch.txt` (against Moddable SDK 10.1.1 `xs/tools/xst.c`), which
 `XS_HEAP`, `XS_HEAP_INC`, `XS_STACK` into the creation record. Without it, `run-xs.sh` still runs
 equality and timing.
 
-ESP32 hardware: `../esp32-bench/README.md`. The byte emitters: `node bench-fuzz-format.js 2` (millions of
+ESP32 hardware: `../esp32-bench/README.md`; streaming: `../esp32-stream/README.md` (`node bench-stream.js`, `host/run-host.sh`). The byte emitters: `node bench-fuzz-format.js 2` (millions of
 values, 0 mismatches expected; xst via the wrapper as for the other scripts), `node bench-compare.js duck spoke`
 (checks gen = cb = put = buffer = digit loop for the whole file), variants 4–8 of `bench-drains.js`
 (`run-xs.sh` loops 0..8), `bench-mem-xs.js` for allocation and float-op counts, and
@@ -260,6 +262,45 @@ section 3 (12.4 / 4.7 / 151 / 112 ms).
 - A full duck file takes ~35–47 s at 1.1 MB, i.e. ~24–32 KB/s of G-code text (about 190–260 kbit/s).
   A 115200 baud UART moves 11.5 KB/s, so the formatter is *not* the bottleneck when sending to a
   printer over a serial line; it is when writing to SD / Wi-Fi.
+
+### 8.1 Second run: v74 (byte emitters, formatter fuzz on the device)
+
+Same board and build (`-i`), code v73 + v73b + v74. All four checksums `2f230e05` (35,331 lines, = xst_instr);
+the formatter fuzz on the device: 12,365 values, **0 mismatches** (38,786 ms). Ratios against desktop
+xst_instr: arcs from section 3 (12.4 / 4.7 ms), G-code from 9.3 (gen 152.5, sink 110.5, put 193, buffer 188,
+digit loop 235 ms).
+
+| step | v73b run ms | v74 run ms | GC / drain (v74) | ESP32 / desktop |
+| --- | --- | --- | --- | --- |
+| build duck job | 6034 | 6175 | | |
+| `cutterCbState` | 3225 | 3046 | | |
+| arcs generator | 3209.7 | 3052.7 | 31 | 246× |
+| arcs callback | 988.3 | 972.0 | 0 | 207× |
+| G-code generator `gcodeLines` | 46,691 | 45,408 | 443 | 298× |
+| G-code callback + `gcodeSink` (strings) | 35,215 | 32,620 | 137 | 295× |
+| G-code callback + char `put` (bytes counted) | | 41,683 | 0 | 216× |
+| G-code callback + buffer 512 (bytes counted) | | 40,430 | 0 | 215× |
+| G-code callback + buffer 512, digit loop | | 61,625 | 0 | 262× |
+| checksum pass gen (incl. hashing) | | 87,559 | | |
+| checksum pass cb + sink | | 73,783 | | |
+| checksum pass char put | | 71,330 | | |
+| checksum pass buffer | | 66,003 | | |
+
+- Heap peaks: chunk ≈ 58 KB of 64 KB (during the fuzz), slot ≈ 92 KB of 98 KB, system free 107,276–107,432 B.
+- The device ratio is ~295× for the string sink but only ~215× for the emitters: on the ESP32 the native
+  `toFixed` + concatenation path is relatively more expensive (soft-float dtoa, string allocation and GC)
+  than on x86, while the emitter's integer arithmetic and table lookups are relatively cheaper. The
+  desktop said "1.7× slower"; the device says 1.24×. The digit loop (one float division per digit) gains
+  least (262×): soft-float division is expensive.
+- With a per-byte consumer the emitters win: buffer 66.0 s vs sink 73.8 s for generate + hash; the sink
+  pays `charCodeAt` per character on top of building the string.
+- After `esp32-bench: done` the console showed 489 identical `instruments` lines in ~4 s (= 49 KB at
+  115200 baud) with the post-done values and unchanged system free memory: most likely the
+  instrumentation timer catching up on missed once-a-second ticks after the long synchronous steps, not
+  output buffered in RAM (inference; `pi/esp32log.py` collapses repeated lines).
+- Print time for the duck: path 33.67 m → ~28 min at 20 mm/s, ~19 min at 30 mm/s. 35,331 lines in
+  19–28 min = 20–30 lines/s and ~1 KB/s of G-code. The device generates ~25–28 KB/s and a 115200 baud UART
+  carries 11.5 KB/s: a 10–25× margin, so the G-code can be generated while printing (no file needed).
 
 ## 9. Byte-by-byte G-code emitters (`es6-cb/gcode-bytes.js`, v74)
 
@@ -360,14 +401,17 @@ Reading the table:
   checksum pass on the host build (Hasher on lines vs ByteHasher): sink 378 ms, put 354 ms, buffer 336 ms.
   The string path then pays `charCodeAt` per character on top.
 
-### 9.4 ESP32 estimate (not measured)
+### 9.4 ESP32: estimate vs measurement
 
-At the measured ~310× (210× for call-heavy code): char `put` ≈ 60 s, buffer ≈ 58 s, digit loop ≈ 73 s (≈ 40 s
-at 210×), against 35.2 s measured for the sink. The ratio on the device may be better than the desktop's:
-the soft-float `toFixed` (dtoa) is a long routine of 64-bit integer operations on a 32-bit core, while the
-emitter's integer `%` / `|` / table lookups stay in 31-bit integers — or worse, if the per-call cost of the
-interpreter grows relative to native code. Only the hardware run decides: `esp32-bench` prints all variants
-plus the checksum for each. Expect `gc/drain=0.0` and `chunkUsed` unchanged for the emitters.
+Estimated from the desktop at ~310×: char `put` ≈ 60 s, buffer ≈ 58 s, digit loop ≈ 73 s. Measured (8.1):
+41.7 s, 40.4 s, 61.6 s, 0 GC, against 32.6 s for the string sink in the same run. The guess in the
+estimate was right in direction: the soft-float `toFixed` is relatively more expensive on the ESP32
+(device ratio ~295×) than the emitter's integer code (~215×).
+
+**Recommendation for the device**: callback rows + the buffer emitter, flushed straight to the UART
+(`es6-cb/gcode-ring.js` + `uart-stream.js`, section 10). No strings, no GC while streaming (so no GC pauses in
+the middle of a print), bytes in the form `serial.write()` takes, and faster than the string sink once the
+bytes are consumed one by one.
 
 ### 9.5 Benefits, drawbacks, complexity
 
@@ -375,7 +419,7 @@ Benefits: no per-line strings, ~0 allocation and 0 GC in XS; 2.5× faster in Nod
 bytes (matches `file.write`, serial, hashing); output is identical to `gcodeLines` and the equivalence is
 tested by fuzz on the device itself.
 
-Drawbacks: slower than the string sink in desktop XS (and probably on the ESP32 unless `toFixed` is slow);
+Drawbacks: slower than the string sink in desktop XS (1.7×) and on the ESP32 when only counting (1.24×);
 a second copy of the line format (word order, optional words) that must be kept in sync by hand with
 `gcode.js` / `gcode-sink.js` (the md5 and `bench-compare.js` checks catch drift); about 350 lines of code (`gcode-bytes.js`, mostly comments)
 and a hand-written number formatter, whose rounding has to equal `fmt`, instead of `toFixed(3)`; the
@@ -385,3 +429,79 @@ Not done (possible): `DataView.setUint32` / `Uint32Array` stores of 4 digits at 
 the number of stores in the buffer variant; the per-line fixed text ("G1 X", " Y", " E") could be copied
 with one `buf.set(prefix, n)` call instead of byte by byte (a native copy, ~ one call); both would
 reduce the 1.1 M stores, and only a measurement tells whether they beat the string sink in XS.
+
+## 10. Streaming to a printer over UART with flow control (`esp32-stream`, v75)
+
+Goal: generate the G-code on the ESP32 while printing and send it over UART2 (GPIO16 RX / GPIO17 TX,
+ECMA-419 `embedded:io/serial`) either as fast as the port takes it (free) or paced by the printer's `ok`
+(paced, N lines in flight, Marlin style). Wi-Fi + an HTTP status page run at the same time.
+
+### 10.1 The problem: a push drain cannot wait
+
+`cutterArcsCb` is a synchronous call tree (arrange → spine beads → offset pieces → cuts, helix layers →
+outline rows). It can stop early (`emit` returns false), but it cannot be suspended and resumed: when the
+transmit buffer is full or the printer has not answered, the only way to wait in Moddable is to return to
+the event loop. That is the pause/resume drawback of callbacks listed in `cutter-cb.js`. Options:
+
+| option | cost |
+| --- | --- |
+| generator (`job.arcs()`) | pauses for free, but allocates per row in XS (4.6 MB per drain, 31 GC on the device for the arcs alone) |
+| restart the drain from a checkpoint and skip rows already sent | replays rows; at the ~1100 pauses of a 115200-baud stream that is seconds of extra work |
+| busy-wait inside the callback (poll `read()` for `ok`) | blocks timers, HTTP and the serial callbacks; the task watchdog may fire |
+| **explicit cursor: the drain as a state machine, one row per call** (chosen) | a third copy of the walk to keep in sync; no allocation, pauses anywhere |
+
+### 10.2 Design
+
+- `es6-cb/cutter-cursor.js` — `cursorNext(c)` returns the next row (`st.row`, reused) or null. The loops of
+  `cutterArcsCb` are unrolled into phases (op, rows, helix, bead, travel, piece, cut, blade); a travel move is
+  precomputed as a program of 1..5 rows. Same expressions in the same order: **2508 / 2508 rows
+  bit-identical** to the callback (Object.is on all fields) in Node, xst and xst_instr.
+- `es6-cb/gcode-bytes.js` — the sampler is now resumable: `rowStart(s, dθ, extra)` copies what it needs from
+  the reused `extra`, `rowRun(room)` emits G1 lines until done or until `room()` says no (then it can be
+  called again). `row()` = both (the emitters of section 9 are unchanged; same timings within noise).
+- `es6-cb/gcode-ring.js` — producer: cursor → sampler → a 2 KB ring buffer (lines written contiguously, the
+  part past the end copied to the front: no wrap test in the line writer), a table of line end offsets for
+  the handshake, header / footer as bytes. `produce(deadline)` returns when the ring is full, the slice time
+  is up, or the file is done. 58 KB allocated for the whole 1.1 MB file in xst_instr (0 GC; ring, tables,
+  header strings) vs 23 MB for the string sink.
+- `es6-cb/uart-stream.js` — consumer and scheduler, transport independent: producer slices of ≤ 5 ms via
+  `Timer.set(fn, 0)`; `onWritable(count)` = backpressure; in free mode only whole aligned 32-byte cells are
+  sent (views over the ring made once: zero copy, zero allocation); in paced mode up to the end of line
+  `acks + N`, pieces copied into a scratch view per length; `ok` lines counted by a 3-state byte parser.
+- `esp32-stream/serial-io.js` — the ECMA-419 Serial (ESP32 UART2 or a Linux pty), `esp32-stream/main.js` —
+  boot sequence, latency / GC tests, Wi-Fi, HTTP `/status`, `/start`, `/stop`.
+
+Why 5 ms slices: the ESP32 driver writes straight into the 128-byte transmit FIFO (no IDF ring buffer),
+which lasts 11 ms at 115200 baud and 1.4 ms at 921600. A producer slice longer than that leaves the line
+idle. At 921600 the FIFO, not the generator, limits free-mode throughput unless slices get very short.
+
+### 10.3 Verification (desktop)
+
+- `node bench-compare.js duck` (and xst, xst_instr): cursor rows bit-identical; the whole G-code through the
+  ring (512 B ring, producer stopped every 3 clock ticks, consumer in 29-byte pieces) = `gcodeLines`
+  (Node `21b25adc`, plain xst `56d204ec`, xst_instr `2f230e05`).
+- `bench-stream.js`: simulated ESP32 UART (128-byte FIFO, onWritable below 10 bytes) + simulated printer:
+  free mode (rings 512 / 2048 / 4096, line speeds 1–40 bytes per turn), paced mode (N = 1, 4, 8, ok delay
+  0–40 turns): received bytes = `gcodeLines` in all six cases, never more than N lines in flight,
+  never a FIFO overflow (Node and xst_instr).
+- Host build (`esp32-stream/host/run-host.sh`, `x-cli-lin`, same manifest / preload / heap sizes as the
+  device; Linux `embedded:io/serial` on a socat pty pair; the SDK's simulated Wi-Fi; HTTP on 8080) against
+  `pi/printer_sim.py`: free and paced runs both received **35,334 lines, 1,125,166 bytes, `56d204ec`**
+  (the host XS value) and the device-side hash agreed; `/`, `/status`, `/start?mode=paced`,
+  `/start?mode=free`, `/stop` via curl (three streams in a row, each `56d204ec`).
+- Paced with simulated motion at 25 mm/s (`printer_sim.py --speed 25 --buffer 4`, first layer, 90 s):
+  2,266 lines in 90 s, 21–25 lines/s, 570–700 B/s, printer-limited as expected (the longest wait for an
+  `ok` was one 4.6 s move), event-loop gap ≤ 18 ms.
+
+### 10.4 What to measure on the device
+
+`esp32-stream` prints: forced GC time (5×) and the producer alone for 96 KB (rate, max slice, max loop gap)
+without and with Wi-Fi, system free memory after connecting, then per stream lines/s, bytes/s, max slice,
+max gap between UART writes, max event-loop gap, GCs during the stream, heap peaks. Expected: free mode at
+115200 ≈ 11 KB/s (UART-limited, ~100 s for the file), paced mode printer-limited (20–30 lines/s at
+20–30 mm/s), producer alone ≈ 25 KB/s (cursor + ring is ~10 % slower than the buffer emitter on the
+desktop: 226 vs 205 ms min in xst_instr), 0–1 GC per stream.
+
+Heap: `creation` chunk 40 KB + 4 KB, slots 4096 (64 KB) + 512, stack 1024 — lower than esp32-bench because
+Wi-Fi + lwIP take system memory (static RAM 36 KB vs 13 KB, plus the connection). XS grows the heaps when
+the live data needs it; the app warns if system free < 40 KB after connecting.

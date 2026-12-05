@@ -6,6 +6,8 @@ import { SpokeMeshCb } from "./spoke-mesh-cb.js";
 import { gcodeSink } from "./gcode-sink.js";
 import { gcodeBytes, gcodeBuf, sampler } from "./gcode-bytes.js";
 import { LineSplitter } from "./bench-util.js";
+import { cutterCursor, cursorNext } from "./cutter-cursor.js";
+import { gcodeRing, DONE } from "./gcode-ring.js";
 import { buildDuck, buildSpoke } from "./bench-cases.js";
 
 const acc = { n: 0, L: 0, lines: 0, bytes: 0 };
@@ -21,7 +23,7 @@ export function setup(name) {
   if (name === "duck") {
     const { block, printer } = buildDuck();
     const st = cutterCbState(block);
-    return { block, printer, emitCb: (emit) => cutterArcsCb(emit, st), st };
+    return { block, printer, emitCb: (emit) => cutterArcsCb(emit, st), st, cursor: true };
   }
   if (name === "spoke") {
     const { block, printer } = buildSpoke(SpokeMesh);
@@ -72,12 +74,31 @@ export function variants(name) {
       const g = gcodeBuf(c.printer, BUF, flushCount, { loop: true }); g.begin(); c.emitCb((r) => g.row(r[0], r[1], r[2])); g.end();
       return { n: acc.bytes, L: acc.bytes };
     }],
+    // streaming producer (esp32-stream): pull cursor + resumable sampler + 2 KB ring, consumer takes everything
+    ["gcode cursor + ring 2048 (count)", () => {
+      if (!c.cursor) return { n: 0, L: 0 };
+      const g = gcodeRing(c.printer, cutterCursor(c.st), { ring: 2048 });
+      let r;
+      do { r = g.produce(Infinity); g.consume(g.ready()); } while (r !== DONE);
+      return { n: g.consumed, L: g.consumed };
+    }],
   ];
 }
 
-/** every G-code line of a variant ("gen" | "cb" | "put" | "buf" | "bufloop") to out(line) */
+/** every G-code line of a variant ("gen" | "cb" | "put" | "buf" | "bufloop" | "ring", ring: duck only) to out(line) */
 export function gcodeTo(name, kind, out) {
   const c = setup(name);
+  if (kind === "ring") {   // pull cursor + ring, consumed in odd-sized pieces, producer stopped every few lines
+    const ls = new LineSplitter(out);
+    let t = 0; const now = () => t++;
+    const g = gcodeRing(c.printer, cutterCursor(c.st), { ring: 512, now });
+    let r;
+    do {
+      r = g.produce(t + 3);
+      while (g.ready() > 0) { const p = g.pos(); const k = Math.min(29, g.ready(), g.R - p); for (let i = 0; i < k; i++) ls.put(g.buf[p + i]); g.consume(k); }
+    } while (r !== DONE);
+    return;
+  }
   if (kind === "gen") { for (const l of gcodeLines(c.block, c.printer)) out(l); return; }
   if (kind === "put" || kind === "buf" || kind === "bufloop") {
     const ls = new LineSplitter(out);

@@ -1,0 +1,235 @@
+/**
+ * Pull cursor over the same arc rows as cutterArcsCb (cutter-cb.js): one row per call, explicit state,
+ * no generator, no allocation per row. Needed where the consumer must pause, e.g. G-code streamed over a
+ * UART with flow control (`ok` handshake / a full transmit buffer): the push drain cannot be suspended
+ * in the middle (it is a synchronous call tree), a generator could but allocates per call in XS
+ * (docs/benchmarks-callback-vs-generator.md), and restarting the drain from a checkpoint would replay rows.
+ *
+ *   import { cutterCbState } from "./cutter-cb.js";
+ *   import { cutterCursor, cursorNext } from "./cutter-cursor.js";
+ *   const c = cutterCursor(cutterCbState(job));
+ *   for (let row; (row = cursorNext(c)) !== null; ) { ... }     // row = st.row, reused: [s, dθ, extra]
+ *
+ * The loops of cutterArcsCb / spineArcsCb / travelCb / helixArcsCb are unrolled into phases; the
+ * arithmetic is the same expressions in the same order, so the rows are bit-identical (checked by
+ * bench-compare.js: rows + whole G-code, Node and XS). Differences that cannot change a row:
+ *   - a travel move is computed up front (its 1..5 rows are stored in c.tS/tA/tZ) and `cur` is moved to
+ *     the target at once; nothing reads `cur` between those rows;
+ *   - every row writes all of its `extra` fields (the push version writes the travel fields once).
+ * DRAWBACK: a third copy of the spine/helix walk to keep in sync (with ../es6/brickwork.js and cutter-cb.js).
+ */
+import { wrapAngle, offsetLength, stepArc, hlAt, seamPoseCb } from "./cutter-cb.js";
+
+// phases
+const OP = 0, ROWS = 1, HELIX = 2, BEAD = 3, TRAVEL = 4, PIECE = 5, CUT = 6, BLADE = 7, DONE = 9;
+
+/** @param {object} st cutterCbState(job) (shared with cutterArcsCb; do not drain both at once) */
+export function cutterCursor(st) {
+  return {
+    st, ph: OP, k: -1, count: 0,
+    i: 0,                                   // ROWS index
+    layer: 0, hi: 0, l: 0, z: 0,            // HELIX
+    bi: 0, zNow: 0, b: null, sp: null, P: null, o: null,   // spine
+    d: 0, Lo: 0, R: 0, Ro: 0, total: 0, hlFull: 0, m0: 0, m1: 0, m2: 0, i0: 0, f0: 0,
+    u: 0, j: 0, guard: 0,                   // PIECE
+    q: 0, nc: 0, ua: 0, s: 0, th: 0, u1: 0, // CUT
+    tn: 0, tq: 0, tNext: 0,                 // TRAVEL program: tn rows, next phase after it
+    tS: new Float64Array(5), tA: new Float64Array(5), tZ: new Float64Array(5),
+  };
+}
+
+/** Rewind to the first row (the state from cutterCbState stays valid). */
+export function cursorReset(c) { c.ph = OP; c.k = -1; c.count = 0; }
+
+/** travelCb as a precomputed program of rows (same arithmetic). */
+function travelSetup(c, cur, to, zFrom, zTo, next) {
+  const up = zTo > zFrom + 1e-9;
+  const down = zTo < zFrom - 1e-9;
+  const zMain = up ? zTo : zFrom;
+  const S = c.tS, A = c.tA, Z = c.tZ;
+  let n = 0;
+  if (up) { S[n] = 0; A[n] = 0; Z[n++] = zMain; }
+  const co = Math.cos(cur[2]);
+  const si = Math.sin(cur[2]);
+  const dx = to[0] - cur[0];
+  const dy = to[1] - cur[1];
+  const rx = co * dx + si * dy;
+  const ry = -si * dx + co * dy;
+  const len = Math.hypot(rx, ry);
+  const dh = wrapAngle(to[2] - cur[2]);
+  if (len > 1e-9) {
+    const aim = Math.atan2(ry, rx);
+    S[n] = 0; A[n] = aim; Z[n++] = zMain;
+    S[n] = len; A[n] = 0; Z[n++] = zMain;
+    S[n] = 0; A[n] = wrapAngle(dh - aim); Z[n++] = zMain;
+  } else if (Math.abs(dh) > 1e-12) {
+    S[n] = 0; A[n] = dh; Z[n++] = zMain;
+  }
+  cur[0] = to[0]; cur[1] = to[1]; cur[2] += dh;
+  if (down) { S[n] = 0; A[n] = 0; Z[n++] = zTo; }
+  c.tn = n; c.tq = 0; c.tNext = next;
+  c.ph = TRAVEL;
+}
+
+/** Start the body of bead c.b (after its travel), or skip it; sets the phase. */
+function beadBody(c) {
+  const b = c.b, sp = c.sp, o = c.o, st = c.st;
+  c.zNow = b.z;
+  const d = b.x;
+  const Lo = sp.offsetLength(d);
+  if (!(Lo > 0)) { c.bi++; c.ph = BEAD; return; }
+  c.d = d; c.Lo = Lo;
+  c.R = Math.min(Math.max(0, o.rampLen), 0.5 * Lo);
+  c.Ro = Math.min(Math.max(0, o.overlap), 0.5 * Lo);
+  const W = Math.max(0, o.wipe);
+  c.total = Lo + c.Ro + W;
+  c.hlFull = o.hl;
+  c.m0 = c.R; c.m1 = Lo; c.m2 = Lo + c.Ro;
+  c.i0 = st.i0; c.f0 = st.f0;
+  c.u = 0; c.j = 0; c.guard = 0;
+  c.ph = PIECE;
+}
+
+/** Next row ([s, dθ, extra], the reused st.row) or null at the end. */
+export function cursorNext(c) {
+  const st = c.st, row = st.row;
+  for (;;) {
+    switch (c.ph) {
+      case OP: {
+        const ops = st.ops;
+        if (++c.k >= ops.length) { c.ph = DONE; return null; }
+        const op = ops[c.k];
+        if (op.kind === "rows") { c.i = 0; c.ph = ROWS; }
+        else if (op.kind === "spine") {
+          const sp = op.sp, P = sp.plan();
+          if (!(P.n > 0) || !(P.Ln > 0)) break;
+          c.sp = sp; c.P = P; c.o = sp.opts;
+          const cur = st.cur; cur[0] = 0; cur[1] = 0; cur[2] = 0;
+          c.zNow = 0; c.bi = 0; c.ph = BEAD;
+        } else {
+          if (!(op.L > 0)) break;
+          c.layer = 0; c.hi = 0; c.l = 0; c.z = 0; c.ph = HELIX;
+        }
+        break;
+      }
+      case ROWS: {
+        const op = st.ops[c.k];
+        if (c.i >= op.S.length) { c.ph = OP; break; }
+        row[0] = op.S[c.i]; row[1] = op.DA[c.i]; row[2] = op.EX[c.i];
+        c.i++; c.count++;
+        return row;
+      }
+      case HELIX: {
+        const op = st.ops[c.k], hx = op.hx, L = op.L, hs = op.hs, m = op.m;
+        const H = hx.H, hl = hx.hl;
+        if (!(c.layer < H + hl)) { c.ph = OP; break; }
+        if (c.hi >= m) { c.layer += hl; c.hi = 0; c.l = 0; break; }
+        const ewb = hx.ew_bottom, ewt = hx.ew_top, extra = st.helixEx;
+        const dzdl = hl / L;
+        const i = c.hi;
+        const len = hs[2 * i];
+        c.l += len;
+        const z0 = c.z;
+        const z1 = Math.min(c.layer + dzdl * c.l, H);
+        const hl0 = Math.max(0, Math.min(hl, H, z0));
+        const hl1 = Math.max(0, Math.min(hl, H, z1, H - (z1 - hl)));
+        const w0 = ewb + (z0 / H) * (ewt - ewb);
+        const w1 = ewb + (z1 / H) * (ewt - ewb);
+        extra.width = (w0 + w1) / 2;
+        extra.dw = w1 - w0;
+        extra.hl = (hl0 + hl1) / 2;
+        extra.dhl = hl1 - hl0;
+        extra.dz = z1 - z0;
+        row[0] = len; row[1] = hs[2 * i + 1]; row[2] = extra;
+        c.z = z1;
+        c.hi = c.z > H + hl ? m : i + 1;   // the push version's `break` after this row
+        c.count++;
+        return row;
+      }
+      case BEAD: {
+        const P = c.P, beads = P.beads;
+        if (c.bi >= beads.length) { c.ph = BLADE; break; }
+        const b = beads[c.bi];
+        c.b = b;
+        seamPoseCb(st, P, b.x, b.seam, st.start);
+        travelSetup(c, st.cur, st.start, c.zNow, b.z, PIECE);   // PIECE here means: then beadBody()
+        break;
+      }
+      case TRAVEL: {
+        if (c.tq >= c.tn) {
+          if (c.tNext === PIECE) beadBody(c);
+          else c.ph = c.tNext;
+          break;
+        }
+        const extra = st.spineEx, q = c.tq++;
+        extra.width = 0; extra.dw = 0; extra.hl = 0; extra.dhl = 0; extra.dz = 0;
+        extra.speed = undefined;
+        extra.z = c.tZ[q];
+        row[0] = c.tS[q]; row[1] = c.tA[q]; row[2] = extra;
+        c.count++;
+        return row;
+      }
+      case PIECE: {
+        const P = c.P, n = P.n, S = P.S, T = P.T, cuts = st.cuts;
+        const d = c.d, total = c.total, i0 = c.i0, f0 = c.f0;
+        let found = false;
+        while (c.u < total - 1e-9 && c.guard++ < 1e7) {
+          const m = c.j % (n + 1);
+          c.j++;
+          let idx, g0, g1;
+          if (m === 0) { idx = i0; g0 = f0; g1 = 1; }
+          else if (m === n) { idx = i0; g0 = 0; g1 = f0; }
+          else { idx = (i0 + m) % n; g0 = 0; g1 = 1; }
+          const gl = g1 - g0;
+          if (!(gl > 1e-12)) continue;
+          const th = T[idx] * gl;
+          let s = offsetLength(S[idx] * gl, th, d);
+          if (s < 0) { s = 0; P.clamped++; }
+          if (s <= 1e-12 && Math.abs(th) < 1e-12) continue;
+          const ua = c.u;
+          const u1 = Math.min(c.u + s, total);
+          let nc = 0;
+          const m0 = c.m0, m1 = c.m1, m2 = c.m2;
+          if (m0 > ua + 1e-9 && m0 < u1 - 1e-9) cuts[nc++] = m0;
+          if (m1 > ua + 1e-9 && m1 < u1 - 1e-9) cuts[nc++] = m1;
+          if (m2 > ua + 1e-9 && m2 < u1 - 1e-9) cuts[nc++] = m2;
+          cuts[nc++] = u1;
+          c.ua = ua; c.u1 = u1; c.s = s; c.th = th; c.nc = nc; c.q = 0;
+          found = true;
+          break;
+        }
+        if (found) c.ph = CUT;
+        else { c.bi++; c.ph = BEAD; }
+        break;
+      }
+      case CUT: {
+        const extra = st.spineEx, b = c.b, s = c.s, th = c.th, ua = c.ua;
+        const ub = st.cuts[c.q];
+        const frac = s > 1e-12 ? (ub - ua) / s : 1;
+        const ss = s > 1e-12 ? s * frac : 0;
+        const tt = th * frac;
+        const h0 = hlAt(ua, c.R, c.Lo, c.Ro, c.hlFull);
+        const h1 = hlAt(ub, c.R, c.Lo, c.Ro, c.hlFull);
+        extra.width = b.w; extra.dw = 0;
+        extra.hl = 0.5 * (h0 + h1); extra.dhl = h1 - h0;
+        extra.dz = 0; extra.z = b.z; extra.speed = c.o.speed;
+        row[0] = ss; row[1] = tt; row[2] = extra;
+        stepArc(st.cur, ss, tt);
+        c.ua = ub;
+        if (++c.q >= c.nc) { c.u = c.u1; c.ph = PIECE; }
+        c.count++;
+        return row;
+      }
+      case BLADE: {
+        const P = c.P;
+        if (P.blade) {
+          const to = seamPoseCb(st, P, 0, P.bladeSeam, st.to);
+          travelSetup(c, st.cur, to, c.zNow, c.zNow, OP);
+        } else c.ph = OP;
+        break;
+      }
+      default:
+        return null;
+    }
+  }
+}

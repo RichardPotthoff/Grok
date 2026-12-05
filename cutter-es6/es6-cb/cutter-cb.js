@@ -37,7 +37,9 @@
  *
  * DRAWBACKS
  * - Push, not pull: the consumer cannot pause/resume the stream. Stopping is
- *   possible (return false), resuming needs explicit state (not provided).
+ *   possible (return false); resuming needs explicit state: cutter-cursor.js is
+ *   the same stream as a pull cursor (explicit state machine, one row per call),
+ *   used for UART streaming with flow control (esp32-stream).
  * - A second code path to keep in sync with ../es6/brickwork.js
  *   (SpineBrickwork.arcs/_travel/seamPose), ../es6/blocks.js (Helix.arcs)
  *   and ../es6/place.js (Arrange.arcs/_travel). Any change there must be
@@ -66,9 +68,9 @@ const isHelix = (b) => !!b && b.type === "helix" && !!b.outline;
 
 const SEAM_EPS = 1e-9;
 // --- copies of module-private helpers in ../es6/brickwork.js (keep in sync) ---
-function wrapAngle(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
-function offsetLength(s, th, d) { return Math.abs(th) >= 1e-12 ? s - d * th : s; }
-function stepArc(pose, s, th) {
+export function wrapAngle(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
+export function offsetLength(s, th, d) { return Math.abs(th) >= 1e-12 ? s - d * th : s; }
+export function stepArc(pose, s, th) {
   const h = 0.5 * th;
   const chord = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
   pose[0] += chord * Math.cos(pose[2] + h);
@@ -76,7 +78,7 @@ function stepArc(pose, s, th) {
   pose[2] += th;
 }
 /** SpineBrickwork.arcs' per-bead `hlAt` closure as a plain function (no closure per bead). */
-function hlAt(u, R, Lo, Ro, hlFull) {
+export function hlAt(u, R, Lo, Ro, hlFull) {
   if (u <= 0) return R > 0 ? 0 : hlFull;
   if (u < R) return (hlFull * u) / R;
   if (u <= Lo) return hlFull;
@@ -137,7 +139,7 @@ export function cutterCbState(job) {
 }
 
 /** SpineBrickwork.seamPose without the `[0, d, 0]` allocation; index/fraction go to st.i0/st.f0. */
-function seamPoseCb(st, P, d, a, out) {
+export function seamPoseCb(st, P, d, a, out) {
   const n = P.n, S = P.S, T = P.T, C = P.C, Ln = P.Ln;
   let i0 = 0, f0 = 0;
   if (Ln > 0) {

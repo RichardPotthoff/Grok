@@ -12,6 +12,10 @@ arrays per row. They import the unchanged modules from `../es6`; only the hot lo
 | `gcode-sink.js` | `gcodeSink(printer, onLine)` → `{begin, row(s, dθ, extra), end}`: push version of `gcodeLines`, same text |
 | `gcode-bytes.js` | byte emitters: `gcodeBytes(printer, put)` (per-character `put(byte)`, nothing buffered) and `gcodeBuf(printer, buf, flush)` (reused `Uint8Array`, `flush(buf, n)`): same file, no line strings; digits generated one by one |
 | `fuzz-format.js`, `bench-fuzz-format.js` | fuzz test of the byte number formatters against `fmt()` (library, runs on the device too; CLI) |
+| `cutter-cursor.js` | `cutterCursor(st)` / `cursorNext(c)`: the same rows as `cutterArcsCb` as a pull cursor (explicit state, no generator); for streaming with pauses |
+| `gcode-ring.js` | `gcodeRing(printer, cursor)`: resumable byte emitter into a ring buffer, `produce(deadline)` stops between any two lines |
+| `uart-stream.js` | `uartStream(ring, io, {mode: "free" | "paced", inflight})`: event-driven UART streaming with backpressure / `ok` handshake (`../esp32-stream`) |
+| `bench-stream.js` | logic test of the three above with a simulated 128-byte UART FIFO and printer |
 | `bench-*.js`, `run-node.sh`, `run-xs.sh` | equality, timing and allocation benchmarks (Node and xst) |
 | `xst-instr/` | build script + patch for the instrumented xst used for allocation numbers |
 
