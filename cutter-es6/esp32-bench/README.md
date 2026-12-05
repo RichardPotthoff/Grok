@@ -18,7 +18,13 @@ stack 1024 slots. The duck job itself is small; the G-code text is streamed, so 
 grow with the file. App binary ≈ 0.7 MB (4 MB flash).
 
 Checked here (Moddable SDK 10.1.1, ESP-IDF v6.1, Linux x86_64): `mcconfig -i|-d|(release) -m -p esp32/nodemcu -t build`
-all build; not run on hardware yet.
+all build. The first on-device run (v73) died in `buildDuck` with
+`TypeError: not extensible or not writable` in `cutsY` — a preloaded,
+flash-frozen `Float64Array` in `es6/brickwork.js`. That is fixed (scratch
+buffers are now function-local; see `../docs/benchmarks-callback-vs-generator.md`
+section 7). After the fix a desktop host build with the same preload completed
+the whole script.
+
 
 ## Headless commands (Raspberry Pi, ESP-WROOM-32 on /dev/ttyUSB0)
 
@@ -75,3 +81,10 @@ A plain release build (no `-d`, no `-i`) suppresses serial output, so it shows n
   ramp pieces (`../docs/benchmarks-callback-vs-generator.md` 5.1), so the device value may match
   none of them; the line count should be within a few lines of 35,330.
 - Desktop xst timings for scale (ms per drain): arcs gen 12.4 / cb 4.7; G-code gen 151 / cb 112.
+
+After a successful flash you should see `build … ms, cutterCbState … ms`, then
+the four timed drains, then `checksum gen` and `checksum cb` with the same
+`fnv1a32`, and finally `esp32-bench: done`. Heap snapshots print as
+`slotUsed` / `chunkUsed` / `free`. An instrumented build also emits a raw
+`instruments:` line about once a second; those numbers are cumulative and
+will keep updating after `done` even though the script itself has finished.

@@ -188,3 +188,38 @@ plus `xst-instr.patch.txt` (against Moddable SDK 10.1.1 `xs/tools/xst.c`), which
 equality and timing.
 
 ESP32 hardware: `../esp32-bench/README.md`.
+
+## 7. Preloaded modules on ESP32 (fixed in this follow-up)
+
+Modules listed under `preload` in `esp32-bench/manifest.json` are executed at
+link time and stored frozen in flash. Writing to a module-level array or
+typed array then throws `TypeError: not extensible or not writable`.
+
+The first device run died in step 0 (`buildDuck` → `plan` → `brickGenerator` →
+`spansAt` → `cutsY`) because `cutsY` wrote into a module-level
+`const _cut = new Float64Array(6)` in `es6/brickwork.js`. The same file also
+had module-level heaps / span arrays (`_enter`, `_leave`, `_span`) and the
+stagger tables (`_pa`, `_pb`, …). `xsl` already warned that some of those
+could not be frozen; `_cut` was frozen silently (typed arrays *can* be placed
+in flash). The three identical TypeError traces were the three element writes
+in the first `cutsY` call (`buf[0]`, `buf[1]`, `buf[2]`).
+
+Those scratch buffers are now allocated inside `spansAt` / `brickGenerator`,
+so they live in RAM. Front-end behaviour and G-code output are unchanged
+(same md5s as section 3). The other preloaded modules (`blocks`, `gcode`,
+`place`, `cutter-cb`, …) have no remaining module-level writable arrays;
+`nextId` in `blocks.js` is a `let` (xsl: "no const") and stays writable, and
+`P.clamped` is a field of a runtime plan object.
+
+Reproduced and verified with a Linux `x-cli-lin` host build that uses the same
+manifest / preload / heap settings (mcsim is not required). After the fix the
+host run completed: duck arcs 2508 / 2508, G-code gen and cb checksums equal
+(`56d204ec`, same as plain xst).
+
+Heap (from the failed on-device run, mid-plan): chunk 42,256 / 65,536, slot
+42,000 / 98,288, stack 8,144 / 16,384, 31 GCs, ~107 KB system free. The same
+`creation` sizes were used on the host, which finished the full G-code drains.
+Live state is small (lines are streamed); the tens of MB in the tables above
+are total garbage, not peak. Leave the sizes as they are; if a later on-device
+run reports an out-of-memory, raise `chunk.initial` first (there is ~100 KB
+system free to borrow).

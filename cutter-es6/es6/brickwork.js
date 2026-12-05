@@ -176,11 +176,6 @@ export function cutsY(x, y, th, s, d, h, buf) {
   return n;
 }
 
-const _cut = new Float64Array(6);
-const _enter = new MinHeap();
-const _leave = new MinHeap();
-const _span = [0, 0];
-
 /**
  * Solid spans [x0, x1] of the line y = h, left to right (one reused array).
  * Cuts go into the enter heap (edge points down) or the leave heap (up).
@@ -193,40 +188,47 @@ const _span = [0, 0];
  * @param {{unmatched:number}} [stats] counts cuts that found no partner
  */
 export function* spansAt(block, h, stats) {
-  _enter.clear();
-  _leave.clear();
+  // Scratch buffers must be created at call time. Module-level arrays and
+  // typed arrays in a preloaded module are frozen in flash (Moddable XS on
+  // ESP32), and writing them throws TypeError: not extensible or not writable.
+  // cutsY writes into `cut`; that was the first on-device failure in
+  // esp32-bench (buildDuck -> plan -> brickGenerator -> spansAt).
+  const cut = new Float64Array(6);
+  const enter = new MinHeap();
+  const leave = new MinHeap();
+  const span = [0, 0];
   for (const [x, y, th, s, d] of walkArrange(block)) {
-    const n = cutsY(x, y, th, s, d, h, _cut);
+    const n = cutsY(x, y, th, s, d, h, cut);
     for (let i = 0; i < n; i++) {
-      const down = Math.sin(th + _cut[i * 3 + 1]) < 0;
-      (down ? _enter : _leave).push(_cut[i * 3 + 2]);
+      const down = Math.sin(th + cut[i * 3 + 1]) < 0;
+      (down ? enter : leave).push(cut[i * 3 + 2]);
     }
   }
   const eps = 1e-9;
-  while (_enter.length) {
-    const a = _enter.pop();
-    while (_leave.length && _leave.peek() < a - eps) {
-      _leave.pop(); // a leave before any enter: broken outline
+  while (enter.length) {
+    const a = enter.pop();
+    while (leave.length && leave.peek() < a - eps) {
+      leave.pop(); // a leave before any enter: broken outline
       if (stats) stats.unmatched++;
     }
-    if (!_leave.length) {
+    if (!leave.length) {
       if (stats) stats.unmatched++;
       return;
     }
-    let b = _leave.pop();
-    while (_enter.length && _enter.peek() <= b + eps) {
-      _enter.pop();
-      if (!_leave.length) {
+    let b = leave.pop();
+    while (enter.length && enter.peek() <= b + eps) {
+      enter.pop();
+      if (!leave.length) {
         if (stats) stats.unmatched++;
         break;
       }
-      b = Math.max(b, _leave.pop());
+      b = Math.max(b, leave.pop());
     }
-    _span[0] = a;
-    _span[1] = b;
-    yield _span;
+    span[0] = a;
+    span[1] = b;
+    yield span;
   }
-  if (_leave.length && stats) stats.unmatched += _leave.length;
+  if (leave.length && stats) stats.unmatched += leave.length;
 }
 
 /** Highest y of the walked outline (endpoints and arc apexes). */
@@ -271,18 +273,11 @@ function topOf(block) {
  * @param {Block} outline whole arrangement: outer outline, voids, beams
  * @param {{hl?:number, wmin?:number, wmax?:number, z0?:number, z1?:number, stagger?:boolean, stats?:object}} [o]
  */
-// Previous-layer span ends and brick counts, reused across layers (grows only).
-let _pa = new Float64Array(16), _pb = new Float64Array(16), _pn = new Int16Array(16), _pm = 0;
-let _ca = new Float64Array(16), _cb = new Float64Array(16), _cn = new Int16Array(16);
-
-function _growSpans(need) {
-  if (need <= _ca.length) return;
-  let cap = _ca.length;
-  while (cap < need) cap *= 2;
-  const na = new Float64Array(cap); na.set(_ca); _ca = na;
-  const nb = new Float64Array(cap); nb.set(_cb); _cb = nb;
-  const nn = new Int16Array(cap); nn.set(_cn); _cn = nn;
-}
+// Previous/current-layer span tables used to live at module scope (reused
+// across layers, growing only). They are now locals of brickGenerator: the
+// same preload freeze that broke _cut would also make writing into these
+// typed arrays fail (and _growSpans would be unable to replace them if they
+// were `const`).
 
 /** Brick count for a span of length `len`. See brickGenerator. */
 function brickCount(len, wmin, wmax, stagger, wantOdd) {
@@ -303,19 +298,6 @@ function brickCount(len, wmin, wmax, stagger, wantOdd) {
   return n0;
 }
 
-/** Overlapping previous-layer span with the largest overlap, or -1. */
-function overlappingPrev(a, b) {
-  let best = -1, bestOv = 0;
-  for (let i = 0; i < _pm; i++) {
-    const ov = Math.min(b, _pb[i]) - Math.max(a, _pa[i]);
-    if (ov > bestOv) {
-      bestOv = ov;
-      best = i;
-    }
-  }
-  return best;
-}
-
 export function* brickGenerator(outline, o = {}) {
   const hl = o.hl ?? 0.2;
   const wmin = o.wmin ?? 0.5;
@@ -325,7 +307,29 @@ export function* brickGenerator(outline, o = {}) {
   const stagger = o.stagger !== false;
   const stats = o.stats;
   const row = [0, 0, 0, 0, 0, 0];
-  _pm = 0;
+  // Span tables for stagger: previous layer (p*) and current layer (c*).
+  // Allocated here so they are writable when this module is preloaded.
+  let pa = new Float64Array(16), pb = new Float64Array(16), pn = new Int16Array(16), pm = 0;
+  let ca = new Float64Array(16), cb = new Float64Array(16), cn = new Int16Array(16);
+  const growSpans = (need) => {
+    if (need <= ca.length) return;
+    let cap = ca.length;
+    while (cap < need) cap *= 2;
+    const na = new Float64Array(cap); na.set(ca); ca = na;
+    const nb = new Float64Array(cap); nb.set(cb); cb = nb;
+    const nn = new Int16Array(cap); nn.set(cn); cn = nn;
+  };
+  const overlappingPrev = (a, b) => {
+    let best = -1, bestOv = 0;
+    for (let i = 0; i < pm; i++) {
+      const ov = Math.min(b, pb[i]) - Math.max(a, pa[i]);
+      if (ov > bestOv) {
+        bestOv = ov;
+        best = i;
+      }
+    }
+    return best;
+  };
   for (let k = 0; ; k++) {
     const h = z0 + (k + 0.5) * hl;
     if (!(h < z1)) break;
@@ -335,12 +339,12 @@ export function* brickGenerator(outline, o = {}) {
       if (len < 1e-9) continue;
       let wantOdd = (k & 1) === 0; // even layer prefers odd n, if no overlap
       const prev = stagger ? overlappingPrev(a, b) : -1;
-      if (prev >= 0) wantOdd = (_pn[prev] & 1) === 0;
+      if (prev >= 0) wantOdd = (pn[prev] & 1) === 0;
       const n = brickCount(len, wmin, wmax, stagger, wantOdd);
-      _growSpans(sp + 1);
-      _ca[sp] = a;
-      _cb[sp] = b;
-      _cn[sp] = n;
+      growSpans(sp + 1);
+      ca[sp] = a;
+      cb[sp] = b;
+      cn[sp] = n;
       const w = len / n;
       for (const i of extrusionOrder(n)) {
         row[0] = a + (i + 0.5) * w;
@@ -354,10 +358,10 @@ export function* brickGenerator(outline, o = {}) {
       sp++;
     }
     // swap current span table into "previous" for the next layer
-    const ta = _pa, tb = _pb, tn = _pn;
-    _pa = _ca; _pb = _cb; _pn = _cn;
-    _ca = ta; _cb = tb; _cn = tn;
-    _pm = sp;
+    const ta = pa, tb = pb, tn = pn;
+    pa = ca; pb = cb; pn = cn;
+    ca = ta; cb = tb; cn = tn;
+    pm = sp;
   }
 }
 
