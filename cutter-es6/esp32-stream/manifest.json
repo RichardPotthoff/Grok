@@ -19,8 +19,11 @@
 	"modules": {
 		"*": [
 			"./main",
-			"./serial-io"
+			"./serial-io",
+			"./wifi-session",
+			"./gc-delta"
 		],
+		"wifi-local": "./wifi-local",
 		"es6/*": [
 			"../es6/blocks",
 			"../es6/path-xform",
@@ -46,7 +49,10 @@
 	"preload": [
 		"es6/*",
 		"es6-cb/*",
-		"serial-io"
+		"serial-io",
+		"wifi-session",
+		"gc-delta",
+		"wifi-local"
 	],
 	"platforms": {
 		"esp32": {

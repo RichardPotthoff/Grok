@@ -8,10 +8,12 @@
  *   1. build the duck job and the callback state (as esp32-bench)
  *   2. latency, no Wi-Fi: forced GC x5 (Debug.gc(), Time.ticks), then the producer alone for 96 KB in
  *      5 ms slices (bytes thrown away): max slice, max event-loop gap (10 ms heartbeat timer), rate
- *   3. Wi-Fi station (config ssid / password from the mcconfig command line, never in the repo), IP on the
- *      console, heap after connect; then step 2 again with Wi-Fi up
+ *   3. Wi-Fi station (ssid / password from the mcconfig command line, never in the repo). Retries with
+ *      backoff if the first association fails (the ESP32 bind does not retry). After ~20 s without an
+ *      IP, boot continues without Wi-Fi; retries keep going and the HTTP server starts when an IP arrives.
+ *      On the first IP, step 2 runs again with Wi-Fi up. A later drop is retried the same way.
  *   4. HTTP server (config httpPort, default 80): GET /  (page), /status (JSON), /start?mode=paced|free
- *      &baud=115200&n=4, /stop
+ *      &baud=115200&n=4, /stop — started once, as soon as there is an IP
  *   5. if config autostart=paced|free: start streaming at once (else wait for /start)
  * Streaming: es6-cb/cutter-cursor (pull rows) -> es6-cb/gcode-ring (resumable byte emitter, 2 KB ring)
  * -> es6-cb/uart-stream (free = backpressure only, paced = "ok" handshake, N lines in flight).
@@ -32,6 +34,9 @@ import { cutterCursor, cursorReset } from "es6-cb/cutter-cursor";
 import { gcodeRing, DONE } from "es6-cb/gcode-ring";
 import { uartStream, RUNNING } from "es6-cb/uart-stream";
 import { openSerial } from "serial-io";
+import { startWiFi } from "wifi-session";
+import { newGcState, accumulateGc } from "gc-delta";
+import wifiLocal from "wifi-local";
 
 const log = (s) => trace(s + "\n");
 const ms = () => Time.ticks;
@@ -53,10 +58,13 @@ function sampleHeap() {
 
 // ---- event-loop gap: a 10 ms heartbeat; the gap between two beats minus 10 is how long a turn blocked ----
 const beat = { last: 0, maxGap: 0 };
+const gcState = newGcState();
+const sampleGc = () => accumulateGc(gcState, get("XS Garbage Collection Count"));
 Timer.repeat(() => {
   const t = ms();
   if (beat.last && t - beat.last > beat.maxGap) beat.maxGap = t - beat.last;
   beat.last = t;
+  sampleGc();
 }, 10);
 const resetGap = () => { beat.maxGap = 0; beat.last = 0; };
 
@@ -89,7 +97,9 @@ function gcTest(label) {
 function genTest(label, bytes, done) {
   cursorReset(cursor);
   const g = gcodeRing(printer, cursor, { ring: cfg.ring, now: ms });
-  const h0 = heap(); let maxSlice = 0, slices = 0;
+  sampleGc();
+  const gc0 = gcState.total;
+  let maxSlice = 0, slices = 0;
   resetGap();
   const t0 = ms();
   const step = () => {
@@ -97,9 +107,11 @@ function genTest(label, bytes, done) {
     const r = g.produce(a + cfg.sliceMs);
     const d = ms() - a; if (d > maxSlice) maxSlice = d; slices++;
     g.consume(g.ready());
+    sampleGc();
     if (r !== DONE && g.produced < bytes) { Timer.set(step, 0); return; }
     const el = ms() - t0, h1 = sampleHeap();
-    const res = { label, bytes: g.produced, lines: g.lines, ms: el, bytesPerSec: Math.round(g.produced * 1000 / el), slices, maxSliceMs: maxSlice, maxLoopGapMs: beat.maxGap, gc: h1.gc - h0.gc };
+    sampleGc();
+    const res = { label, bytes: g.produced, lines: g.lines, ms: el, bytesPerSec: Math.round(g.produced * 1000 / el), slices, maxSliceMs: maxSlice, maxLoopGapMs: beat.maxGap, gc: gcState.total - gc0 };
     log(`gen ${label}: ${JSON.stringify(res)}`);
     results[label] = res;
     done();
@@ -117,6 +129,9 @@ function startStream(mode, baud, inflight) {
   cursorReset(cursor);
   ring = gcodeRing(printer, cursor, { ring: cfg.ring, now: ms });
   startHeap = heap();
+  sampleGc();
+  const gcStream0 = gcState.total;
+  startHeap = { ...startHeap, gcAcc: gcStream0 };
   resetGap();
   stream = uartStream(ring, { write: port.write, defer: (fn) => Timer.set(fn, 0), now: ms },
     { mode, inflight, sliceMs: cfg.sliceMs, hash: cfg.hash, onDone: (s) => {
@@ -133,7 +148,7 @@ function status() {
   const s = stream ? stream.stats() : { state: "idle" };
   const h = sampleHeap();
   return { ...s, baud: port ? port.baud : cfg.baud, maxLoopGapMs: beat.maxGap,
-    gcDuringStream: startHeap && h.gc >= 0 ? h.gc - startHeap.gc : undefined,
+    gcDuringStream: startHeap ? gcState.total - startHeap.gcAcc : undefined,
     heap: h, peak: { chunk: peak.chunk, slot: peak.slot, minFree: peak.minFree === Infinity ? -1 : peak.minFree },
     wifi: wifiInfo, tests: results };
 }
@@ -191,30 +206,51 @@ function startHttp() {
   } catch (e) { log(`http: ${e}`); }
 }
 
-// ---- 3. Wi-Fi ----
-let wifiInfo = { state: config.ssid ? "connecting" : "off" };
-function connectWiFi(then) {
-  if (!config.ssid) { log("wifi: no ssid (mcconfig ... ssid=NAME password=SECRET)"); return then(false); }
-  let doneOnce = false;
-  const t0 = ms();
-  const w = new WiFi({
-    onChanged() {
-      const c = this.connection;
-      if (c >= 500) {
-        if (wifiInfo.state === "up" && wifiInfo.ip === this.address) return;
-        wifiInfo = { state: "up", ip: this.address, ssid: this.SSID, connectMs: ms() - t0 };
-        const h = sampleHeap();
-        log(`wifi: IP address ${this.address}  -> open http://${this.address}${cfg.httpPort === 80 ? "" : ":" + cfg.httpPort}/  (connect ${ms() - t0} ms, heap ${JSON.stringify(h)})`);
-        if (h.free > 0 && h.free < 40000) log(`wifi: WARNING system free ${h.free} B < 40000 after connect; lower creation.chunk / heap in manifest.json`);
-        if (!doneOnce) { doneOnce = true; then(true); }
-      } else if (c <= 200 && wifiInfo.state !== "off") {
-        log("wifi: disconnected");
-        wifiInfo = { state: "down" };
-        if (!doneOnce) { doneOnce = true; then(false); }
-      }
-    },
-  });
-  w.connect(config.password ? { SSID: config.ssid, password: config.password, secure: true } : { SSID: config.ssid });
+// ---- 3. Wi-Fi (retry, scan on first failure, do not block boot forever) ----
+const wifiSsid = (wifiLocal && wifiLocal.ssid) || config.ssid;
+const wifiPassword = (wifiLocal && wifiLocal.password !== undefined && wifiLocal.password !== null)
+  ? wifiLocal.password : config.password;
+let wifiInfo = { state: wifiSsid ? "connecting" : "off" };
+let wifiHandle = null;
+let afterRan = false, httpStarted = false, wifiTestsRan = false;
+
+function startHttpOnce() {
+  if (httpStarted) return;
+  httpStarted = true;
+  startHttp();
+}
+function runWifiUpTestsThen(done) {
+  if (wifiTestsRan) { if (done) done(); return; }
+  if (stream && stream.state === RUNNING) {
+    log("wifi: up; deferring wifi-up tests until the stream finishes");
+    if (done) done();
+    return;
+  }
+  wifiTestsRan = true;
+  const h = sampleHeap();
+  if (h.free > 0 && h.free < 40000) log(`wifi: WARNING system free ${h.free} B < 40000 after connect; lower creation.chunk / heap in manifest.json`);
+  gcTest("wifi-up");
+  genTest("wifi-up", TESTBYTES, () => { if (done) done(); });
+}
+function onFirstIp() {
+  const port = cfg.httpPort === 80 ? "" : ":" + cfg.httpPort;
+  if (wifiInfo.ip) log(`wifi: open http://${wifiInfo.ip}${port}/`);
+  startHttpOnce();
+  runWifiUpTestsThen(() => after());
+}
+function onLaterIp() {
+  const port = cfg.httpPort === 80 ? "" : ":" + cfg.httpPort;
+  if (wifiInfo.ip) log(`wifi: reconnected, open http://${wifiInfo.ip}${port}/`);
+  startHttpOnce();
+}
+
+function after() {
+  if (afterRan) return;
+  afterRan = true;
+  if (wifiInfo.state === "up") startHttpOnce();
+  log(`ready: heap ${JSON.stringify(sampleHeap())} peak ${JSON.stringify({ chunk: peak.chunk, slot: peak.slot, minFree: peak.minFree === Infinity ? -1 : peak.minFree })}`);
+  if (cfg.mode === "paced" || cfg.mode === "free") startStream(cfg.mode, cfg.baud, cfg.inflight);
+  else log("waiting for GET /start?mode=paced|free (or mcconfig ... autostart=paced)");
 }
 
 // ---- boot chain ----
@@ -222,15 +258,14 @@ const TESTBYTES = num(config.testBytes, 96 * 1024);
 Timer.set(() => {
   gcTest("no-wifi");
   genTest("no-wifi", TESTBYTES, () => {
-    connectWiFi((up) => {
-      if (up) { gcTest("wifi-up"); genTest("wifi-up", TESTBYTES, after); }
-      else after();
+    wifiHandle = startWiFi({
+      WiFi, Timer, now: ms, log,
+      ssid: wifiSsid, password: wifiPassword,
+      info: wifiInfo,
+      onUp: onFirstIp,
+      onReup: onLaterIp,
+      onDown: () => {},
+      onTimeout: after,
     });
   });
 }, 100);
-function after() {
-  if (wifiInfo.state === "up") startHttp();
-  log(`ready: heap ${JSON.stringify(sampleHeap())} peak ${JSON.stringify(peak)}`);
-  if (cfg.mode === "paced" || cfg.mode === "free") startStream(cfg.mode, cfg.baud, cfg.inflight);
-  else log("waiting for GET /start?mode=paced|free (or mcconfig ... autostart=paced)");
-}

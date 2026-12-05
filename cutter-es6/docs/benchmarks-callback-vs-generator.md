@@ -430,7 +430,7 @@ the number of stores in the buffer variant; the per-line fixed text ("G1 X", " Y
 with one `buf.set(prefix, n)` call instead of byte by byte (a native copy, ~ one call); both would
 reduce the 1.1 M stores, and only a measurement tells whether they beat the string sink in XS.
 
-## 10. Streaming to a printer over UART with flow control (`esp32-stream`, v75)
+## 10. Streaming to a printer over UART with flow control (`esp32-stream`, v75–v76)
 
 Goal: generate the G-code on the ESP32 while printing and send it over UART2 (GPIO16 RX / GPIO17 TX,
 ECMA-419 `embedded:io/serial`) either as fast as the port takes it (free) or paced by the printer's `ok`
@@ -505,3 +505,36 @@ desktop: 226 vs 205 ms min in xst_instr), 0–1 GC per stream.
 Heap: `creation` chunk 40 KB + 4 KB, slots 4096 (64 KB) + 512, stack 1024 — lower than esp32-bench because
 Wi-Fi + lwIP take system memory (static RAM 36 KB vs 13 KB, plus the connection). XS grows the heaps when
 the live data needs it; the app warns if system free < 40 KB after connecting.
+
+### 10.5 First device run (v75) and Wi-Fi retry (v76)
+
+Same board as section 8 (`-i`, 240 MHz, ESP-WROOM-32, ESP-IDF 6.1). v75 firmware, G-code UART not yet
+connected, `ssid=xfinity-475D` on the mcconfig command line. The no-Wi-Fi tests look healthy; Wi-Fi did not
+stay up, so there is no `gc wifi-up` / `gen wifi-up` and no HTTP server on this run.
+
+| step | v75 first run |
+| --- | --- |
+| build duck job | 6,257 ms |
+| `cutterCbState` | 3,302 ms |
+| forced GC, no Wi-Fi (5× `Debug.gc()`) | 2, 3, 2, 2, 3 ms |
+| gen no-wifi (producer only, 96 KB target) | 98,378 bytes, 3,492 lines, 4,816 ms (20,427 B/s), 551 slices, max slice 17 ms, max loop gap 17 ms |
+| system free before Wi-Fi | 132,408 B |
+| system free after `wifi_init` | ~99,000 B (ready: 98,920 B) |
+| ready heap | chunk 19,868, slot 64,640, free 98,920 B |
+
+The `gen no-wifi` line printed `"gc":-5`. The `-i` instruments dump calls `modInstrumentMachineReset` every
+second, which zeros `garbageCollectionCount`. A snapshot at the end minus a snapshot at the start can go
+negative. v76 accumulates the counter on the 10 ms heartbeat and reports that delta.
+
+About 1–2 s after `wifi_init`, the log said `wifi: disconnected` and then `ready:` with no IP and no
+`http: listening`. The Moddable ESP32 bind reports `connection=200` on every `STA_DISCONNECTED` and never
+retries; v75 treated the first such event as final and gave up. The reason code is not exposed. v76 retries
+`connect()` forever with backoff 1, 2, 4, … s (cap 10 s), checks `connecting` first (a second `connect()`
+throws `already connecting`), and drops the unused `secure: true` option. After 20 s without an IP the boot
+chain continues (UART streaming still works); retries continue in the background, and the HTTP server plus
+the wifi-up GC / gen tests start when an IP arrives (tests only once). On the first failure it runs one
+scan and logs whether the configured SSID is visible (channel, RSSI, security, count of other networks;
+never the password), with a hint about a wrong password, a 5 GHz-only SSID, WPA3-only security, or a
+password mangled by mcconfig (see `../esp32-stream/README.md`).
+
+Paced / free stream checksums are unchanged: ESP32 `2f230e05` (35,331 lines), Linux host `56d204ec`.

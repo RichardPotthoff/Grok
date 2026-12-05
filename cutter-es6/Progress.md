@@ -1,6 +1,6 @@
 # Drawing REPL — progress
 
-Handoff for the next chat. Last updated 2026-12-03.
+Handoff for the next chat. Last updated 2026-12-05.
 
 **Goal:** arc-only turtle. Primitive is the circular arc. Live geometry is `[[s, Δθ], …]` plus a start pose. The document is a tree of **blocks** (stream operators); flatten only to draw, hit-test, or export. 3D-printing extrusion paths are the goal.
 
@@ -55,6 +55,13 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Examples is a read-only folder: opening an example uses the JS string constant and is not copied into localStorage. Stored `Examples/...` copies that still match the built-in text are dropped on load; edited copies are moved to `trash/Examples/...`. Edits can be kept with **Save copy** under a user path.
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
+
+## Wi-Fi retry, udev / wiring docs, v75 board numbers (v76)
+
+- First v75 run on the ESP32 (Richard, `-i`, 240 MHz): Wi-Fi printed `disconnected` ~1–2 s after `wifi_init` and never started HTTP (the first `connection<=200` was treated as final; ESP-IDF does not retry). Forced GC no-Wi-Fi 2, 3, 2, 2, 3 ms; gen no-wifi 98,378 bytes / 3,492 lines in 4,816 ms (20,427 B/s), 551 slices, max slice 17 ms, max loop gap 17 ms; system free 132,408 B before Wi-Fi and ~99,000 after `wifi_init`; ready heap chunk 19,868 / slot 64,640; build 6,257 ms, cutterCbState 3,302 ms. The `gen no-wifi` line reported `"gc":-5` because the `-i` dump resets the GC counter every second.
+- `esp32-stream`: retry connect() with 1, 2, 4, … s backoff (cap 10 s), forever; after 20 s without an IP, boot continues and retries stay in the background; HTTP + wifi-up tests start on the first IP (and again after a later drop, tests only once). One scan on the first failure (SSID visible? channel, RSSI, security, count of others; password never logged). `host/test-wifi-session.js`.
+- README: step-by-step udev rules (his CP2102 + FTDI), `-t build` then `-t deploy`, FTDI colour wiring and why GND is connected, how mcconfig treats special characters in the password.
+- SW `cutter-offline-v76-20261205`.
 
 ## G-code streaming over UART2 + Wi-Fi status page (v75)
 
