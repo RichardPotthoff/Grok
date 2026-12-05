@@ -6,35 +6,82 @@
  *          array with one view per length, made on first use. read(buffer) fills a reused array.
  *   lin (host test with a pty): write() and read() only take/give ArrayBuffers, so pieces are copied into
  *          one ArrayBuffer per length (made on first use); read() allocates (host only).
- * The transmit side keeps track of how many bytes the port said it can take (onWritable count) minus what
- * was written since, so a stream started later, or a producer that catches up after the callback, can still
- * write without waiting for another callback (on the ESP32 the callback only comes after a write).
+ *
+ * The Moddable ESP32 driver (serial.c) enables the TX-empty interrupt in the constructor but never sets
+ * txInterruptEnabled, and xs_serial_write re-enables that interrupt only after a successful write (it
+ * throws "output full" before that). onWritable is delivered only if the ISR fired, so the first
+ * callback may never come and a thrown "output full" would leave the interrupt off forever. This module
+ * therefore does not wait for onWritable to attempt a write (uart-stream.js also kicks every 8 ms),
+ * swallows only "output full" / "would overflow", and counts any other exception.
  */
 import Serial from "embedded:io/serial";
 import { CELL } from "es6-cb/gcode-ring";
 
+export function errorText(e) {
+  if (e == null) return "";
+  if (typeof e === "string") return e;
+  if (e.message) return String(e.message);
+  return String(e);
+}
+export function isOutputFull(e) {
+  const s = errorText(e);
+  return s.indexOf("output full") >= 0 || s.indexOf("would overflow") >= 0;
+}
+
 /**
  * @param {{baud: number, device?: string, port?: number, transmit?: number, receive?: number}} o
- * @returns {{attach(ring, stream): void, write(pos, k): boolean, close(): void, baud: number}}
+ * @returns {{attach(ring, stream): void, write(pos, k): boolean, writeRaw(data): boolean, close(): void, baud: number, diag: object}}
  */
 export function openSerial(o) {
   const lin = !!o.device;
-  let stream = null, ring = null, known = 0;
+  let stream = null, ring = null, known = 0, onRaw = null;
   let cells = null, scratch = new Uint8Array(CELL), parts = [];
   const rx = new Uint8Array(64);
+  const diag = { onWritable: 0, lastWritable: 0, writes: 0, refused: 0, writeErrors: 0, lastError: "", loggedError: false };
+  const report = (s) => { try { trace(s + "\n"); } catch (e) {} };
+
+  function tryWrite(view) {
+    try {
+      serial.write(lin ? view.buffer : view);
+      diag.writes++;
+      return true;
+    } catch (e) {
+      const msg = errorText(e);
+      if (isOutputFull(e)) { diag.refused++; known = 0; return false; }
+      diag.writeErrors++;
+      diag.lastError = msg;
+      known = 0;
+      if (!diag.loggedError) {
+        diag.loggedError = true;
+        report("serial write error: " + msg);
+      }
+      return false;
+    }
+  }
+
   const opts = {
     baud: o.baud, format: "buffer",
-    onWritable(count) { known = count; if (stream) stream.writable(count); },
+    onWritable(count) {
+      known = count;
+      diag.onWritable++;
+      diag.lastWritable = count;
+      if (stream) stream.writable(count);
+    },
     onReadable(count) {
       if (lin) {
         const ab = this.read();
-        if (ab && stream) { const u = new Uint8Array(ab); stream.readable(u, u.length); }
+        if (ab) {
+          const u = new Uint8Array(ab);
+          if (stream) stream.readable(u, u.length);
+          if (onRaw) onRaw(u, u.length);
+        }
         return;
       }
       for (;;) {
         const n = this.read(rx);
         if (!(n > 0)) break;
         if (stream) stream.readable(rx, n);
+        if (onRaw) onRaw(rx, n);
       }
     },
   };
@@ -49,6 +96,9 @@ export function openSerial(o) {
   }
   return {
     baud: o.baud,
+    diag,
+    set onRaw(fn) { onRaw = fn; },
+    get onRaw() { return onRaw; },
     /** use this port for a stream (ring = its gcodeRing); hands over what the port last said it can take */
     attach(r, s) {
       if (ring !== r) {
@@ -56,6 +106,8 @@ export function openSerial(o) {
         if (!lin) for (let i = 0; i < r.R / CELL; i++) cells.push(new Uint8Array(r.buf.buffer, i * CELL, CELL));
       }
       stream = s;
+      diag.onWritable = 0; diag.lastWritable = known; diag.writes = 0; diag.refused = 0; diag.writeErrors = 0;
+      diag.lastError = ""; diag.loggedError = false;
       if (s && known > 0) s.writable(known);
     },
     write(pos, k) {
@@ -66,11 +118,22 @@ export function openSerial(o) {
         const b = ring.buf;
         for (let i = 0; i < k; i++) v[i] = b[pos + i];
       }
-      try { serial.write(lin ? v.buffer : v); }
-      catch { known = 0; return false; }    // "output full" / "would overflow": wait for onWritable
-      known -= k; if (known < 0) known = 0;
-      return true;
+      const ok = tryWrite(v);
+      if (ok) { known -= k; if (known < 0) known = 0; }
+      return ok;
     },
-    close() { stream = null; serial.close(); },
+    /** write a string (ASCII) or Uint8Array; used by /uarttest */
+    writeRaw(data) {
+      let v;
+      if (typeof data === "string") {
+        v = part(data.length);
+        for (let i = 0; i < data.length; i++) v[i] = data.charCodeAt(i) & 0xff;
+      } else {
+        v = part(data.length);
+        for (let i = 0; i < data.length; i++) v[i] = data[i];
+      }
+      return tryWrite(v);
+    },
+    close() { stream = null; onRaw = null; serial.close(); },
   };
 }

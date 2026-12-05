@@ -538,3 +538,25 @@ never the password), with a hint about a wrong password, a 5 GHz-only SSID, WPA3
 password mangled by mcconfig (see `../esp32-stream/README.md`).
 
 Paced / free stream checksums are unchanged: ESP32 `2f230e05` (35,331 lines), Linux host `56d204ec`.
+
+### 10.6 First stream (v76) and the UART2 kick (v77)
+
+Richard's first hardware stream (v76, Wi-Fi up, `start paced` at 115200) printed `stream start` and then, every 10 s,
+`progress: lines=0 bytes=0 … z=0.2 maxSlice=19 maxWriteGap=0`. Nothing appeared on `/dev/gcode-uart`. The producer
+had run (`z=0.2`, the 2 KB ring filled and paused) but `ring.consumed` stayed 0: `pump()` only writes while
+`txFree>0`, and `txFree` is set by `onWritable`.
+
+The Moddable ESP32 `serial.c` enables the TX-empty interrupt in the constructor but never sets
+`txInterruptEnabled` (the record is allocated with `c_malloc`, not zeroed). The ISR posts `onWritable` only if it
+fired; `xs_serial_write` re-enables the interrupt only after a successful write, and throws `"output full"`
+before that step. It is therefore expected that the first `onWritable` may never arrive (the callback is meant
+to come after a write). That is inferred from the source and from this log (`maxWriteGap=0` means no successful
+write); we did not instrument the ISR itself. `uart_ll_get_txfifo_len` in IDF 6.1 still returns free space
+(`FIFO_LEN - txfifo_cnt`), which is the correct sense for `onWritable`'s count.
+
+v77 tries a write even when `txFree` is 0, and retries every 8 ms (`io.later`) while the stream is running with
+unsent data. `onWritable` stays the fast path. `serial-io.js` swallows only `"output full"` / `"would overflow"`
+and logs any other exception once. A Node test with a 128-byte FIFO whose `onWritable` never fires and whose
+`write` throws `"output full"` still completes the duck file (checksum `21b25adc`, same as `gcodeLines` on Node).
+`GET /uarttest` writes `uart2 test N\n` once a second for a loopback or tio check.
+

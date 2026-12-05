@@ -56,6 +56,13 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## UART2 kick: don't wait for onWritable (v77)
+
+- First v76 stream (Richard, Wi-Fi up at 10.0.0.39, start paced 115200): `progress` every 10 s showed `lines=0 bytes=0 z=0.2 maxSlice=19 maxWriteGap=0`. The producer ran (ring filled, Z moved) but nothing reached the FTDI. `uart-stream.pump()` only wrote while `txFree>0`, and `txFree` is set by `onWritable`.
+- Cause (inferred from `serial.c` + the log; see README): the ESP32 constructor enables the TX-empty interrupt but does not set `txInterruptEnabled`; `onWritable` is delivered only if that ISR fires, and `xs_serial_write` re-enables the interrupt only after a successful write. A first `onWritable` may never come, so the stream deadlocks. `write()` also swallowed every exception, including ones other than `output full`.
+- Fix: probe writes when `txFree==0` (FIFO is 128 bytes; `write` itself refuses if full) and an 8 ms `later()` kick while running with unsent data. Swallow only `output full` / `would overflow`; log any other error once. Progress and `/status` report `onWritable`, last count, writes, refused, writeErrors, acks. `GET /uarttest` (and `autostart=uarttest`) writes `uart2 test N\n` once a second on the same path and logs RX as text (GPIO16–17 loopback, or watch the FTDI in tio).
+- SW `cutter-offline-v77-20261205`.
+
 ## Wi-Fi retry, udev / wiring docs, v75 board numbers (v76)
 
 - First v75 run on the ESP32 (Richard, `-i`, 240 MHz): Wi-Fi printed `disconnected` ~1–2 s after `wifi_init` and never started HTTP (the first `connection<=200` was treated as final; ESP-IDF does not retry). Forced GC no-Wi-Fi 2, 3, 2, 2, 3 ms; gen no-wifi 98,378 bytes / 3,492 lines in 4,816 ms (20,427 B/s), 551 slices, max slice 17 ms, max loop gap 17 ms; system free 132,408 B before Wi-Fi and ~99,000 after `wifi_init`; ready heap chunk 19,868 / slot 64,640; build 6,257 ms, cutterCbState 3,302 ms. The `gen no-wifi` line reported `"gc":-5` because the `-i` dump resets the GC counter every second.

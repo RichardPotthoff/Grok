@@ -133,7 +133,8 @@ function startStream(mode, baud, inflight) {
   const gcStream0 = gcState.total;
   startHeap = { ...startHeap, gcAcc: gcStream0 };
   resetGap();
-  stream = uartStream(ring, { write: port.write, defer: (fn) => Timer.set(fn, 0), now: ms },
+  stopUartTest();
+  stream = uartStream(ring, { write: port.write, defer: (fn) => Timer.set(fn, 0), later: (fn, ms) => Timer.set(fn, ms), now: ms },
     { mode, inflight, sliceMs: cfg.sliceMs, hash: cfg.hash, onDone: (s) => {
       last = status();
       log(`stream ${s.state}: ${JSON.stringify(last)}`);
@@ -146,24 +147,78 @@ function startStream(mode, baud, inflight) {
 }
 function status() {
   const s = stream ? stream.stats() : { state: "idle" };
+  const d = port ? port.diag : {};
   const h = sampleHeap();
   return { ...s, baud: port ? port.baud : cfg.baud, maxLoopGapMs: beat.maxGap,
     gcDuringStream: startHeap ? gcState.total - startHeap.gcAcc : undefined,
+    onWritable: s.onWritable, lastWritable: s.lastWritable,
+    writes: s.writes, refused: s.refused, acks: s.acks,
+    writeErrors: d.writeErrors || 0, lastWriteError: d.lastError || "",
+    uart: d, uartTest: uartTestInfo(),
     heap: h, peak: { chunk: peak.chunk, slot: peak.slot, minFree: peak.minFree === Infinity ? -1 : peak.minFree },
     wifi: wifiInfo, tests: results };
 }
 Timer.repeat(() => {   // progress on the console every 10 s while streaming
   if (!stream || stream.state !== RUNNING) return;
   const s = stream.stats(), h = sampleHeap();
-  log(`progress: lines=${s.lines} bytes=${s.bytes} ${s.linesPerSec} lines/s ${s.bytesPerSec} B/s z=${s.z} maxSlice=${s.maxSliceMs} maxWriteGap=${s.maxWriteGapMs} maxLoopGap=${beat.maxGap} ms heap ${JSON.stringify(h)}`);
+  const d = port ? port.diag : {};
+  log(`progress: lines=${s.lines} bytes=${s.bytes} ${s.linesPerSec} lines/s ${s.bytesPerSec} B/s z=${s.z} maxSlice=${s.maxSliceMs} maxWriteGap=${s.maxWriteGapMs} maxLoopGap=${beat.maxGap} ms onWritable=${s.onWritable} last=${s.lastWritable} writes=${s.writes} refused=${s.refused} writeErrors=${d.writeErrors || 0} acks=${s.acks} heap ${JSON.stringify(h)}`);
 }, 10000);
+
+
+// ---- UART2 self-test (GET /uarttest, autostart=uarttest): one "uart2 test N\n" per second ----
+let uartTest = null;
+function uartTestInfo() {
+  return uartTest ? { running: true, n: uartTest.n, baud: uartTest.baud } : { running: false };
+}
+function ensurePort(baud) {
+  if (port && port.baud !== baud) { port.close(); port = null; }
+  if (!port) port = openSerial(cfg.device ? { device: cfg.device, baud } : { port: 2, transmit: cfg.tx, receive: cfg.rx, baud });
+  return port;
+}
+function rxText(bytes, n) {
+  let s = "";
+  for (let i = 0; i < n; i++) {
+    const c = bytes[i];
+    s += (c >= 32 && c < 127) ? String.fromCharCode(c) : (c === 10 ? "\\n" : c === 13 ? "\\r" : "\\x" + (c + 256).toString(16).slice(1));
+  }
+  return s;
+}
+function stopUartTest() {
+  if (!uartTest) return;
+  if (uartTest.timer) Timer.clear(uartTest.timer);
+  if (port) port.onRaw = null;
+  log("uart test stop after " + uartTest.n + " lines");
+  uartTest = null;
+}
+function startUartTest(baud) {
+  if (stream && stream.state === RUNNING) return { error: "stream running; /stop first" };
+  stopUartTest();
+  ensurePort(baud);
+  port.onRaw = (bytes, n) => { log("uart rx: " + rxText(bytes, n)); };
+  const tick = () => {
+    if (!uartTest) return;
+    uartTest.n++;
+    const line = "uart2 test " + uartTest.n + "\n";
+    const ok = port.writeRaw(line);
+    const d = port.diag;
+    log("uart test " + uartTest.n + (ok ? " written" : " write refused") +
+      (d.writeErrors ? " writeErrors=" + d.writeErrors + " " + d.lastError : "") +
+      " onWritable=" + d.onWritable + " last=" + d.lastWritable);
+  };
+  uartTest = { n: 0, baud, timer: null };
+  tick();
+  uartTest.timer = Timer.repeat(tick, 1000);
+  log("uart test start: baud=" + baud + " (jumper GPIO16 to GPIO17 for loopback, or watch the FTDI in tio)");
+  return { ok: true, baud };
+}
 
 // ---- HTTP ----
 const PAGE = `<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>esp32-stream</title>
 <style>body{font:15px -apple-system,sans-serif;margin:1em}pre{background:#eee;padding:.6em;white-space:pre-wrap}button{font-size:1em;margin:.2em}</style>
-<h3>esp32-stream</h3><div><button onclick="go('/start?mode=paced')">start paced</button><button onclick="go('/start?mode=free')">start free</button><button onclick="go('/stop')">stop</button>
+<h3>esp32-stream</h3><div><button onclick="go('/start?mode=paced')">start paced</button><button onclick="go('/start?mode=free')">start free</button><button onclick="go('/uarttest')">uart test</button><button onclick="go('/stop')">stop</button>
 <select id=b><option>115200<option>230400<option>460800<option>921600</select></div><pre id=s>…</pre>
-<script>function go(u){if(u.startsWith('/start'))u+='&baud='+b.value;fetch(u).then(r=>r.json()).then(show)}
+<script>function go(u){if(u.startsWith('/start')||u.startsWith('/uarttest'))u+=(u.indexOf('?')>=0?'&':'?')+'baud='+b.value;fetch(u).then(r=>r.json()).then(show)}
 function show(j){s.textContent=JSON.stringify(j,null,1)}setInterval(()=>fetch('/status').then(r=>r.json()).then(show).catch(()=>{}),1000)</script>`;
 function route(contentType, text) {
   const data = ArrayBuffer.fromString(text);
@@ -193,11 +248,16 @@ function startHttp() {
         const p = request.path;
         if (p === "/") return route("text/html", PAGE);
         if (p === "/status") return json(status());
-        if (p === "/stop") { if (stream) stream.stop(); return json(status()); }
+        if (p === "/stop") { if (stream) stream.stop(); stopUartTest(); return json(status()); }
         if (p === "/start") {
           const q = query(request.query);
           const mode = q.mode === "free" ? "free" : "paced";
           const r = startStream(mode, num(q.baud, cfg.baud), num(q.n, cfg.inflight));
+          return json({ ...r, ...status() });
+        }
+        if (p === "/uarttest") {
+          const q = query(request.query);
+          const r = startUartTest(num(q.baud, cfg.baud));
           return json({ ...r, ...status() });
         }
       },
@@ -250,7 +310,8 @@ function after() {
   if (wifiInfo.state === "up") startHttpOnce();
   log(`ready: heap ${JSON.stringify(sampleHeap())} peak ${JSON.stringify({ chunk: peak.chunk, slot: peak.slot, minFree: peak.minFree === Infinity ? -1 : peak.minFree })}`);
   if (cfg.mode === "paced" || cfg.mode === "free") startStream(cfg.mode, cfg.baud, cfg.inflight);
-  else log("waiting for GET /start?mode=paced|free (or mcconfig ... autostart=paced)");
+  else if (cfg.mode === "uarttest") startUartTest(cfg.baud);
+  else log("waiting for GET /start?mode=paced|free or /uarttest (or mcconfig ... autostart=paced|uarttest)");
 }
 
 // ---- boot chain ----

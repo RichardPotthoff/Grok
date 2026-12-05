@@ -16,8 +16,15 @@
  * callbacks, timers and the HTTP server get turns in between; the ESP32 transmit FIFO holds 128 bytes,
  * i.e. 11 ms at 115200 baud, so a slice must be shorter than that to keep the line busy.
  *
+ * Do not wait for onWritable to start or resume. The ESP32 Serial constructor enables the TX-empty
+ * interrupt but xs_serial_write only re-enables it after a successful write, and the first onWritable
+ * may never arrive (serial.c: txInterruptEnabled is never set in the constructor; the ISR posts
+ * onWritable only if it actually fired). pump() therefore tries a write even when txFree is 0, and
+ * io.later(fn, kickMs) (default 8 ms) retries while running with unsent data. onWritable remains the
+ * fast path. io.write must return false on "output full", not throw.
+ *
  * @param {ReturnType<import("./gcode-ring.js").gcodeRing>} ring
- * @param {{write: (pos: number, k: number) => boolean, defer: (fn: () => void) => void, now: () => number}} io
+ * @param {{write: (pos: number, k: number) => boolean, defer: (fn: () => void) => void, later?: (fn: () => void, ms: number) => void, now: () => number}} io
  * @param {{mode?: "free" | "paced", inflight?: number, sliceMs?: number, hash?: boolean, onDone?: (s: object) => void}} [opts]
  */
 import { CELL, PAUSED_TIME, PAUSED_FULL, DONE } from "./gcode-ring.js";
@@ -31,9 +38,11 @@ export function uartStream(ring, io, opts) {
   const hash = !!(opts && opts.hash);
   const onDone = opts && opts.onDone;
   const R = ring.R, buf = ring.buf;
-  let state = IDLE, scheduled = false, waitingRoom = false, txFree = 0;
+  let state = IDLE, scheduled = false, waitingRoom = false, txFree = 0, kickArmed = false;
   let acks = 0, rxAtStart = true, rxOk = 0;        // "ok" parser: 0 = nothing, 1 = 'o' seen, 2 = "ok", 3 = other
   let t0 = 0, tEnd = 0, lastWrite = -1, maxWriteGap = 0, maxSlice = 0, slices = 0, writes = 0, refused = 0;
+  let onWritableCalls = 0, lastWritable = 0;
+  const kickMs = (opts && opts.kickMs) || 8;
   let h = 0x811c9dc5;
 
   function schedule() { if (!scheduled && state === RUNNING) { scheduled = true; io.defer(slice); } }
@@ -56,17 +65,28 @@ export function uartStream(ring, io, opts) {
     const e = ring.lineEnd(n - 1);
     return e < 0 ? ring.consumed : e;
   }
+  function hasUnsent() { return state === RUNNING && limit() > ring.consumed; }
+  function scheduleKick() {
+    if (kickArmed || state !== RUNNING || !hasUnsent()) return;
+    if (!io.later) return;
+    kickArmed = true;
+    io.later(() => { kickArmed = false; if (state === RUNNING) pump(); }, kickMs);
+  }
   function pump() {
     if (state !== RUNNING) return;
     const lim = limit();
-    while (txFree > 0) {
+    // When onWritable has not yet (or never) reported room, still try a write: the ESP32 FIFO
+    // is 128 bytes and write() itself refuses if it is full. Keep going until a write is refused.
+    const credit = txFree > 0;
+    while (true) {
       const sent = ring.consumed;
       const avail = lim - sent;
       if (avail <= 0) break;
       const pos = sent % R;
       let k = CELL - (pos % CELL);
       if (k > avail) k = avail;
-      if (k > txFree) k = txFree;
+      if (credit && k > txFree) k = txFree;
+      if (k <= 0) break;
       if (!paced && k < CELL && pos % CELL === 0 && !ring.done) break;   // wait for a whole cell
       if (!io.write(pos, k)) { refused++; txFree = 0; break; }
       if (hash) for (let i = pos, e = pos + k; i < e; i++) h = Math.imul(h ^ buf[i], 0x01000193);
@@ -74,11 +94,12 @@ export function uartStream(ring, io, opts) {
       if (lastWrite >= 0 && t - lastWrite > maxWriteGap) maxWriteGap = t - lastWrite;
       lastWrite = t;
       writes++;
-      txFree -= k;
+      if (credit) txFree -= k;
       ring.consume(k);
     }
     if (waitingRoom && ring.free() >= R >> 1) { waitingRoom = false; schedule(); }
     if (ring.done && ring.ready() === 0 && (!paced || acks >= ring.lines)) finish(DONE_STATE);
+    else if (hasUnsent()) scheduleKick();
   }
   function finish(s) {
     if (state !== RUNNING) return;
@@ -94,6 +115,7 @@ export function uartStream(ring, io, opts) {
       bytesPerSec: el > 0 ? Math.round(ring.consumed * 1000 / el) : 0,
       z: Math.round(ring.z * 1000) / 1000,
       maxSliceMs: maxSlice, maxWriteGapMs: maxWriteGap, slices, writes, refused,
+      onWritable: onWritableCalls, lastWritable,
       fnv: hash ? (h >>> 0).toString(16).padStart(8, "0") : undefined,
     };
   }
@@ -101,7 +123,7 @@ export function uartStream(ring, io, opts) {
     start() { if (state !== IDLE) return; state = RUNNING; t0 = io.now(); schedule(); pump(); },
     stop() { finish(STOPPED); },
     /** Serial onWritable(count): count bytes can be written now */
-    writable(count) { txFree = count; pump(); },
+    writable(count) { onWritableCalls++; lastWritable = count; txFree = count; pump(); },
     /** received bytes (bytes[0..n)): count lines starting with "ok" */
     readable(bytes, n) {
       for (let i = 0; i < n; i++) {

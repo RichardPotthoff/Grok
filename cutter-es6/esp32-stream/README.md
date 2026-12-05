@@ -18,11 +18,14 @@ What it does after boot (console = the board's own USB port, `trace()` lines):
    prints `wifi: IP address 192.168.x.y` and `wifi: open http://192.168.x.y/`, the heap after connecting
    (warns if system free memory is below 40 KB), then step 2 again with Wi-Fi up (`gc wifi-up`,
    `gen wifi-up`). A later drop is retried the same way; the wifi-up tests run only once;
-4. **HTTP server** on port 80: `/` (status page with start / stop buttons, refreshes every second),
-   `/status` (JSON), `/start?mode=paced|free&baud=115200&n=4`, `/stop`;
+4. **HTTP server** on port 80: `/` (status page with start / stop / uart-test buttons, refreshes every second),
+   `/status` (JSON), `/start?mode=paced|free&baud=115200&n=4`, `/uarttest?baud=115200`, `/stop`;
 5. streams when asked (`/start`, or at once with `autostart=paced|free` on the mcconfig command line),
-   prints `progress: …` every 10 s and `stream done: {…}` at the end (including the FNV-1a 32 of all bytes
-   sent, which must be `2f230e05` on the ESP32, 35,331 lines; `56d204ec` on the Linux host).
+   prints `progress: …` every 10 s (including `onWritable`, last count, writes, refused, writeErrors, acks)
+   and `stream done: {…}` at the end (including the FNV-1a 32 of all bytes sent, which must be `2f230e05`
+   on the ESP32, 35,331 lines; `56d204ec` on the Linux host). `GET /uarttest` (button on the page, or
+   `autostart=uarttest`) writes `uart2 test N\n` once a second on UART2 and logs any bytes received on
+   GPIO16 as text — jumper GPIO16 to GPIO17 for a loopback, or watch the FTDI in tio.
 
 Modes:
 - **paced** (default for printing): Marlin-style handshake, at most `n` lines (default 4) sent and not
@@ -38,13 +41,13 @@ comment line. Comment stripping is not implemented yet (it changes the bytes; ch
 
 | file | |
 | --- | --- |
-| `main.js` | boot sequence, Wi-Fi, HTTP, stream control, status, heartbeat |
+| `main.js` | boot sequence, Wi-Fi, HTTP (`/start`, `/uarttest`, `/status`, `/stop`), stream control, status, heartbeat |
 | `wifi-session.js` | connect / retry / scan state machine (injectable `WiFi` + `Timer`, tested by `host/test-wifi-session.js`) |
 | `gc-delta.js` | accumulate the `-i` GC counter, which the instruments dump resets every second |
 | `wifi-local.js` | optional local credentials stub (`export default null`); see "Passwords and special characters" |
-| `serial-io.js` | ECMA-419 `embedded:io/serial` (UART2, GPIO16 RX / GPIO17 TX) for `es6-cb/uart-stream.js`; zero-copy cell writes |
+| `serial-io.js` | ECMA-419 `embedded:io/serial` (UART2, GPIO16 RX / GPIO17 TX) for `es6-cb/uart-stream.js`; zero-copy cell writes; only `"output full"` is swallowed |
 | `manifest.json` | ESP32 + `x-cli-lin`; config defaults; heap sizes (see below) |
-| `exit-device.js`, `host/` | host build: `host.c` (glib main loop), `exit-lin.js`, `config-lin.js` (config from `ESP32_STREAM_*` env), `run-host.sh`, `test-wifi-session.js` |
+| `exit-device.js`, `host/` | host build: `host.c` (glib main loop), `exit-lin.js`, `config-lin.js` (config from `ESP32_STREAM_*` env), `run-host.sh`, `test-wifi-session.js`, `test-uart-kick.js` |
 | `pi/printer_sim.py` | printer simulator for the other end of UART2 (Raspberry Pi) |
 | `pi/esp32log.py` | console logger: RTS reset, timestamps, repeated lines collapsed, stops at `stream done` |
 | `../es6-cb/cutter-cursor.js` | the arc rows as a pull cursor (explicit state machine, no generator) |
@@ -205,7 +208,8 @@ console will keep logging `wifi: attempt N` and, after the first failure, a scan
 
 Host test (no hardware; Linux with socat + pyserial): `MODDABLE=… sh host/run-host.sh free` and
 `… paced` — both must end with `checksum MATCHES expected 56d204ec`. The retry state machine:
-`node host/test-wifi-session.js`.
+`node host/test-wifi-session.js`. UART kick (no `onWritable`, 128-byte FIFO, `write` throws
+`output full`): `node host/test-uart-kick.js` and `node ../es6-cb/bench-stream.js`.
 
 ## Heap sizes
 
@@ -215,3 +219,49 @@ of this build is 36 KB instead of 13 KB (`.bss` + `.data`, esp_idf_size), and co
 XS grows its heaps in steps when the live data needs it (they never shrink), so smaller initial sizes cost a
 few more GCs during the job build but cannot run out earlier. If the console warns
 `system free … < 40000 after connect`, check `peak` in `/status` and lower `heap.initial` further.
+
+## Troubleshooting a stream that never sends
+
+On the first v76 hardware stream, Wi-Fi and the status page were fine, `start paced` at 115200 printed
+`stream start`, and every 10 s the console showed `progress: lines=0 bytes=0 … z=0.2 maxSlice=19
+maxWriteGap=0`. The producer had run (Z moved, the 2 KB ring filled and paused) but no bytes reached
+`/dev/gcode-uart`.
+
+What that means: `uart-stream.pump()` only wrote while `txFree>0`, and `txFree` is set by the Serial
+`onWritable` callback. The Moddable ESP32 driver enables the TX-empty interrupt in the constructor but
+does not set `txInterruptEnabled`; `onWritable` is posted only if that ISR fires, and `xs_serial_write`
+re-enables the interrupt only after a successful write (it throws `"output full"` before that). So the
+first `onWritable` may never arrive, and the stream waits forever. v77 no longer depends on it: it tries
+a write even when `txFree` is 0 and retries every 8 ms; `onWritable` is still used when it does fire.
+Only `"output full"` / `"would overflow"` are treated as "no room"; any other exception is logged once
+(`serial write error: …`) and counted as `writeErrors`.
+
+The progress line now includes `onWritable=… last=… writes=… refused=… writeErrors=… acks=…`. After
+starting a stream:
+
+- `writes=0 onWritable=0` for several seconds would have been the v76 deadlock; v77 should show `writes`
+  climbing even with `onWritable=0`.
+- `writes>0` but nothing on the FTDI / `tio`: wiring (orange TXD → GPIO16, yellow RXD → GPIO17, black
+  GND; red / brown / green unconnected). Run the uart test below.
+- `writeErrors>0` and a `serial write error:` line: the exception was not `"output full"` — send that
+  message.
+- `writes>0` and `acks=0` in paced mode: bytes left the ESP32 but no `ok` came back (cable, printer, or
+  `printer_sim.py` not running).
+
+### UART2 self-test (`/uarttest`)
+
+This uses the same `serial-io` path, without the G-code producer. It writes `uart2 test N\n` once a
+second and logs any bytes received on GPIO16 as `uart rx: …`.
+
+1. Flash v77 (`-t build` then `-t deploy`, same `ssid=` / `password=` as before).
+2. When the console shows the IP, open `http://<IP>/` and tap **uart test** (pick the baud rate first),
+   or `mcconfig … autostart=uarttest`, or `curl 'http://<IP>/uarttest?baud=115200'`.
+3. Watch the console for `uart test 1 written`, then `2`, `3`, …
+4. To see the lines on the Pi: `tio /dev/gcode-uart -b 115200` (or whatever you usually use). They should
+   appear once a second.
+5. For a loopback that does not use the cable: disconnect the FTDI data wires, jumper ESP32 GPIO16 to
+   GPIO17, run the test, and look for `uart rx: "uart2 test 1\n"` on the console.
+
+Then `/stop` (or the Stop button), start `printer_sim.py` if you want a paced run, and tap **start paced**.
+The progress line should show `writes` and `lines` increasing, and the checksum at the end must be
+`2f230e05`.
