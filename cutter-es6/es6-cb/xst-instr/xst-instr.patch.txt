@@ -1,0 +1,110 @@
+--- a/xs/tools/xst.c	2026-12-05 09:40:45.239968673 +0000
++++ b/xs/tools/xst.c	2026-12-05 09:40:45.239968673 +0000
+@@ -24,6 +24,7 @@
+ 
+ extern int fuzz(int argc, char* argv[]);
+ extern void fx_print(xsMachine* the);
++static int envInt(const char* n, int d) { const char* v = getenv(n); return v ? atoi(v) : d; }
+ extern void fxBuildAgent(xsMachine* the);
+ extern void fxBuildFuzz(xsMachine* the);
+ extern txScript* fxLoadScript(txMachine* the, txString path, txUnsigned flags);
+@@ -75,6 +76,8 @@
+ void fx_detachArrayBuffer(xsMachine* the);
+ static void fx_evalScript(xsMachine* the);
+ static void fx_gc(xsMachine* the);
++static void fx_xsstats(xsMachine* the);
++static void fx_xsstatsReset(xsMachine* the);
+ static void fx_isLockedDown(xsMachine* the);
+ static void fx_metering(xsMachine* the);
+ static void fx_runScript(xsMachine* the);
+@@ -191,11 +194,11 @@
+  	}
+ 	else {
+ 		xsCreation _creation = {
+-			16 * 1024 * 1024, 	/* initialChunkSize */
+-			16 * 1024 * 1024, 	/* incrementalChunkSize */
+-			1 * 1024 * 1024, 	/* initialHeapCount */
+-			1 * 1024 * 1024, 	/* incrementalHeapCount */
+-			256 * 1024, 		/* stackCount */
++			envInt("XS_CHUNK", 16*1024*1024), /* initialChunkSize */
++			envInt("XS_CHUNK_INC", 16*1024*1024), /* incrementalChunkSize */
++			envInt("XS_HEAP", 1024*1024), /* initialHeapCount */
++			envInt("XS_HEAP_INC", 1024*1024), /* incrementalHeapCount */
++			envInt("XS_STACK", 256*1024), /* stackCount */
+ 			1024, 				/* initialKeyCount */
+ 			1024,				/* incrementalKeyCount */
+ 			1993, 				/* nameModulo */
+@@ -337,11 +340,11 @@
+ 	fclose(file);
+ 
+ 	xsCreation _creation = {
+-		16 * 1024 * 1024, 	/* initialChunkSize */
+-		16 * 1024 * 1024, 	/* incrementalChunkSize */
+-		1 * 1024 * 1024, 	/* initialHeapCount */
+-		1 * 1024 * 1024, 	/* incrementalHeapCount */
+-		256 * 1024, 		/* stackCount */
++		envInt("XS_CHUNK", 16*1024*1024), /* initialChunkSize */
++		envInt("XS_CHUNK_INC", 16*1024*1024), /* incrementalChunkSize */
++		envInt("XS_HEAP", 1024*1024), /* initialHeapCount */
++		envInt("XS_HEAP_INC", 1024*1024), /* incrementalHeapCount */
++		envInt("XS_STACK", 256*1024), /* stackCount */
+ 		1024, 				/* initialKeyCount */
+ 		1024,				/* incrementalKeyCount */
+ 		1993, 				/* nameModulo */
+@@ -419,6 +422,8 @@
+ 	slot = fxLastProperty(the, fxToInstance(the, global));
+ 	slot = fxNextSlotProperty(the, slot, the->stack, xsID("$262"), XS_DONT_ENUM_FLAG);
+ 	slot = fxNextHostFunctionProperty(the, slot, fx_print, 1, xsID("print"), XS_DONT_ENUM_FLAG);
++	slot = fxNextHostFunctionProperty(the, slot, fx_xsstats, 0, xsID("xsstats"), XS_DONT_ENUM_FLAG);
++	slot = fxNextHostFunctionProperty(the, slot, fx_xsstatsReset, 0, xsID("xsstatsReset"), XS_DONT_ENUM_FLAG);
+ 	slot = fxNextHostFunctionProperty(the, slot, fx_runScript, 1, xsID("runScript"), XS_DONT_ENUM_FLAG);
+ 	slot = fxNextHostFunctionProperty(the, slot, fx_clearTimer, 1, xsID("clearInterval"), XS_DONT_ENUM_FLAG);
+ 	slot = fxNextHostFunctionProperty(the, slot, fx_clearTimer, 1, xsID("clearTimeout"), XS_DONT_ENUM_FLAG);
+@@ -690,10 +695,10 @@
+ #endif
+ {
+ 	xsCreation creation = {
+-		16 * 1024 * 1024, 	/* initialChunkSize */
+-		16 * 1024 * 1024, 	/* incrementalChunkSize */
+-		1 * 1024 * 1024, 	/* initialHeapCount */
+-		1 * 1024 * 1024, 	/* incrementalHeapCount */
++		envInt("XS_CHUNK", 16*1024*1024), /* initialChunkSize */
++		envInt("XS_CHUNK_INC", 16*1024*1024), /* incrementalChunkSize */
++		envInt("XS_HEAP", 1024*1024), /* initialHeapCount */
++		envInt("XS_HEAP_INC", 1024*1024), /* incrementalHeapCount */
+ 		4096, 				/* stackCount */
+ 		1024, 				/* initialKeyCount */
+ 		1024,				/* incrementalKeyCount */
+@@ -1396,3 +1401,32 @@
+ 
+ 
+ 
++
++/* ---- added: expose XS instrumentation counters to JS ---- */
++#define SET(name, v) xsSet(xsResult, xsID(name), xsNumber((double)(v)))
++void fx_xsstats(xsMachine* the)
++{
++	xsResult = xsNewObject();
++	SET("chunkUsed", the->currentChunksSize);
++	SET("chunkPeak", the->peakChunksSize);
++	SET("chunkAvail", the->maximumChunksSize);
++	SET("slotUsed", the->currentHeapCount * sizeof(txSlot));
++	SET("slotPeak", the->peakHeapCount * sizeof(txSlot));
++	SET("slotAvail", the->maximumHeapCount * sizeof(txSlot));
++	SET("stackPeak", mxPtrDiff(the->stackTop - the->stackPeak) * sizeof(txSlot));
++	SET("stackTotal", mxPtrDiff(the->stackTop - the->stackBottom) * sizeof(txSlot));
++	SET("gc", the->garbageCollectionCount);
++	SET("keys", the->keyIndex - the->keyOffset - the->keyholeCount);
++	SET("modules", the->loadedModulesCount);
++	SET("parserPeak", the->peakParserSize);
++	SET("floatOps", the->floatingPointOps);
++	SET("sizeofSlot", sizeof(txSlot));
++}
++void fx_xsstatsReset(xsMachine* the)
++{
++	the->peakChunksSize = the->currentChunksSize;
++	the->peakHeapCount = the->currentHeapCount;
++	the->stackPeak = the->stack;
++	the->peakParserSize = 0;
++	the->garbageCollectionCount = 0;
++}

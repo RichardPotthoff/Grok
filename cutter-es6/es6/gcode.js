@@ -195,18 +195,21 @@ export function* gcodeLines(block, printer = {}) {
   let prevZ = null;
   for (const [s, da, extra] of block.arcs()) {
     for (const pt of arcSamples(pose, s, da, extra, p, state)) {
-      const words = [`G1 X${fmt(pt.x)} Y${fmt(pt.y)}`];
+      // Plain concatenation: same text as the former words array + template strings
+      // + join(" "), but less garbage (XS duck: 70.0 -> 50.3 MB per file, see
+      // ../docs/benchmarks-callback-vs-generator.md).
+      let line = "G1 X" + fmt(pt.x) + " Y" + fmt(pt.y);
       if (prevZ === null || Math.abs(pt.z - prevZ) > 1e-4) {
-        words.push(`Z${fmt(pt.z)}`);
+        line += " Z" + fmt(pt.z);
         prevZ = pt.z;
       }
-      if (!pt.travel) words.push(`E${fmt(pt.e)}`);
+      if (!pt.travel) line += " E" + fmt(pt.e);
       const f = Math.round(pt.f || p.speed);
       if (f !== lastF) {
-        words.push(`F${f}`);
+        line += " F" + f;
         lastF = f;
       }
-      yield words.join(" ");
+      yield line;
     }
   }
   yield endText(p);

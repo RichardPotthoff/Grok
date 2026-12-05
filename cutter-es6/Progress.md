@@ -56,6 +56,14 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## G-code formatter, callback streams for XS/ESP32 (v73)
+
+- `gcodeLines` builds each line by plain string concatenation instead of a words array + template strings + `join`. Output is byte-identical (duck and spokeCam, Node and xst). Duck in XS: 70.0 → 50.3 MB garbage per file, 179 → 151 ms; Node 20.6 → 16.0 ms.
+- New `es6-cb/`: callback (non-generator) versions for Moddable XS / ESP32 — `cutter-cb.js` (spine + helix, e.g. the duck), `spoke-mesh-cb.js`, `gcode-sink.js`, and the Node/xst benchmark scripts. The front end keeps the generators.
+- New `docs/benchmarks-callback-vs-generator.md`: method, all numbers, heap attribution, open issues (ceil(len/seg) on 10 mm ramp pieces; Helix prints 52 passes instead of 51).
+- New `esp32-bench/`: Moddable project that runs the duck benchmark on an ESP32.
+- SW `cutter-offline-v73-20261205`.
+
 ## Recent state (2026-11-26 … 2026-12-02)
 
 - Nozzle Z is the top of the bead; tube fills `[z - hl, z]`.

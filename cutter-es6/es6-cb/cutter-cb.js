@@ -1,0 +1,325 @@
+/**
+ * Callback (non-generator) arc stream for printed cookie cutters:
+ * SpineBrickwork + Helix, as built by spineWithBlade(), optionally inside
+ * arrange([place(...)]). Intended for Moddable XS / ESP32. The browser front
+ * end keeps using the generator version in ../es6 (Block.arcs()).
+ *
+ *   import { cutterCbState, cutterArcsCb } from "./cutter-cb.js";
+ *   const st = cutterCbState(job);          // setup, allocates once
+ *   cutterArcsCb((row, st) => { ... }, st); // hot path, allocation-free in XS
+ *
+ * `row` is ONE reused array [s, dθ, extra] (extra is a reused object, too).
+ * The rows are the same, bit for bit, as `for (const row of job.arcs())`.
+ * Copy what you want to keep. emit() may return false to stop early.
+ *
+ * WHY CALLBACKS (measured, see ../docs/benchmarks-callback-vs-generator.md)
+ * - In XS every generator call creates a generator object that copies its
+ *   frame: ~560 B for an empty one, ~690 B with one yield, plus ~98 B for
+ *   every {value, done} result. A closure created inside a generator costs
+ *   ~470 B, a for-of over a small array ~256 B (array iterator + results).
+ *   V8 removes most of this with escape analysis; XS is an interpreter and
+ *   allocates all of it, so on an ESP32 it all ends up as GC work.
+ * - The duck cookie cutter's generator stream (2508 rows) allocates 4.62 MB
+ *   per drain in XS:
+ *     helix 3.34 MB: Helix.arcs re-walks Slice(Scale(Seq(duck))) once per
+ *       pass, 52 passes, and the slice wraps at the blade seam, so each
+ *       pass runs Slice._once twice. Every pass rebuilds ~16 generators
+ *       (Slice, _once, Scale, Seq, Seq, 13 Arc), a Scale ctx spread, a
+ *       _remember key string and 14 fresh row arrays + 14 destructuring
+ *       iterators (~63 KB per pass).
+ *     spine 1.26 MB: per outline piece (1329) `cuts = []` and two for-of
+ *       loops (marks, cuts): ~0.88 MB; per bead (84) an hlAt closure, a
+ *       marks array, a seamPose array and a _travel generator.
+ *     arrange/place wrapper ~30 KB (line() builds 5 Blocks every drain).
+ *   This callback allocates 832 B per drain (constant), i.e. ~0.
+ * - Time per arcs-only drain: XS desktop 12.2 ms -> 4.6 ms, Node 0.89 ms ->
+ *   0.12 ms. For full G-code the formatter dominates (see gcode-sink.js).
+ *
+ * DRAWBACKS
+ * - Push, not pull: the consumer cannot pause/resume the stream. Stopping is
+ *   possible (return false), resuming needs explicit state (not provided).
+ * - A second code path to keep in sync with ../es6/brickwork.js
+ *   (SpineBrickwork.arcs/_travel/seamPose), ../es6/blocks.js (Helix.arcs)
+ *   and ../es6/place.js (Arrange.arcs/_travel). Any change there must be
+ *   mirrored here; bench/compare.js checks bit-identity (run it!).
+ * - Only the block shapes listed above are supported; anything else throws
+ *   (use the generator stream for those).
+ * - In V8 the reused row/extra hold doubles in generic slots, so each store
+ *   boxes a HeapNumber (~52 B per row, ~0.13 MB per duck drain). Harmless in
+ *   Node, absent in XS (numbers live in the slot).
+ *
+ * EQUIVALENCE (verified 2026-12-04/05): duck job 2508/2508 rows bit-identical
+ * (s, dθ, width, dw, hl, dhl, dz, z, speed compared with Object.is) under
+ * Node 24, xst (instrumented build) and plain xst; full G-code md5 identical.
+ *
+ * Setup precomputes only what is constant per job: the arrange travel rows
+ * and each helix outline (one pass of its Slice) as a Float64Array. The spine
+ * offset path is computed live, exactly like SpineBrickwork.arcs, with the
+ * per-piece arrays/closures replaced by locals and a reused Float64Array.
+ */
+import { walkCtx, pose3, composeInto } from "../es6/blocks.js";
+
+// Parts are recognised by Block.type, not instanceof: xst does not collapse ".." in
+// module paths, so ../es6 reached by two different relative paths can load twice.
+const isSpine = (b) => !!b && b.type === "spine" && typeof b.plan === "function";
+const isHelix = (b) => !!b && b.type === "helix" && !!b.outline;
+
+const SEAM_EPS = 1e-9;
+// --- copies of module-private helpers in ../es6/brickwork.js (keep in sync) ---
+function wrapAngle(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
+function offsetLength(s, th, d) { return Math.abs(th) >= 1e-12 ? s - d * th : s; }
+function stepArc(pose, s, th) {
+  const h = 0.5 * th;
+  const chord = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+  pose[0] += chord * Math.cos(pose[2] + h);
+  pose[1] += chord * Math.sin(pose[2] + h);
+  pose[2] += th;
+}
+/** SpineBrickwork.arcs' per-bead `hlAt` closure as a plain function (no closure per bead). */
+function hlAt(u, R, Lo, Ro, hlFull) {
+  if (u <= 0) return R > 0 ? 0 : hlFull;
+  if (u < R) return (hlFull * u) / R;
+  if (u <= Lo) return hlFull;
+  if (u < Lo + Ro) return (hlFull * (Lo + Ro - u)) / Ro;
+  return 0;
+}
+
+/** Split a block into the parts this module can stream. */
+function partsOf(block) {
+  if (isSpine(block) || isHelix(block)) return [block];
+  if (block && isSpine(block.spine) && isHelix(block.helix)) return [block.spine, block.helix];
+  if (block && block.type === "place") return partsOf(block.of);
+  throw new Error("cutter-cb: unsupported block (" + (block && block.type) + "); use block.arcs()");
+}
+
+/**
+ * One-time setup (allocates; walks generators once).
+ * @param {Block} job arrange([...place(...)]) | spineWithBlade(...) | SpineBrickwork | Helix
+ */
+export function cutterCbState(job) {
+  const ops = []; // [{kind:"rows", S, DA, EX} | {kind:"spine", sp} | {kind:"helix", hx, L, hs, m}]
+  const c = walkCtx({});
+  const addPart = (b) => {
+    if (isSpine(b)) { b.plan(); ops.push({ kind: "spine", sp: b }); return; }
+    const L = b.outline.length(c);
+    const tmp = [];
+    for (const a of b.outline.arcs(c)) tmp.push(a[0], a[1]);
+    ops.push({ kind: "helix", hx: b, L, hs: new Float64Array(tmp), m: tmp.length >> 1 });
+  };
+  if (job && job.type === "arrange") {
+    // Same pose bookkeeping as Arrange.arcs (place.js); the travel rows are
+    // produced by Arrange._travel itself, once, and stored.
+    const pose = job.start.slice();
+    const tmp = [0, 0, 0, 0];
+    const ex0 = { width: 0, dw: 0, hl: 0, dhl: 0, dz: 0 };
+    for (const pl of job.places) {
+      const parts = partsOf(pl.of); // throws before any work if unsupported
+      const S = [], DA = [], EX = [];
+      for (const r of job._travel(pose, pl.at, ex0, [0, 0, ex0])) { S.push(r[0]); DA.push(r[1]); EX.push({ ...r[2] }); }
+      ops.push({ kind: "rows", S, DA, EX });
+      for (const p of parts) addPart(p);
+      const child = pose3(pl.of.interface({}));
+      composeInto(tmp, pl.at, child);
+      pose[0] = tmp[0]; pose[1] = tmp[1]; pose[2] = tmp[2]; pose[3] = tmp[3];
+    }
+  } else {
+    for (const p of partsOf(job)) addPart(p);
+  }
+  return {
+    ops,
+    row: [0, 0, null],
+    spineEx: { width: 0, dw: 0, hl: 0, dhl: 0, dz: 0, z: 0, speed: undefined }, // same keys/order as SpineBrickwork.arcs
+    helixEx: { width: 0, dw: 0, hl: 0, dhl: 0, dz: 0 },                          // Helix.arcs sets these (no z)
+    cur: [0, 0, 0], start: [0, 0, 0], pose: [0, 0, 0], to: [0, 0, 0],
+    cuts: new Float64Array(4), // replaces `const cuts = []` per outline piece
+    i0: 0, f0: 0, stop: false, count: 0,
+  };
+}
+
+/** SpineBrickwork.seamPose without the `[0, d, 0]` allocation; index/fraction go to st.i0/st.f0. */
+function seamPoseCb(st, P, d, a, out) {
+  const n = P.n, S = P.S, T = P.T, C = P.C, Ln = P.Ln;
+  let i0 = 0, f0 = 0;
+  if (Ln > 0) {
+    const aa = ((a % Ln) + Ln) % Ln;
+    i0 = n - 1;
+    for (let i = 0; i < n; i++) {
+      if (S[i] > SEAM_EPS && aa >= C[i] - SEAM_EPS && aa < C[i + 1] - SEAM_EPS) { i0 = i; break; }
+    }
+    f0 = Math.min(1, Math.max(0, (aa - C[i0]) / S[i0]));
+  }
+  const pose = st.pose;
+  pose[0] = 0; pose[1] = d; pose[2] = 0;
+  for (let i = 0; i < i0; i++) stepArc(pose, Math.max(0, offsetLength(S[i], T[i], d)), T[i]);
+  if (f0 > 0) stepArc(pose, Math.max(0, offsetLength(S[i0] * f0, T[i0] * f0, d)), T[i0] * f0);
+  out[0] = pose[0]; out[1] = pose[1]; out[2] = pose[2];
+  st.i0 = i0; st.f0 = f0;
+  return out;
+}
+
+function put(emit, st, row) {
+  st.count++;
+  if (emit(row, st) === false) st.stop = true;
+  return st.stop;
+}
+
+/** SpineBrickwork._travel (pen-up move, Z first when going up) as a plain function. */
+function travelCb(st, emit, cur, to, zFrom, zTo, extra, row) {
+  const up = zTo > zFrom + 1e-9;
+  const down = zTo < zFrom - 1e-9;
+  extra.width = 0; extra.dw = 0; extra.hl = 0; extra.dhl = 0; extra.dz = 0;
+  extra.speed = undefined;
+  extra.z = up ? zTo : zFrom;
+  if (up) { row[0] = 0; row[1] = 0; if (put(emit, st, row)) return; }
+  const c = Math.cos(cur[2]);
+  const s = Math.sin(cur[2]);
+  const dx = to[0] - cur[0];
+  const dy = to[1] - cur[1];
+  const rx = c * dx + s * dy;
+  const ry = -s * dx + c * dy;
+  const len = Math.hypot(rx, ry);
+  const dh = wrapAngle(to[2] - cur[2]);
+  if (len > 1e-9) {
+    const aim = Math.atan2(ry, rx);
+    row[0] = 0; row[1] = aim; if (put(emit, st, row)) return;
+    row[0] = len; row[1] = 0; if (put(emit, st, row)) return;
+    row[0] = 0; row[1] = wrapAngle(dh - aim); if (put(emit, st, row)) return;
+  } else if (Math.abs(dh) > 1e-12) {
+    row[0] = 0; row[1] = dh; if (put(emit, st, row)) return;
+  }
+  cur[0] = to[0]; cur[1] = to[1]; cur[2] += dh;
+  if (down) { extra.z = zTo; row[0] = 0; row[1] = 0; put(emit, st, row); }
+}
+
+/**
+ * SpineBrickwork.arcs as a callback: for every bead, the outline offset by
+ * d = bead x. Offset path: s' = s - d·dθ per arc (negative clamped to 0, counted
+ * in plan().clamped), walked from the bead's seam; split at the ramp marks
+ * R, Lo, Lo+Ro; hl ramps 0→full→0 (see ../es6/brickwork.js for the rules).
+ */
+export function spineArcsCb(sp, emit, st) {
+  const P = sp.plan(), o = sp.opts;
+  const n = P.n, S = P.S, T = P.T;
+  if (!(n > 0) || !(P.Ln > 0)) return;
+  const extra = st.spineEx;
+  extra.width = 0; extra.dw = 0; extra.hl = 0; extra.dhl = 0; extra.dz = 0; extra.z = 0; extra.speed = undefined;
+  const row = st.row; row[2] = extra;
+  const cur = st.cur, start = st.start, cuts = st.cuts;
+  cur[0] = 0; cur[1] = 0; cur[2] = 0;
+  let zNow = 0;
+  const beads = P.beads;
+  for (let bi = 0; bi < beads.length; bi++) {
+    const b = beads[bi];
+    const d = b.x;
+    seamPoseCb(st, P, d, b.seam, start);
+    travelCb(st, emit, cur, start, zNow, b.z, extra, row); if (st.stop) return;
+    zNow = b.z;
+    const Lo = sp.offsetLength(d);
+    if (!(Lo > 0)) continue;
+    const R = Math.min(Math.max(0, o.rampLen), 0.5 * Lo);
+    const Ro = Math.min(Math.max(0, o.overlap), 0.5 * Lo);
+    const W = Math.max(0, o.wipe);
+    const total = Lo + Ro + W;
+    const hlFull = o.hl;
+    const m0 = R, m1 = Lo, m2 = Lo + Ro; // was `const marks = [R, Lo, Lo + Ro]`
+    const i0 = st.i0, f0 = st.f0;
+    let u = 0, j = 0, guard = 0;
+    while (u < total - 1e-9 && guard++ < 1e7) {
+      const m = j % (n + 1);
+      j++;
+      let idx, g0, g1;
+      if (m === 0) { idx = i0; g0 = f0; g1 = 1; }
+      else if (m === n) { idx = i0; g0 = 0; g1 = f0; }
+      else { idx = (i0 + m) % n; g0 = 0; g1 = 1; }
+      const gl = g1 - g0;
+      if (!(gl > 1e-12)) continue;
+      const th = T[idx] * gl;
+      let s = offsetLength(S[idx] * gl, th, d);
+      if (s < 0) { s = 0; P.clamped++; }
+      if (s <= 1e-12 && Math.abs(th) < 1e-12) continue;
+      let ua = u;
+      const u1 = Math.min(u + s, total);
+      // was: cuts = []; for (mk of marks) ... cuts.push(mk); cuts.push(u1); for (ub of cuts)
+      let nc = 0;
+      if (m0 > ua + 1e-9 && m0 < u1 - 1e-9) cuts[nc++] = m0;
+      if (m1 > ua + 1e-9 && m1 < u1 - 1e-9) cuts[nc++] = m1;
+      if (m2 > ua + 1e-9 && m2 < u1 - 1e-9) cuts[nc++] = m2;
+      cuts[nc++] = u1;
+      for (let q = 0; q < nc; q++) {
+        const ub = cuts[q];
+        const frac = s > 1e-12 ? (ub - ua) / s : 1;
+        const ss = s > 1e-12 ? s * frac : 0; // NOTE: s*((ub-ua)/s) is not exactly ub-ua (see docs, ceil issue)
+        const tt = th * frac;
+        const h0 = hlAt(ua, R, Lo, Ro, hlFull);
+        const h1 = hlAt(ub, R, Lo, Ro, hlFull);
+        extra.width = b.w; extra.dw = 0;
+        extra.hl = 0.5 * (h0 + h1); extra.dhl = h1 - h0;
+        extra.dz = 0; extra.z = b.z; extra.speed = o.speed;
+        row[0] = ss; row[1] = tt;
+        if (put(emit, st, row)) return;
+        stepArc(cur, ss, tt);
+        ua = ub;
+      }
+      u = u1;
+    }
+  }
+  if (P.blade) {
+    const to = seamPoseCb(st, P, 0, P.bladeSeam, st.to);
+    travelCb(st, emit, cur, to, zNow, zNow, extra, row);
+  }
+}
+
+/**
+ * Helix.arcs as a callback over the precomputed outline rows (op.hs). Same
+ * arithmetic, including the `layer += hl` accumulation (which gives 52 passes
+ * for H 10 / hl 0.2, see docs: open issue, not changed here).
+ */
+function helixArcsCb(op, emit, st) {
+  const hx = op.hx, L = op.L;
+  if (!(L > 0)) return;
+  const row = st.row, extra = st.helixEx, hs = op.hs, m = op.m;
+  row[2] = extra;
+  const H = hx.H, hl = hx.hl, ewb = hx.ew_bottom, ewt = hx.ew_top;
+  const dzdl = hl / L;
+  let z = 0;
+  for (let layer = 0; layer < H + hl; layer += hl) {
+    let l = 0;
+    for (let i = 0; i < m; i++) {
+      const len = hs[2 * i];
+      l += len;
+      const z0 = z;
+      const z1 = Math.min(layer + dzdl * l, H);
+      const hl0 = Math.max(0, Math.min(hl, H, z0));
+      const hl1 = Math.max(0, Math.min(hl, H, z1, H - (z1 - hl)));
+      const w0 = ewb + (z0 / H) * (ewt - ewb);
+      const w1 = ewb + (z1 / H) * (ewt - ewb);
+      extra.width = (w0 + w1) / 2;
+      extra.dw = w1 - w0;
+      extra.hl = (hl0 + hl1) / 2;
+      extra.dhl = hl1 - hl0;
+      extra.dz = z1 - z0;
+      row[0] = len; row[1] = hs[2 * i + 1];
+      if (put(emit, st, row)) return;
+      z = z1;
+      if (z > H + hl) break;
+    }
+  }
+}
+
+/** The whole job. Returns the number of rows emitted. */
+export function cutterArcsCb(emit, st) {
+  st.stop = false; st.count = 0;
+  const row = st.row, ops = st.ops;
+  for (let k = 0; k < ops.length; k++) {
+    const op = ops[k];
+    if (op.kind === "rows") {
+      for (let i = 0; i < op.S.length; i++) {
+        row[0] = op.S[i]; row[1] = op.DA[i]; row[2] = op.EX[i];
+        if (put(emit, st, row)) return st.count;
+      }
+    } else if (op.kind === "spine") spineArcsCb(op.sp, emit, st);
+    else helixArcsCb(op, emit, st);
+    if (st.stop) break;
+  }
+  return st.count;
+}

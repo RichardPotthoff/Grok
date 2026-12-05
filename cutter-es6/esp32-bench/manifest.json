@@ -1,0 +1,48 @@
+{
+	"include": [
+		"$(MODDABLE)/examples/manifest_base.json",
+		"$(MODULES)/base/instrumentation/manifest.json"
+	],
+	"modules": {
+		"*": "./main",
+		"es6/*": [
+			"../es6/blocks",
+			"../es6/path-xform",
+			"../es6/close-path",
+			"../es6/path-utils",
+			"../es6/turtle-graphics",
+			"../es6/connector",
+			"../es6/biarc",
+			"../es6/place",
+			"../es6/brickwork",
+			"../es6/gcode"
+		],
+		"es6-cb/*": [
+			"../es6-cb/cutter-cb",
+			"../es6-cb/gcode-sink",
+			"../es6-cb/bench-cases",
+			"../es6-cb/bench-util"
+		]
+	},
+	"preload": [
+		"es6/*",
+		"es6-cb/*"
+	],
+	"creation": {
+		"static": 0,
+		"chunk": {
+			"initial": 65536,
+			"incremental": 4096
+		},
+		"heap": {
+			"initial": 6144,
+			"incremental": 512
+		},
+		"stack": 1024,
+		"keys": {
+			"available": 256,
+			"name": 127,
+			"symbol": 127
+		}
+	}
+}
