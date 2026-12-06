@@ -56,6 +56,14 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## IDF free-mode stream: no more "output full" exceptions (v83)
+
+- "start free" with `driver=idf` sent G-code to `/dev/gcode-uart`, but the console printed `Exception Error: output full` five times and tio then said `Disconnected`.
+- Cause: `idfSerial.write` threw if `idfWrite` could not take the whole chunk (the IDF TX ring is 1024 bytes; free mode fills it almost immediately). Paced mode only has 4 lines in flight, so the ring almost never fills and the throw almost never happens. `uart-stream` kick/slice timers in `main.js` were bare `Timer.set` with no try/catch; an exception there is printed as `Exception Error:` and is known (v78) to abort XS and can reset the board (which would drop the CP2102 and make tio disconnect). Confirm a reset by reconnecting the console and looking for a new boot banner / `bootId`, `ls -l /dev/esp32-console`, and `dmesg` for a USB disconnect.
+- Fix: `idfWrite` is a non-blocking partial write (copies only the free TX-ring space, returns the count, 0 if full, never throws "output full"). The pump keeps the unsent remainder and retries on the 8 ms kick. Every timer/callback path is guarded (`uart-stream` catches "output full"; `main.js` `guard()` wraps Timer bodies). Host test: `esp32-stream/host/test-idf-free.js` (simulated IDF port, 115200, partial writes and 0-when-full, whole duck, checksum `6b7c6f19`).
+- The staircase in tio on the G-code port is bare LF (the file is already CRLF-correct on a printer); use `tio -m INLCRNL /dev/gcode-uart -b 115200`.
+- SW `cutter-offline-v83-20261206`.
+
 ## Helix finishing pass: 51 loops, not 52 (v82)
 
 - The duck's blade printed 52 helix passes; the last two were the same full-hl ring at z = H (~231 mm duplicated). The cause was `layer += hl` float drift against `layer < H + hl`, not the `z = z1` assignment (that only tracks clamped height along a pass).

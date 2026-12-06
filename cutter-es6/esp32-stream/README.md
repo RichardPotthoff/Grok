@@ -504,3 +504,49 @@ Flash v81, then on the Pi: `python3 pi/printer_sim.py --expect 2f230e05` on `/de
 page set `driver=idf` and **start paced**. Progress should show `acks` rising with `lines`, and the
 simulator should finish with checksum `2f230e05`.
 
+###  v83: free mode with driver=idf, "output full", and a tio disconnect
+
+`/start?mode=free&driver=idf` used to throw `Exception Error: output full` once the 1024-byte IDF
+TX ring filled (paced mode, 4 lines in flight, almost never fills it). v83 writes only as many
+bytes as the ring will take and retries the remainder on the 8 ms kick; timer callbacks are
+guarded so that exception should not reach XS.
+
+If tio on the **console** (`/dev/esp32-console`) prints `Disconnected` after those errors, the
+board may have reset (an uncaught exception in a Timer callback aborted XS in v78) or the CP2102
+USB device may have dropped. After it happens, check rather than assume:
+
+- Re-open the console (`tio /dev/esp32-console` or `python3 pi/esp32log.py`) and look for a fresh
+  boot banner / a new `bootId` in `/status` (a live board that did not reset keeps the same id).
+- `ls -l /dev/esp32-console /dev/gcode-uart` (udev names gone or a new `ttyUSB*`?).
+- `dmesg -T | tail` for `usb`, `cp210`, `ttyUSB`, or `disconnect`.
+
+The G-code itself uses LF line endings. A raw tio session on `/dev/gcode-uart` will look
+"staircased"; that is not a baud or data error. View it with:
+
+```sh
+tio -m INLCRNL /dev/gcode-uart -b 115200
+```
+
+###  v83: free mode with driver=idf, "output full", and a tio disconnect
+
+`/start?mode=free&driver=idf` used to throw `Exception Error: output full` once the 1024-byte IDF
+TX ring filled (paced mode, 4 lines in flight, almost never fills it). v83 writes only as many
+bytes as the ring will take and retries the remainder on the 8 ms kick; timer callbacks are
+guarded so that exception should not reach XS.
+
+If tio on the **console** (`/dev/esp32-console`) prints `Disconnected` after those errors, the
+board may have reset (an uncaught exception in a Timer callback aborted XS in v78) or the CP2102
+USB device may have dropped. After it happens, check rather than assume:
+
+- Re-open the console (`tio /dev/esp32-console` or `python3 pi/esp32log.py`) and look for a fresh
+  boot banner / a new `bootId` in `/status` (a live board that did not reset keeps the same id).
+- `ls -l /dev/esp32-console /dev/gcode-uart` (udev names gone or a new `ttyUSB*`?).
+- `dmesg -T | tail` for `usb`, `cp210`, `ttyUSB`, or `disconnect`.
+
+The G-code itself uses LF line endings. A raw tio session on `/dev/gcode-uart` will look
+"staircased"; that is not a baud or data error. View it with:
+
+```sh
+tio -m INLCRNL /dev/gcode-uart -b 115200
+```
+

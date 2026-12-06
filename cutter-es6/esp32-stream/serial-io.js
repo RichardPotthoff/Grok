@@ -14,6 +14,10 @@
  * therefore does not wait for onWritable to attempt a write (uart-stream.js also kicks every 8 ms),
  * swallows only "output full" / "would overflow", and counts any other exception.
  *
+ * v83: the IDF write path must not throw. idfWrite returns a partial count (0 if the TX ring is
+ * full); tryWrite / write() return that count so the pump can keep the unsent remainder and retry
+ * on the kick. The Moddable driver still throws "output full" and is still caught here.
+ *
  * v78: the receive side is also polled (rxPollMs, default 5 ms; serial.read() reads the FIFO directly), so
  * paced mode works even if the UART interrupt never reaches JS. Options for the "silent UART" hunt:
  *   port    0..2  (default 2: GPIO17 = TX, GPIO16 = RX; UART1 or UART0 go through the GPIO matrix)
@@ -51,7 +55,7 @@ function idfSerial(port, tx, rx, baud) {
   const err = UartDiag.idfOpen(port, tx, rx, baud);
   if (err !== 0) throw new Error("uart_driver_install failed: esp_err " + err);
   return {
-    write(view) { if (UartDiag.idfWrite(port, view) !== view.byteLength) throw new Error("output full"); },
+    write(view) { return UartDiag.idfWrite(port, view); }, // bytes accepted; 0 if full; does not throw
     read(buf) { return UartDiag.idfRead(port, buf); },
     close() { UartDiag.idfClose(port); },
   };
@@ -83,12 +87,21 @@ export function openSerial(o) {
 
   function tryWrite(view) {
     try {
-      serial.write(lin ? view.buffer : view);
+      const wanted = view.byteLength;
+      const got = serial.write(lin ? view.buffer : view);
+      // IDF: write returns a byte count (0..wanted). Moddable / pty: write returns
+      // undefined after a full send, or throws "output full".
+      if (typeof got === "number") {
+        if (got > 0) { diag.writes++; return got > wanted ? wanted : got; }
+        diag.refused++;
+        known = 0;
+        return 0;
+      }
       diag.writes++;
-      return true;
+      return wanted;
     } catch (e) {
       const msg = errorText(e);
-      if (isOutputFull(e)) { diag.refused++; known = 0; return false; }
+      if (isOutputFull(e)) { diag.refused++; known = 0; return 0; }
       diag.writeErrors++;
       diag.lastError = msg;
       known = 0;
@@ -96,7 +109,7 @@ export function openSerial(o) {
         diag.loggedError = true;
         report("serial write error: " + msg);
       }
-      return false;
+      return 0;
     }
   }
 
@@ -203,9 +216,9 @@ export function openSerial(o) {
         const b = ring.buf;
         for (let i = 0; i < k; i++) v[i] = b[pos + i];
       }
-      const ok = tryWrite(v);
-      if (ok) { known -= k; if (known < 0) known = 0; }
-      return ok;
+      const n = tryWrite(v);
+      if (n > 0) { known -= n; if (known < 0) known = 0; }
+      return n;
     },
     /** write a string (ASCII) or Uint8Array; used by /uarttest */
     writeRaw(data) {
@@ -217,7 +230,7 @@ export function openSerial(o) {
         v = part(data.length);
         for (let i = 0; i < data.length; i++) v[i] = data[i];
       }
-      return tryWrite(v);
+      return tryWrite(v) === v.byteLength;
     },
     close() {
       stream = null; onRaw = null;

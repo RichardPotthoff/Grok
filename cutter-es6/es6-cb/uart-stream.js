@@ -21,7 +21,9 @@
  * may never arrive (serial.c: txInterruptEnabled is never set in the constructor; the ISR posts
  * onWritable only if it actually fired). pump() therefore tries a write even when txFree is 0, and
  * io.later(fn, kickMs) (default 8 ms) retries while running with unsent data. onWritable remains the
- * fast path. io.write must return false on "output full", not throw.
+ * fast path. io.write should return false or 0 on "output full", a positive byte count for a
+ * (possibly partial) accept, or true for "all k bytes". It must not throw; pump still treats
+ * "output full" / "would overflow" as a refusal and retries on the kick if a caller does throw.
  *
  * @param {ReturnType<import("./gcode-ring.js").gcodeRing>} ring
  * @param {{write: (pos: number, k: number) => boolean, defer: (fn: () => void) => void, later?: (fn: () => void, ms: number) => void, now: () => number}} io
@@ -45,7 +47,7 @@ export function uartStream(ring, io, opts) {
   const kickMs = (opts && opts.kickMs) || 8;
   let h = 0x811c9dc5;
 
-  function schedule() { if (!scheduled && state === RUNNING) { scheduled = true; io.defer(slice); } }
+  function schedule() { if (!scheduled && state === RUNNING) { scheduled = true; io.defer(safe(slice)); } }
   function slice() {
     scheduled = false;
     if (state !== RUNNING) return;
@@ -57,6 +59,26 @@ export function uartStream(ring, io, opts) {
     if (r === PAUSED_TIME) schedule();
     else if (r === PAUSED_FULL) waitingRoom = true;
     pump();
+  }
+  function accepted(r, k) {
+    if (r === true) return k;
+    if (r === false || r == null) return 0;
+    const n = r | 0;
+    if (n <= 0) return 0;
+    return n > k ? k : n;
+  }
+  function isOutputFull(e) {
+    const s = e == null ? "" : (typeof e === "string" ? e : (e.message ? String(e.message) : String(e)));
+    return s.indexOf("output full") >= 0 || s.indexOf("would overflow") >= 0;
+  }
+  function safe(fn) {
+    return function () {
+      try { return fn(); }
+      catch (e) {
+        if (isOutputFull(e)) { refused++; txFree = 0; scheduleKick(); return; }
+        throw e;
+      }
+    };
   }
   function limit() {                 // bytes that may have been sent in total
     if (!paced) return ring.produced;
@@ -70,13 +92,14 @@ export function uartStream(ring, io, opts) {
     if (kickArmed || state !== RUNNING || !hasUnsent()) return;
     if (!io.later) return;
     kickArmed = true;
-    io.later(() => { kickArmed = false; if (state === RUNNING) pump(); }, kickMs);
+    io.later(safe(() => { kickArmed = false; if (state === RUNNING) pump(); }), kickMs);
   }
   function pump() {
     if (state !== RUNNING) return;
     const lim = limit();
     // When onWritable has not yet (or never) reported room, still try a write: the ESP32 FIFO
-    // is 128 bytes and write() itself refuses if it is full. Keep going until a write is refused.
+    // is 128 bytes and write() itself refuses if it is full. Keep going until a write is refused
+    // or only a partial chunk is accepted (retry the remainder on the next pump / kick).
     const credit = txFree > 0;
     while (true) {
       const sent = ring.consumed;
@@ -88,14 +111,16 @@ export function uartStream(ring, io, opts) {
       if (credit && k > txFree) k = txFree;
       if (k <= 0) break;
       if (!paced && k < CELL && pos % CELL === 0 && !ring.done) break;   // wait for a whole cell
-      if (!io.write(pos, k)) { refused++; txFree = 0; break; }
-      if (hash) for (let i = pos, e = pos + k; i < e; i++) h = Math.imul(h ^ buf[i], 0x01000193);
+      const n = accepted(io.write(pos, k), k);
+      if (!(n > 0)) { refused++; txFree = 0; break; }
+      if (hash) for (let i = pos, e = pos + n; i < e; i++) h = Math.imul(h ^ buf[i], 0x01000193);
       const t = io.now();
       if (lastWrite >= 0 && t - lastWrite > maxWriteGap) maxWriteGap = t - lastWrite;
       lastWrite = t;
       writes++;
-      if (credit) txFree -= k;
-      ring.consume(k);
+      if (credit) txFree -= n;
+      ring.consume(n);
+      if (n < k) { txFree = 0; break; }   // ring/FIFO had only n bytes of room
     }
     if (waitingRoom && ring.free() >= R >> 1) { waitingRoom = false; schedule(); }
     if (ring.done && ring.ready() === 0 && (!paced || acks >= ring.lines)) finish(DONE_STATE);
@@ -120,10 +145,10 @@ export function uartStream(ring, io, opts) {
     };
   }
   return {
-    start() { if (state !== IDLE) return; state = RUNNING; t0 = io.now(); schedule(); pump(); },
+    start() { if (state !== IDLE) return; state = RUNNING; t0 = io.now(); schedule(); safe(pump)(); },
     stop() { finish(STOPPED); },
     /** Serial onWritable(count): count bytes can be written now */
-    writable(count) { onWritableCalls++; lastWritable = count; txFree = count; pump(); },
+    writable(count) { onWritableCalls++; lastWritable = count; txFree = count; safe(pump)(); },
     /** received bytes (bytes[0..n)): count lines starting with "ok" */
     readable(bytes, n) {
       for (let i = 0; i < n; i++) {
@@ -132,7 +157,7 @@ export function uartStream(ring, io, opts) {
         if (rxAtStart) { rxOk = b === 111 ? 1 : 3; rxAtStart = false; }   // 'o'
         else if (rxOk === 1) rxOk = b === 107 ? 2 : 3;                    // 'k'
       }
-      pump();
+      safe(pump)();
     },
     stats,
     get state() { return state; },

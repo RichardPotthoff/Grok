@@ -43,6 +43,13 @@ import wifiLocal from "wifi-local";
 const log = (s) => trace(s + "\n");
 const ms = () => Time.ticks;
 const num = (v, d) => { const n = Number(v); return v !== undefined && v !== "" && Number.isFinite(n) ? n : d; };
+/** An exception in a Timer or serial callback aborts XS and can reset the board (v78). */
+function guard(fn) {
+  return function () {
+    try { return fn.apply(this, arguments); }
+    catch (e) { try { log("timer error: " + (e && e.message ? e.message : e)); } catch (e2) {} }
+  };
+}
 
 // ---- heap numbers (Instrumentation: -i and debug builds; -1 otherwise) ----
 const I = {};
@@ -62,12 +69,12 @@ function sampleHeap() {
 const beat = { last: 0, maxGap: 0 };
 const gcState = newGcState();
 const sampleGc = () => accumulateGc(gcState, get("XS Garbage Collection Count"));
-Timer.repeat(() => {
+Timer.repeat(guard(() => {
   const t = ms();
   if (beat.last && t - beat.last > beat.maxGap) beat.maxGap = t - beat.last;
   beat.last = t;
   sampleGc();
-}, 10);
+}), 10);
 const resetGap = () => { beat.maxGap = 0; beat.last = 0; };
 
 // ---- configuration ----
@@ -115,7 +122,7 @@ function genTest(label, bytes, done) {
     const d = ms() - a; if (d > maxSlice) maxSlice = d; slices++;
     g.consume(g.ready());
     sampleGc();
-    if (r !== DONE && g.produced < bytes) { Timer.set(step, 0); return; }
+    if (r !== DONE && g.produced < bytes) { Timer.set(guard(step), 0); return; }
     const el = ms() - t0, h1 = sampleHeap();
     sampleGc();
     const res = { label, bytes: g.produced, lines: g.lines, ms: el, bytesPerSec: Math.round(g.produced * 1000 / el), slices, maxSliceMs: maxSlice, maxLoopGapMs: beat.maxGap, gc: gcState.total - gc0 };
@@ -123,7 +130,7 @@ function genTest(label, bytes, done) {
     results[label] = res;
     done();
   };
-  Timer.set(step, 0);
+  Timer.set(guard(step), 0);
 }
 const results = {};
 
@@ -160,12 +167,12 @@ function startStream(mode, baud, inflight, q) {
   startHeap = { ...startHeap, gcAcc: gcStream0 };
   resetGap();
   stopUartTest();
-  stream = uartStream(ring, { write: port.write, defer: (fn) => Timer.set(fn, 0), later: (fn, ms) => Timer.set(fn, ms), now: ms },
-    { mode, inflight, sliceMs: cfg.sliceMs, hash: cfg.hash, onDone: (s) => {
+  stream = uartStream(ring, { write: port.write, defer: (fn) => Timer.set(guard(fn), 0), later: (fn, ms) => Timer.set(guard(fn), ms), now: ms },
+    { mode, inflight, sliceMs: cfg.sliceMs, hash: cfg.hash, onDone: guard((s) => {
       last = status();
       log(`stream ${s.state}: ${JSON.stringify(last)}`);
-      if (cfg.device && config.exitWhenDone === "1") Timer.set(() => platformExit(0), 2000);   // let the pty drain
-    } });
+      if (cfg.device && config.exitWhenDone === "1") Timer.set(guard(() => platformExit(0)), 2000);   // let the pty drain
+    }) });
   port.attach(ring, stream);
   stream.start();
   log(`stream start: mode=${mode} baud=${baud}${mode === "paced" ? " inflight=" + inflight : ""} ring=${cfg.ring} slice=${cfg.sliceMs} ms uart${port.portNo} tx=GPIO${port.tx} rx=GPIO${port.rx} driver=${port.driver} route=${port.route} txoe=${port.diag.txoe}`);
@@ -186,12 +193,12 @@ function status() {
     heap: h, peak: { chunk: peak.chunk, slot: peak.slot, minFree: peak.minFree === Infinity ? -1 : peak.minFree },
     wifi: wifiInfo, tests: results };
 }
-Timer.repeat(() => {   // progress on the console every 10 s while streaming
+Timer.repeat(guard(() => {   // progress on the console every 10 s while streaming
   if (!stream || stream.state !== RUNNING) return;
   const s = stream.stats(), h = sampleHeap();
   const d = port ? port.diag : {};
   log(`progress: lines=${s.lines} bytes=${s.bytes} ${s.linesPerSec} lines/s ${s.bytesPerSec} B/s z=${s.z} maxSlice=${s.maxSliceMs} maxWriteGap=${s.maxWriteGapMs} maxLoopGap=${beat.maxGap} ms onWritable=${s.onWritable} last=${s.lastWritable} writes=${s.writes} refused=${s.refused} writeErrors=${d.writeErrors || 0} acks=${s.acks} heap ${JSON.stringify(h)}`);
-}, 10000);
+}), 10000);
 
 
 // ---- UART2 self-test (GET /uarttest, autostart=uarttest): one "uart2 test N\n" per second ----
@@ -255,8 +262,9 @@ function startUartTest(baud, q) {
     if (uartTest.n % 5 === 1) { const l = diag.snapshotLine(port); if (l) log("uart test " + l); }
   };
   uartTest = { n: 0, baud, timer: null, flushRx };
-  tick();
-  uartTest.timer = Timer.repeat(tick, 1000);
+  const tickG = guard(tick);
+  tickG();
+  uartTest.timer = Timer.repeat(tickG, 1000);
   log(`uart test start: baud=${baud} uart${port.portNo} tx=GPIO${port.tx} rx=GPIO${port.rx} driver=${port.driver} route=${port.route} txoe=${port.diag.txoe} (watch the FTDI in tio on the UART adapter, not the console)`);
   return { ok: true, baud, port: port.portNo, driver: port.driver, route: port.route };
 }
@@ -407,7 +415,7 @@ function after() {
 
 // ---- boot chain ----
 const TESTBYTES = num(config.testBytes, 96 * 1024);
-Timer.set(() => {
+Timer.set(guard(() => {
   gcTest("no-wifi");
   genTest("no-wifi", TESTBYTES, () => {
     wifiHandle = startWiFi({
@@ -420,4 +428,4 @@ Timer.set(() => {
       onTimeout: after,
     });
   });
-}, 100);
+}), 100);

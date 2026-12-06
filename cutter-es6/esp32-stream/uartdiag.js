@@ -27,7 +27,7 @@ export default class UartDiag {
   static poke(port, mode, count, usec, out) @ "xs_uartdiag_poke";
   /** ESP-IDF uart driver (ring buffers + its own ISR) instead of the Moddable Serial; returns 0 or an esp_err_t */
   static idfOpen(port, tx, rx, baud) @ "xs_uartdiag_idf_open";
-  /** returns bytes accepted: buffer.byteLength, or 0 when it does not fit (the caller treats that as "output full") */
+  /** non-blocking: returns bytes accepted (0..buffer.byteLength), 0 when the TX ring is full; never throws "output full" */
   static idfWrite(port, buffer) @ "xs_uartdiag_idf_write";
   /** read up to buffer.byteLength bytes without blocking; returns the count */
   static idfRead(port, buffer) @ "xs_uartdiag_idf_read";

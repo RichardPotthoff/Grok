@@ -357,8 +357,16 @@ void xs_uartdiag_idf_write(xsMachine *the)
 	xsmcGetBufferReadable(xsArg(1), &data, &byteLength);
 	if (!gInstalled[port])
 		xsUnknownError("not open");
-	if ((ESP_OK == uart_get_tx_buffer_free_size(port, &room)) && (byteLength <= room)) {
-		written = uart_write_bytes(port, data, byteLength);
+	/* Non-blocking partial write: copy only what fits in the TX ring (never throw
+	 * "output full"; return 0 when the ring is full). Do not use uart_tx_chars —
+	 * that API is only for a driver with no TX ring. uart_write_bytes of at most
+	 * `room` bytes does not block. The ISR only frees space, so room cannot shrink
+	 * between the query and the copy. */
+	if ((ESP_OK == uart_get_tx_buffer_free_size(port, &room)) && (room > 0) && (byteLength > 0)) {
+		size_t n = byteLength;
+		if (n > room)
+			n = room;
+		written = uart_write_bytes(port, data, n);
 		if (written < 0)
 			written = 0;
 	}
