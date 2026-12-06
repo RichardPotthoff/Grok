@@ -589,6 +589,31 @@ when the pointers said the FIFO was empty. `/status` has the same numbers under 
 **`/rxtest`** (`&boot=<bootId>`; page button "rx test"): `GET /rxtest?driver=moddablefix&n=200&pattern=lines` opens UART2 with that driver and waits (up to `wait=10` s, ends 1 s after the last byte)
 for what `pi/rxsend.py` sends: `lines` = `R000\n R001\n ...` (5 B each), `ok` = `ok\n` x n. It prints `diag rxtest verdict [...]`: `exact`, `PHANTOM BYTES: N received for M sent`, `N byte(s) missing`, out-of-sequence tokens,
 the first mismatch, plus the capture lines. Options: `driver=moddable|moddablefix|idf`, `rxfix=0|1`, `cb=0` (no onReadable callback, poll only), `poll=0` (callbacks only), `n`, `pattern`, `wait`.
+
+## v86: RX diagnostic counters counted some bytes twice; onWritable causes
+
+**Hardware (v85).** `rx.total` was exact (3 bytes per `ok\n`) with both `rxfix=1` and `rxfix=0`. The earlier "phantom bytes"
+were the `rxCallback` / `rxPolled` counters, not extra FIFO reads: with `rxfix=1` they summed to 134619 against `rx.total` 105258;
+with `rxfix=0` they were about right. `stale` and `ghostBytes` were 0.
+
+**Cause.** `drainRx` used to deliver into `stream.readable` in the middle of the read loop (shared 64-byte buffer). That immediately
+`pump()`s and `write()`s, which can re-enter `drainRx` (another `onReadable`, the 5 ms poll, or `poll()`). The same bytes could then
+be added to both counters, and the buffer could change under `deliver`. `attach()` also did not reset the counters, so a reused port
+kept leftover totals.
+
+**Fix.** `makeRxLoop` (in `rx-drain.js`, used by `serial-io.js`): no nested drain (`diag.rxNested` counts the attempts), each byte is
+added to `rxCallback` or `rxPolled` at the `serial.read`, a staging buffer is delivered only after the loop, and `attach()` zeros the
+counters. At stream end (and `/stop`, uart-test stop) the console prints:
+
+```
+rx check (done): rxCallback=105258 + rxPolled=0 = 105258, rx.total=105258 MATCH nested=0
+onWritable 569 last=64 idle=554 inDrain=12 inWrite=3 inDrainWrite=0 txEmpty=400 txRoom=169 lastTxFifo=0 writesInDrain=120 refusedInDrain=0
+```
+
+`MATCH` means the counters equal the capture. `inDrain` / `inDrainWrite` are `onWritable` callbacks that ran inside a receive drain
+(ack -> pump -> write). `txEmpty` vs `txRoom` is the hardware TX FIFO at the callback (`txRoom` = it fired with bytes still in the FIFO).
+Compare `rxfix=1` and `rxfix=0` (and `driver=idf`) on the same paced duck; the counters should MATCH in every case. `rxfix=0` is still
+available to compare onWritable rates (v85: 15230 vs 569).
 ###  v83: free mode with driver=idf, "output full", and a tio disconnect
 
 `/start?mode=free&driver=idf` used to throw `Exception Error: output full` once the 1024-byte IDF

@@ -41,7 +41,7 @@ import SerialFixed from "serial-fixed";
 import Timer from "timer";
 import UartDiag from "uartdiag";
 import { CELL } from "es6-cb/gcode-ring";
-import { drainRx as drainShared, makeRxGate, makeRxCapture } from "rx-drain";
+import { makeRxGate, makeRxCapture, makeRxLoop, MAX_DRAIN } from "rx-drain";
 
 export function errorText(e) {
   if (e == null) return "";
@@ -77,7 +77,10 @@ export function openSerial(o) {
   const driver = lin ? "pty" : (o.driver || "moddable"), route = o.route || "iomux";
   const callbacks = o.callbacks !== false;
   const diag = { onWritable: 0, lastWritable: 0, writes: 0, refused: 0, writeErrors: 0, lastError: "", loggedError: false,
-    rxCallback: 0, rxPolled: 0, rxLimitHits: 0, callbackErrors: 0, port: portNo, driver, route, uartclk: o.uartclk | 0, txoe: (o.txoe === undefined || o.txoe === null) ? 1 : (o.txoe | 0), clock: null, txOe: null };
+    rxCallback: 0, rxPolled: 0, rxNested: 0, rxLimitHits: 0, callbackErrors: 0,
+    wrInDrain: 0, wrInWrite: 0, wrInDrainWrite: 0, wrIdle: 0, wrTxEmpty: 0, wrTxRoom: 0, wrLastTxFifo: -1,
+    writesInDrain: 0, refusedInDrain: 0,
+    port: portNo, driver, route, uartclk: o.uartclk | 0, txoe: (o.txoe === undefined || o.txoe === null) ? 1 : (o.txoe | 0), clock: null, txOe: null };
   const clockBuf = new Uint8Array(24), txoeBuf = new Uint8Array(16);
   const txoeOn = (o.txoe === undefined || o.txoe === null) ? 1 : (o.txoe | 0);
   function applyClock(pulse) {
@@ -95,6 +98,10 @@ export function openSerial(o) {
   const hwRx = !lin && UartDiag.native && driver !== "idf";
   const getRxInfo = hwRx ? () => UartDiag.rxInfo(portNo) : null;
   const gate = makeRxGate(driver, rxFix, getRxInfo, hwRx ? () => UartDiag.rxCount(portNo) : null);
+  let inDrain = 0, inWrite = 0;
+  const rxCounts = { get callback() { return diag.rxCallback; }, set callback(v) { diag.rxCallback = v; },
+    get polled() { return diag.rxPolled; }, set polled(v) { diag.rxPolled = v; },
+    get nested() { return diag.rxNested; }, set nested(v) { diag.rxNested = v; } };
 
   function tryWrite(view) {
     try {
@@ -103,16 +110,16 @@ export function openSerial(o) {
       // IDF: write returns a byte count (0..wanted). Moddable / pty: write returns
       // undefined after a full send, or throws "output full".
       if (typeof got === "number") {
-        if (got > 0) { diag.writes++; return got > wanted ? wanted : got; }
-        diag.refused++;
+        if (got > 0) { diag.writes++; if (inDrain) diag.writesInDrain++; return got > wanted ? wanted : got; }
+        diag.refused++; if (inDrain) diag.refusedInDrain++;
         known = 0;
         return 0;
       }
-      diag.writes++;
+      diag.writes++; if (inDrain) diag.writesInDrain++;
       return wanted;
     } catch (e) {
       const msg = errorText(e);
-      if (isOutputFull(e)) { diag.refused++; known = 0; return 0; }
+      if (isOutputFull(e)) { diag.refused++; if (inDrain) diag.refusedInDrain++; known = 0; return 0; }
       diag.writeErrors++;
       diag.lastError = msg;
       known = 0;
@@ -128,18 +135,40 @@ export function openSerial(o) {
     if (stream) stream.readable(bytes, n);
     if (onRaw) onRaw(bytes, n);
   }
-  /** read everything the port has (callback path or poll path); returns the byte count */
-  function drainRx() {
-    let total = 0;
+  function noteWritable(count) {
+    known = count;
+    diag.onWritable++;
+    diag.lastWritable = count;
+    const tf = (!lin && UartDiag.native) ? UartDiag.txCount(portNo) : -1;
+    diag.wrLastTxFifo = tf;
+    if (tf === 0) diag.wrTxEmpty++;
+    else if (tf > 0) diag.wrTxRoom++;
+    if (inDrain && inWrite) diag.wrInDrainWrite++;
+    else if (inDrain) diag.wrInDrain++;
+    else if (inWrite) diag.wrInWrite++;
+    else diag.wrIdle++;
+  }
+  const loopOpts = { get serial() { return serial; }, driver, getHwRxCount: gate, buf: rx, max: MAX_DRAIN,
+    info: drainInfo, capture: cap, getRxInfo, counts: rxCounts,
+    deliver: (bytes, n) => { inDrain++; try { deliver(bytes, n); } finally { inDrain--; } } };
+  const rxLoop = makeRxLoop(loopOpts);
+  /** read everything the port has (callback path or poll path); returns the byte count. source: "callback" | "poll" */
+  function drainRx(source) {
     if (lin) {
+      if (rxLoop.busy) { diag.rxNested++; return 0; }
       const ab = serial.read();
-      if (ab) { const u = new Uint8Array(ab); total = u.length; cap.read(u, total, 0, -1, -1); deliver(u, u.length); }
-      return total;
+      if (!ab) return 0;
+      const u = new Uint8Array(ab), n = u.length;
+      cap.read(u, n, 0, -1, -1);
+      if (source === "callback") diag.rxCallback += n; else diag.rxPolled += n;
+      inDrain++;
+      try { deliver(u, n); } finally { inDrain--; }
+      return n;
     }
     drainInfo.limitHits = 0;
-    total = drainShared(serial, { driver, getHwRxCount: gate, buf: rx, deliver, info: drainInfo, capture: cap, getRxInfo });
+    const n = rxLoop.drain(source || "poll");
     diag.rxLimitHits += drainInfo.limitHits;
-    return total;
+    return n;
   }
   function guarded(fn) {            // callbacks must not throw: that aborts XS
     return function (a) {
@@ -155,12 +184,10 @@ export function openSerial(o) {
   const opts = { baud: o.baud, format: "buffer" };
   if (callbacks) {
     opts.onWritable = guarded(function (count) {
-      known = count;
-      diag.onWritable++;
-      diag.lastWritable = count;
+      noteWritable(count);
       if (stream) stream.writable(count);
     });
-    opts.onReadable = guarded(function (count) { diag.rxCallback += drainRx(); });
+    opts.onReadable = guarded(function () { drainRx("callback"); });
   }
   if (lin) opts.device = o.device;
   else { opts.port = portNo; opts.transmit = tx; opts.receive = rxPin; }
@@ -176,7 +203,7 @@ export function openSerial(o) {
   }
   const pollMs = lin ? 0 : (o.rxPollMs ?? 5);
   let pollTimer = null;
-  if (pollMs > 0 || driver === "idf") pollTimer = Timer.repeat(guarded(() => { diag.rxPolled += drainRx(); }), pollMs > 0 ? pollMs : 5);
+  if (pollMs > 0 || driver === "idf") pollTimer = Timer.repeat(guarded(() => { drainRx("poll"); }), pollMs > 0 ? pollMs : 5);
 
   function part(k) {                     // view of length k over the scratch (ESP32) / ArrayBuffer (lin)
     let v = parts[k];
@@ -187,7 +214,7 @@ export function openSerial(o) {
     baud: o.baud, portNo, tx, rx: rxPin, driver, route,
     diag,
     /** read what is in the receive FIFO now (also used when no interrupt callback arrives); returns bytes */
-    poll() { const n = drainRx(); diag.rxPolled += n; return n; },
+    poll() { return drainRx("poll"); },
     loop(on) { if (UartDiag.native && !lin) UartDiag.loop(portNo, !!on); },
     txCount() { return UartDiag.native && !lin ? UartDiag.txCount(portNo) : -1; },
     rxCount() {
@@ -198,7 +225,18 @@ export function openSerial(o) {
     regs(out) { return UartDiag.native && !lin ? UartDiag.regs(portNo, tx, rxPin, out) : false; },
     /** v85: receive capture (first 256 B, last 64 B, per-read facts); reset when a stream attaches or a test starts */
     rxReset() { cap.reset(); },
-    rxSummary(head) { const s = cap.summary(head); s.rxFix = diag.rxFix; s.limitHits = diag.rxLimitHits; return s; },
+    rxSummary(head) {
+      const s = cap.summary(head);
+      s.rxFix = diag.rxFix; s.limitHits = diag.rxLimitHits;
+      s.rxCallback = diag.rxCallback; s.rxPolled = diag.rxPolled; s.rxNested = diag.rxNested;
+      s.sum = diag.rxCallback + diag.rxPolled; s.match = s.sum === s.total;
+      return s;
+    },
+    wrLine() {
+      const d = diag;
+      return `onWritable ${d.onWritable} last=${d.lastWritable} idle=${d.wrIdle} inDrain=${d.wrInDrain} inWrite=${d.wrInWrite} inDrainWrite=${d.wrInDrainWrite}` +
+        ` txEmpty=${d.wrTxEmpty} txRoom=${d.wrTxRoom} lastTxFifo=${d.wrLastTxFifo} writesInDrain=${d.writesInDrain} refusedInDrain=${d.refusedInDrain}`;
+    },
     rxLines(opts) { return cap.lines(driver + (driver === "moddablefix" ? " rxfix=" + rxFix : ""), opts); },
     get rxDumped() { return cap.dumped; },
     set rxDumped(v) { cap.dumped = v; },
@@ -215,6 +253,9 @@ export function openSerial(o) {
       cap.reset();
       diag.onWritable = 0; diag.lastWritable = known; diag.writes = 0; diag.refused = 0; diag.writeErrors = 0;
       diag.lastError = ""; diag.loggedError = false;
+      diag.rxCallback = 0; diag.rxPolled = 0; diag.rxNested = 0; diag.rxLimitHits = 0; diag.callbackErrors = 0;
+      diag.wrInDrain = 0; diag.wrInWrite = 0; diag.wrInDrainWrite = 0; diag.wrIdle = 0; diag.wrTxEmpty = 0; diag.wrTxRoom = 0; diag.wrLastTxFifo = -1;
+      diag.writesInDrain = 0; diag.refusedInDrain = 0;
       if (s && known > 0) s.writable(known);
     },
     write(pos, k) {
@@ -225,7 +266,9 @@ export function openSerial(o) {
         const b = ring.buf;
         for (let i = 0; i < k; i++) v[i] = b[pos + i];
       }
-      const n = tryWrite(v);
+      inWrite++;
+      let n;
+      try { n = tryWrite(v); } finally { inWrite--; }
       if (n > 0) { known -= n; if (known < 0) known = 0; }
       return n;
     },
@@ -239,7 +282,8 @@ export function openSerial(o) {
         v = part(data.length);
         for (let i = 0; i < data.length; i++) v[i] = data[i];
       }
-      return tryWrite(v) === v.byteLength;
+      inWrite++;
+      try { return tryWrite(v) === v.byteLength; } finally { inWrite--; }
     },
     close() {
       stream = null; onRaw = null;

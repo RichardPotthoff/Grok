@@ -56,6 +56,14 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## Diagnostic counters: count each RX byte once; onWritable causes (v86)
+
+- Hardware (v85, paced, `driver=moddablefix`, full duck, checksum 2097e510, 35086 acks): `rx.total` was exactly 3 bytes per ack with both `rxfix=1` and `rxfix=0` (stale=0, ghostBytes=0). The v85 stale-FIFO hypothesis is not confirmed. What was wrong was the diagnostic counters: with `rxfix=1`, `rxCallback+rxPolled` was 134619 against `rx.total` 105258 (overcount 29361); with `rxfix=0` the same counters were about right (105246).
+- Cause (code): `onReadable` / the 5 ms poll / `poll()` each did `rxCallback += drainRx()` or `rxPolled += drainRx()`. `drainRx` delivered into `stream.readable` mid-loop, which immediately `pump()`s and `write()`s, and that can re-enter `drainRx` (a later `onReadable` or `poll`) while the outer call still holds the shared 64-byte RX buffer. A nested return added to one counter, and those same bytes could also sit in the outer return (or a second caller). `attach()` also forgot to reset `rxCallback` / `rxPolled`, so a reused port (same `openPortFor` key) would carry leftover counts into the next stream. Host test (`host/test-rx-counters.js`) reproduces the nested path: without a guard the shared buffer is overwritten mid-deliver; with `makeRxLoop` the bytes are counted once, `nested` is incremented, and deliver gets a stable copy.
+- Fix: `makeRxLoop` in `rx-drain.js` — refuse to nest (`rxNested++`, return 0), attribute each byte to "callback" or "poll" at the `serial.read` itself, copy into a staging buffer, and only then call deliver. `attach()` zeros the RX and onWritable counters. Stream done / `/stop` / uart-test stop print `rx check (...): rxCallback=A + rxPolled=B = S, rx.total=T MATCH|MISMATCH delta=… nested=N` and a compact `onWritable` line (`idle` / `inDrain` / `inWrite` / `inDrainWrite`, `txEmpty` vs `txRoom`, `writesInDrain`).
+- Default driver is still `moddable`. The upstream receive-FIFO patch is dropped from the issue text (not reproduced on hardware); the patch to submit is `moddable-serial-idf61-tx-only.patch`.
+- SW `cutter-offline-v86-20261206`.
+
 ## Moddable RX path: phantom bytes with driver=moddablefix; receive capture, /rxtest, fix (v85)
 
 - Hardware (v84): `driver=moddablefix` TX is right (free run, full duck, checksum 2097e510). Paced run: acks and checksum correct, but `rxCallback + rxPolled` counted 2328 bytes for 59 `ok\n` lines (177 bytes); `driver=idf` counts exactly 3 bytes per ack.

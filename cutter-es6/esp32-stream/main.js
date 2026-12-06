@@ -148,13 +148,21 @@ function closePort() {
   stopUartTest();
   if (port) { try { port.close(); } catch (e) { log("port close: " + e); } port = null; portKey = ""; }
 }
-/** v85: the receive capture on the console (once per capture): totals, hex + ascii of the first bytes, per-read facts */
+/** v85/v86: receive capture plus the consistency check (rxCallback + rxPolled must equal rx.total) and onWritable causes */
 function dumpRx(why) {
   try {
-    if (!port || port.rxDumped || !(port.rxTotal > 0)) return;
+    if (!port || port.rxDumped) return;
+    const s = port.rxSummary(48), d = port.diag, sum = (d.rxCallback || 0) + (d.rxPolled || 0), total = s.total || 0;
+    if (!(total > 0 || sum > 0 || d.rxNested || d.onWritable)) return;
     port.rxDumped = true;
-    log(`rx dump (${why}):`);
-    for (const l of port.rxLines()) log(l);
+    const match = sum === total ? "MATCH" : "MISMATCH";
+    log(`rx check (${why}): rxCallback=${d.rxCallback} + rxPolled=${d.rxPolled} = ${sum}, rx.total=${total} ${match}` +
+      (sum === total ? "" : " delta=" + (sum - total)) + ` nested=${d.rxNested || 0}`);
+    if (port.wrLine) log(port.wrLine());
+    if (total > 0) {
+      log(`rx dump (${why}):`);
+      for (const l of port.rxLines()) log(l);
+    }
   } catch (e) { log("rx dump: " + e); }
 }
 /** the UART the stream / uart test use: config defaults, overridden by ?port=&driver=&route= */

@@ -11,12 +11,16 @@
  * The Moddable serial path reads the hardware FIFO directly; for that driver we still
  * trust only rxfifo_cnt (v79 read garbage when the RX pointers were stale; that was the UART1 alias, see v84).
  *
- * v85: on the classic ESP32 rxfifo_cnt is "not credible" after reads through the APB FIFO address (uart_ll.h), and IDF's
- * uart_ll_get_rxfifo_len() calls a FIFO with equal read / write pointers FULL (128) whenever that counter is non-zero.
- * A drain loop that re-checks rxfifo_cnt after every read (this file) can therefore keep "reading" stale FIFO memory
- * (hardware result v84: ~36 phantom bytes per 3-byte "ok\n" with driver=moddablefix). Drivers other than "moddable" use the
- * pointer based count (rxAvailFixed) as the gate, and every read is recorded in an RxCapture for the console / status.
+ * v85 added a pointer-based gate and an RxCapture. Hardware (full duck, driver=moddablefix) did not confirm the
+ * stale-counter hypothesis: rx.total was exactly 3 bytes per "ok\n" with both rxfix=0 and rxfix=1, stale=0, ghostBytes=0.
+ * The v84 "2328 bytes for 59 acks" figure and a v85 overcount (rxCallback+rxPolled=134619 vs rx.total=105258, rxfix=1 only)
+ * were the diagnostic counters, not extra FIFO reads.
+ *
+ * v86: drainRx can copy into o.stage and defer deliver until the loop finishes, so a shared 64-byte buf cannot be
+ * overwritten mid-deliver. makeRxLoop() is the serial-io path: it refuses to nest (counts o.counts.nested), attributes
+ * each byte to "callback" or "poll" at the read itself, and only then calls deliver (which may pump / write / onWritable).
  */
+
 export const MAX_DRAIN = 512;
 
 /**
@@ -43,6 +47,7 @@ export function drainRx(serial, o) {
   const getHw = o.getHwRxCount, deliver = o.deliver;
   const info = o.info || {};
   const cap = o.capture || null, getInfo = o.getRxInfo || null;
+  const stage = o.stage || null;          // if set, copy each read here and do not deliver until the loop ends
   let total = 0;
   for (;;) {
     const hw = getHw ? getHw() : -1;
@@ -53,11 +58,42 @@ export function drainRx(serial, o) {
     const n = serial.read(view);
     if (cap) cap.read(buf, n, view.length, i0, getInfo ? getInfo() : -1);
     if (!(n > 0)) break;
-    total += n;
-    if (deliver) deliver(buf, n);
-    if (total >= max) { info.limitHits = (info.limitHits || 0) + 1; break; }
+    let k = n;
+    if (stage) {
+      if (total + k > stage.length) k = stage.length - total;
+      for (let i = 0; i < k; i++) stage[total + i] = buf[i];
+    } else if (deliver) deliver(buf, k);
+    total += k;
+    if (total >= max || (stage && total >= stage.length)) { info.limitHits = (info.limitHits || 0) + 1; break; }
   }
+  if (stage && deliver && total > 0) deliver(stage, total);
   return total;
+}
+
+/**
+ * v86: one non-reentrant drain used by serial-io. Bytes are attributed to "callback" or "poll" at the read,
+ * then deliver runs (may write / ack / onWritable) with the drain still marked busy so a nested call is
+ * counted in counts.nested and reads nothing. o.serial / o.deliver may be filled in after construction.
+ */
+export function makeRxLoop(o) {
+  const counts = o.counts;
+  const stage = o.stage || new Uint8Array(o.max || MAX_DRAIN);
+  let busy = 0;
+  function drain(source) {
+    if (busy) { if (counts) counts.nested++; return 0; }
+    busy = 1;
+    try {
+      const n = drainRx(o.serial, { driver: o.driver, getHwRxCount: o.getHwRxCount, buf: o.buf, max: o.max || MAX_DRAIN,
+        info: o.info, capture: o.capture, getRxInfo: o.getRxInfo, stage, deliver: null });
+      if (counts) {
+        if (source === "callback") counts.callback += n;
+        else counts.polled += n;
+      }
+      if (n > 0 && o.deliver) o.deliver(stage, n);
+      return n;
+    } finally { busy = 0; }
+  }
+  return { drain, counts, get busy() { return busy; } };
 }
 
 
