@@ -5,7 +5,10 @@
  * (uartDriver=idf, uartRoute=matrix) or the extra fields of /status ask for it.
  */
 export default class UartDiag {
-  /** fill out (Uint32Array, >= 20 entries) with UART<port> and pin registers; see REG in diag-tests.js */
+  /**
+   * fill out with UART<port> and pin registers as 20 little-endian 32-bit words (out is a Uint8Array of at least
+   * 80 bytes: xsmc rejects Uint32Array); diag-tests.js reads it through a Uint32Array over the same buffer.
+   */
   static regs(port, tx, rx, out) @ "xs_uartdiag_regs";
   /** bytes in the UART transmit / receive FIFO (hardware counters) */
   static txCount(port) @ "xs_uartdiag_txcount";
@@ -14,8 +17,12 @@ export default class UartDiag {
   static loop(port, on) @ "xs_uartdiag_loop";
   /** 0 = ESP-IDF default (IO_MUX direct when the pin is the default one), 1 = force the GPIO matrix, 2 = redo uart_set_pin */
   static route(port, tx, rx, mode) @ "xs_uartdiag_route";
-  /** busy-poll for usec microseconds (max 50000) counting edges: out[0] = UART TXD signal, out[1] = TX pad level, out[2] = UART RXD signal, out[3] = samples */
+  /** busy-poll for usec microseconds (max 50000) counting edges; out = Uint8Array(16): words TXD signal, TX pad, RXD signal, samples */
   static edges(port, tx, usec, out) @ "xs_uartdiag_edges";
+  /** enable the UART bus + FIFO memory clock and release reset (pulse = 1 also pulses the reset); out = Uint8Array(24): clk_en, rst_en, mem_conf before, then after */
+  static clock(port, pulse, out) @ "xs_uartdiag_clock";
+  /** write count x 0x55 into the TX FIFO by AHB (mode 0) or APB (mode 1) address and watch STATUS for usec; out = Uint8Array(24) */
+  static poke(port, mode, count, usec, out) @ "xs_uartdiag_poke";
   /** ESP-IDF uart driver (ring buffers + its own ISR) instead of the Moddable Serial; returns 0 or an esp_err_t */
   static idfOpen(port, tx, rx, baud) @ "xs_uartdiag_idf_open";
   /** returns bytes accepted: buffer.byteLength, or 0 when it does not fit (the caller treats that as "output full") */

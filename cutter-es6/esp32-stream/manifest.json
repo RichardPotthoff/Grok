@@ -9,6 +9,7 @@
 		"uartPort": "2",
 		"uartDriver": "moddable",
 		"uartRoute": "iomux",
+		"uartClk": "0",
 		"baud": "115200",
 		"inflight": "4",
 		"autostart": "",

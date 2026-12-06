@@ -277,8 +277,9 @@ The progress line should show `writes` and `lines` increasing, and the checksum 
 
 - Confirmed (source): `xs_serial_write` refuses (`"output full"`) when the request is larger than the free
   TX FIFO space (`128 - txfifo_cnt`). 29 lines of about 14 bytes (about 400 bytes) were accepted with no
-  refusal at 14 B/s, so the hardware FIFO counter went down: the UART2 transmitter is clocked and shifting
-  (inferred from the counter; the registers were not read).
+  refusal. v78 first read this as "the FIFO drained, so the transmitter runs". **That was wrong**: the v78
+  fifo probe (below) showed the counter at 0 right after bytes were accepted, i.e. the writes never reached
+  a FIFO that counts them.
 - Confirmed (source): `uart_param_config()` in IDF 6.1 enables the UART2 bus clock and resets it, so a gated
   UART clock is unlikely. The TX pin is connected by `uart_set_pin()`: for UART2 and GPIO17 / GPIO16 that is
   the direct IO_MUX connection, otherwise the GPIO matrix.
@@ -311,7 +312,7 @@ do not fit, reads are polled. `route=matrix` forces the GPIO matrix (pad functio
 `gpio_matrix_output`, RX through `gpio_matrix_input`) after the port is open. None of these is the default.
 Receive polling (every 5 ms) is now always on, so paced mode no longer depends on the UART interrupt.
 
-**Test sequence (do them in order; each result tells you what to do next)**
+**Test sequence for v78 (superseded by the v79 order at the end of this file, which also needs `&boot=<bootId>` on the URLs)**
 
 1. Flash v78 (build, deploy). Open `http://<IP>/`. Leave the FTDI connected for now.
 2. **fifo probe 9600** (page button, or `/fifoprobe?baud=9600`). Expect `accepted 128`, `drainedAtMs` about
@@ -354,3 +355,82 @@ logic is unit tested on a simulated UART, but never run on a chip). The register
 (except the loopback bit during `/loopback?internal=1` and `route=matrix`, which reconfigures the two pads).
 Moddable's older `pins/serial` is not in this SDK version (10.1.1), so there is no second Moddable driver to
 fall back on; `driver=idf` is the fallback.
+
+### v78 hardware result and v79 (UART2 clock / reset)
+
+Richard's wiring is verified (`/square` on GPIO17 blinks the FTDI RX LED, `/pinread` on GPIO16 sees edges), so
+the pins and the cable are fine. Two v78 runs went wrong:
+
+1. `/fifoprobe?baud=9600`: `accepted 320 B before "output full" (txFifo 0->0)`, then
+   `XS abort: unhandled exception invalid buffer` and a reset (`rst:0xc SW_CPU_RESET`); the browser retried the
+   GET after the reboot and crashed it again.
+2. `/loopback?internal=1`: no `diag` line, then `# Chunk allocation: failed for 40968 bytes`,
+   `XS abort: memory full`, reset.
+
+What they mean:
+
+- **320 bytes accepted at 9600 baud with the FIFO counter at 0** (it takes 333 ms to send 320 bytes, the loop took
+  microseconds, and `xs_serial_write` refuses only when `txfifo_cnt > 128 - n`): the bytes are not landing in a FIFO
+  that counts them, or the status register is not reading UART2. This also explains the v77 result (29 lines
+  accepted, `onWritable=0` because the TX-empty interrupt never changes state, nothing on the wire). The
+  v77 / v78 text that said "the transmitter drains the FIFO" was a wrong inference.
+- **`invalid buffer`**: my v78 native functions took a `Uint32Array`. `_xsmcGetBuffer` in `xs/sources/xsmc.c`
+  accepts typed arrays only with 1-byte elements (`if (1 != slot->value.typedArray.dispatch->size) goto bail`),
+  so `UartDiag.regs()` / `edges()` threw. In `/fifoprobe` that was in a timer callback (unhandled: XS abort); in
+  `/loopback` it was in the HTTP handler.
+- **memory full**: v78 collected received bytes with `got.push()`. The first read after the throw left an open
+  port with internal loopback and a callback that kept appending; an XS array of 2560 entries is exactly 40,960
+  bytes of chunk heap, the size of the failing request. v79 uses fixed buffers, bounded read loops and counts
+  the overflow instead.
+- **retry loop**: the browser re-sent the GET after the reboot. Diagnostic URLs now need `&boot=<bootId>`; the id is
+  random per boot (shown in `/status`, read by the page), so a retried request from before the reboot is refused.
+
+**What IDF 6.1 says about the UART clock** (read in `components/esp_driver_uart/src/uart.c` and
+`esp_hal_uart/esp32/include/hal/uart_ll.h`):
+
+- At boot, `esp_perip_clk_init()` (`esp_system/port/soc/esp32/clk.c`) clears the bus clock bits and sets the
+  reset bits of UART1 and UART2 (only the console UART, 0, is left alone): `DPORT_PERIP_CLK_EN` bit 23 is 0 and
+  `DPORT_PERIP_RST_EN` bit 23 is 1 for UART2 until something enables it.
+- `uart_param_config()` calls the static `uart_module_enable()` (uart.c 216-290). For a port that is not the
+  console it runs `uart_ll_enable_bus_clock()` (sets `DPORT_UART2_CLK_EN`), clears `mem_conf.mem_pd`, then
+  `uart_ll_reset_register()` (set then clear `DPORT_UART2_RST`), once, guarded by `hw_enabled`. So in the source,
+  Moddable's constructor does enable the UART2 clock and release its reset (without `uart_driver_install`).
+- It does not touch `DPORT_UART_MEM_CLK_EN` (bit 24, the shared FIFO memory) or `DPORT_UART_MEM_RST`; the clock
+  init does not clear them either.
+- `uart_ll_sclk_enable()` is an empty function on the ESP32; the baud clock comes from `uart_hal_set_sclk()`
+  (APB) and `uart_hal_set_baudrate()` inside `uart_param_config`, which returns an error (Moddable then throws
+  `uart failed`) if the baud rate is unachievable.
+
+So the source says the clock should be on; it cannot say whether it is on after Moddable's constructor on this
+chip. v79 reads the real bits (and uses the SMP-safe `DPORT_REG_READ` for them; v78 used a plain read) and lets
+you force them on.
+
+**v79 tools** (new URLs are in the list below; all need `&boot=<bootId>` except `/regs`, which only reads):
+
+| URL | does |
+| --- | --- |
+| `/regs?port=2` | now one line with `clk=on/OFF memclk= reset=`, `clkEn=0x… rstEn=0x…` (DPORT_PERIP_CLK_EN / RST_EN), `status=0x…` (txfifo_cnt is bits 23:16), `clkdiv=0x…`, `conf0=0x…`, and for GPIO17 `txIoMux=0x…` / `txOutSel=0x…`; `baud~` uses APB 80 MHz or 1 MHz REF_TICK as `conf0` bit 27 says |
+| `/fifoprobe?baud=9600` | logs the register line before writing and after; writes 8 bytes, reads the FIFO counter, and if it is 0 pokes 4 bytes by the AHB FIFO address (HAL / Moddable) and by the APB address while watching `txfifo_cnt` and the UART TXD signal for 20 ms each; then keeps writing (no more than 320 bytes). The verdict names: clock bit off, reset asserted, AHB-only failure, transmit-at-once (baud divider), or "writes land nowhere" |
+| `/uartclk?port=2` | sets `DPORT_UART2_CLK_EN`, `DPORT_UART_MEM_CLK_EN`, clears `DPORT_UART2_RST`, `DPORT_UART_MEM_RST`, `mem_pd`; `&pulse=1` also pulses the reset. Returns the register values before / after |
+| `uartclk=1` (or `2` = also pulse the reset first) on `/uarttest`, `/start`, `/loopback`, `/fifoprobe`, the page checkbox, `mcconfig … uartClk=1` | forces those bits on **before and after** Moddable's serial (or the IDF driver) opens the port; not the default |
+
+**Test order for the v79 firmware** (open `http://<IP>/`; the page adds the boot id; with curl, first
+`curl http://<IP>/status` and copy `bootId`, then add `&boot=<id>`; if the board resets, reload the page):
+
+1. **registers** (`/regs?port=2`) first, before anything opens UART2. Send the line. If `clk=OFF` or
+   `reset=ASSERTED` the source's promise is not being kept at this point (it is expected to be OFF before a
+   port is opened, because the clock init turned it off).
+2. **uart test** (9600 or 115200, one run) then **registers** again: does `clkEn` bit 23 (0x800000) come on and
+   `rstEn` bit 23 go off after Moddable opened UART2? If not, that is the bug.
+3. **fifo probe 9600**. Now it cannot crash. Send the whole `diag fifoprobe` lines (they include the `poke` results).
+4. **uartclk** (the button, or `/uartclk?port=2`), then **registers**, then **fifo probe 9600** again: does the
+   FIFO counter now read ~7-8 after the first chunk and drain in ~333 ms?
+5. Tick **uartclk**, **uart test**: the FTDI should now show `uart2 test N`.
+6. If step 5 works: `mcconfig … uartClk=1` makes it permanent for the stream.
+7. If step 4 does not change anything, run **loopback internal**, then tick `driver=idf` in the page and run
+   **fifo probe** and **uart test** again (the IDF driver does its own module enable and ring buffer).
+
+`driver=idf` safety: it opens with `uart_driver_install` (512 B RX, 1 KB TX ring, no event queue), refuses a
+write that does not fit the ring (`output full`), polls reads, closes with `uart_driver_delete`, and every call
+checks the port is open (it throws a JS error instead of touching a missing driver). Errors surface as JSON
+`{"error": …}`, never as an abort.

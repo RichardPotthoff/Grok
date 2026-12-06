@@ -56,6 +56,15 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## UART2 clock hunt, crash fixes, boot-id guard (v79)
+
+- v78 hardware: wiring fine (/square blinks the FTDI LED, /pinread sees edges). /fifoprobe 9600: 320 B accepted, txFifo 0->0, then `XS abort: unhandled exception invalid buffer`; the browser re-sent the GET after the reset and crashed it again. /loopback?internal=1: `Chunk allocation: failed for 40968 bytes`, `XS abort: memory full`.
+- Causes: `_xsmcGetBuffer` accepts only 1-byte-element typed arrays, my native `regs` / `edges` took a Uint32Array; received bytes were pushed into a growing array (2560 entries = 40,960 B chunk) after an exception left a port open.
+- Fixes: native outputs are Uint8Array (words via a Uint32Array view), fixed buffers, bounded read loops (512 B per call), every handler / timer / serial callback in try/catch (errors come back as JSON or end the activity with `{error}`), HTTP `onRoute` in try/catch, diagnostic URLs need `&boot=<bootId>` (random per boot, in /status; stale ids are refused). `/regs` and fifoprobe report CLK_EN / RST_EN bits (SMP-safe DPORT reads), CLKDIV, CONF0, STATUS and the pin-17 IO_MUX / OUT_SEL registers; fifoprobe pokes the FIFO by AHB and APB address when the counter stays 0.
+- Correction: v77 / v78 said "the FIFO drained, the transmitter runs". The counter was 0 because the writes never landed. IDF 6.1 `uart_param_config` does enable the UART2 clock and release reset (uart_module_enable), after `esp_perip_clk_init` turned them off; whether that holds on this chip is what `/regs` now shows.
+- New: `/uartclk[?pulse=1]` and option `uartclk=1|2` (`uartClk` in mcconfig) force the UART bus + FIFO-memory clock on and reset off before and after the port opens. Not the default.
+- SW `cutter-offline-v79-20261205`.
+
 ## UART2 diagnostics: loopback, square wave, FIFO probe, port / driver / route options (v78)
 
 - v77 hardware: `/uarttest` at 115200 logged `written onWritable=0` for 29 lines (no `output full`, so the TX FIFO counter drained), `tio` saw nothing, FTDI RX LED dark. Wiring orange->GPIO16, yellow->GPIO17, black->GND on an ESP-WROOM-32 (D0WDQ6, no PSRAM), IDF 6.1.

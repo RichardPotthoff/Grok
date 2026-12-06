@@ -4,7 +4,7 @@
 // the verdict text must name it.
 //   node host/test-diag.js
 import assert from "node:assert/strict";
-import { makeDiag, decodeRegs, regsLine, verdictLoopback, verdictFifo, intNames } from "../diag-tests.js";
+import { makeDiag, decodeRegs, regsLine, hwSummary, verdictLoopback, verdictFifo, intNames } from "../diag-tests.js";
 
 // ---- virtual clock + timers ----
 function makeClock() {
@@ -66,13 +66,44 @@ function makeEnv(f = {}) {
   }
   Digital.Output = 1; Digital.Input = 2; Digital.InputPullUp = 3; Digital.Rising = 1; Digital.Falling = 2;
   let port = null, opened = 0, closedCount = 0;
+  const words = (out) => new Uint32Array(out.buffer, out.byteOffset, out.byteLength >> 2);
+  const clockBits = f.clockOff ? 0 : (1 << 23) | (1 << 24);
+  const state = { clk: clockBits, rst: f.reset ? 1 << 23 : 0 };
   const UartDiag = {
     native: true,
-    regs(p, tx, rx, out) { out.fill(0); out[0] = (uart.fifo << 16) | (uart.rx.length); out[3] = 2; out[6] = 694; out[7] = (1 << 23) | (1 << 24); out[10] = 4 << 12; out[11] = 4 << 12 | 1 << 9; out[19] = 0x55415254; return true; },
+    calls: { regs: 0, clock: 0, poke: 0 },
+    regs(p, tx, rx, out) {
+      assert.ok(out instanceof Uint8Array, "regs output must be a Uint8Array (xsmc rejects Uint32Array)");
+      assert.ok(out.byteLength >= 80);
+      UartDiag.calls.regs++;
+      if (f.regsThrow) throw new TypeError("invalid buffer");
+      const o = words(out);
+      o.fill(0);
+      o[0] = ((f.zeroFifo ? 0 : uart.fifo) << 16) | (uart.rx.length); o[3] = 2; o[4] = 1 << 27; o[6] = f.badBaud ? 1 : 694; o[7] = state.clk; o[8] = state.rst;
+      o[10] = 4 << 12; o[11] = 4 << 12 | 1 << 9; o[19] = 0x55415254; return true;
+    },
     edges(p, tx, usec, out) {
+      assert.ok(out instanceof Uint8Array && out.byteLength >= 16);
+      if (f.edgesThrow) throw new TypeError("invalid buffer");
+      const o = words(out);
       const act = uart.fifo > 0 && !f.dead;
-      out[0] = act ? 400 : 0; out[1] = act && !f.padBroken ? 400 : 0;
-      out[2] = act && (uart.loopbit || (f.jumper && !f.padBroken)) && !f.noRx ? 400 : 0; out[3] = 5000;
+      o[0] = act ? 400 : 0; o[1] = act && !f.padBroken ? 400 : 0;
+      o[2] = act && (uart.loopbit || (f.jumper && !f.padBroken)) && !f.noRx ? 400 : 0; o[3] = 5000;
+    },
+    clock(p, pulse, out) {
+      assert.ok(out instanceof Uint8Array && out.byteLength >= 24);
+      UartDiag.calls.clock++;
+      const o = words(out);
+      o[0] = state.clk; o[1] = state.rst; o[2] = 0;
+      state.clk |= (1 << 23) | (1 << 24); state.rst = 0;
+      o[3] = state.clk; o[4] = state.rst; o[5] = 0;
+    },
+    poke(p, mode, count, usec, out) {
+      assert.ok(out instanceof Uint8Array && out.byteLength >= 24);
+      UartDiag.calls.poke++;
+      const o = words(out);
+      const lands = f.pokeApbOnly ? mode === 1 : !f.zeroFifo;
+      o[0] = lands ? count : 0; o[1] = lands ? count : 0; o[2] = f.instant ? 30 : 0; o[3] = 0; o[4] = 9000; o[5] = 0;
     },
   };
   const env = {
@@ -81,13 +112,14 @@ function makeEnv(f = {}) {
     busy: () => null,
     openPort(o) {
       if (port) env.closePort();
+      if (o.uartclk > 0) UartDiag.clock(o.port, 0, new Uint8Array(24));
       opened++;
       uart.fifo = 0; uart.rx = []; uart.sent = []; uart.lastT = clock.now(); uart.loopbit = 0;
       const diagc = { rxCallback: 0, rxPolled: 0, onWritable: 0 };
       port = {
         baud: o.baud, portNo: o.port, tx: o.transmit, rx: o.receive, driver: o.driver, route: o.route, diag: diagc, onRaw: null,
         loop(on) { uart.loopbit = on ? 1 : 0; },
-        txCount() { uart.drain(o.baud); return uart.fifo; },
+        txCount() { uart.drain(o.baud); return f.zeroFifo ? 0 : uart.fifo; },
         rxCount() { uart.drain(o.baud); return uart.rx.length; },
         poll() {
           uart.drain(o.baud);
@@ -98,19 +130,21 @@ function makeEnv(f = {}) {
         },
         writeRaw(data) {
           uart.drain(o.baud);
-          if (data.length > 128 - uart.fifo) return false;
+          if (!f.zeroFifo && data.length > 128 - uart.fifo) return false;
+          if (f.zeroFifo) return true;                 // v78 hardware: everything accepted, nothing in the FIFO
           uart.fifo += data.length;
           for (const b of data) uart.sent.push(b);
           return true;
         },
         regs(out) { return UartDiag.regs(o.port, o.transmit, o.receive, out); },
+        diag: diagc,
         close() {},
       };
       return port;
     },
     closePort() { closedCount++; port = null; },
   };
-  return { clock, env, log, digitals, uart, state: () => ({ port, opened, closedCount }) };
+  return { clock, env, log, digitals, uart, UartDiag, state: () => ({ port, opened, closedCount }) };
 }
 
 function run(f, call, q = {}, ms = 5000) {
@@ -205,9 +239,12 @@ function testRegs() {
   const r = d.regs({ port: "2" });
   assert.equal(r.ok, true);
   assert.equal(r.regs.clockEnabled, true);
+  assert.equal(r.regs.hex.clkEn, "0x" + ((1 << 23) | (1 << 24)).toString(16));
   assert.equal(r.regs.txPad.ioMuxFunc, 4);
   assert.equal(r.regs.rxPad.inputEnable, 1);
   assert.equal(r.regs.baudEstimate, Math.round(80000000 / 694));
+  assert.equal(hwSummary(r.regs).clockEnabled, true);
+  assert.ok(/clkEn=0x1800000/.test(regsLine(r.regs)), regsLine(r.regs));
   assert.ok(/uart2 regs: .*intEna=\[TXFIFO_EMPTY\]/.test(regsLine(r.regs)));
   assert.equal(intNames(0), "-");
   assert.equal(intNames(0x4003), "RXFIFO_FULL|TXFIFO_EMPTY|TX_DONE");
@@ -238,5 +275,99 @@ function testVerdicts() {
   console.log("ok verdicts");
 }
 
-testSquare(); testPinread(); testLoopbackGood(); testLoopbackFaults(); testFifoProbe(); testRegs(); testBusyAndStop(); testVerdicts();
+
+// ---- v79: what the v78 hardware run exposed ----
+function testV78HardwareCases() {
+  // accepted everything, FIFO counter 0, UART2 clock bit off
+  let x = run({ zeroFifo: true, clockOff: true }, "fifoprobe", { baud: "9600" }, 4000);
+  let r = x.last.result;
+  assert.equal(r.accepted, 320);
+  assert.equal(r.refused, false);
+  assert.equal(r.txFifoFirstChunk, 0);
+  assert.ok(r.poke && r.poke.ahb && r.poke.apb, "poke ran");
+  assert.equal(r.hwBefore.clockEnabled, false);
+  assert.ok(/bus clock bit is OFF/.test(r.verdict), r.verdict);
+  assert.ok(/uartclk/.test(r.verdict));
+  // clock fine, writes land only by the APB address
+  x = run({ zeroFifo: true, pokeApbOnly: true }, "fifoprobe", { baud: "9600" }, 4000);
+  assert.ok(/APB FIFO address land/.test(x.last.result.verdict), x.last.result.verdict);
+  // transmitted at once (baud divider wrong)
+  x = run({ zeroFifo: true, instant: true, badBaud: true }, "fifoprobe", { baud: "9600" }, 4000);
+  assert.ok(/baud divider is wrong \(baud~80000000/.test(x.last.result.verdict), x.last.result.verdict);
+  // nothing lands anywhere, bits fine
+  x = run({ zeroFifo: true }, "fifoprobe", { baud: "9600" }, 4000);
+  assert.ok(/land nowhere/.test(x.last.result.verdict), x.last.result.verdict);
+  console.log("ok v78 hardware case: fifoprobe verdicts");
+}
+function testNothingThrows() {
+  // native call throws (v78: Uint32Array -> "invalid buffer"): handler returns {error}, port closed, no activity
+  let e = makeEnv({ edgesThrow: true, jumper: true });
+  let d = makeDiag(e.env);
+  let r = d.loopback({ internal: "1" });
+  assert.ok(r.error && /invalid buffer/.test(r.error), JSON.stringify(r));
+  assert.equal(d.active, "");
+  assert.equal(e.clock.pending(), 0);
+  assert.ok(e.state().closedCount >= 1);
+  // regs throw inside fifoprobe (the exact v78 crash site)
+  e = makeEnv({ regsThrow: true });
+  d = makeDiag(e.env);
+  r = d.fifoprobe({ baud: "9600" });
+  assert.ok(r.error && /invalid buffer/.test(r.error), JSON.stringify(r));
+  assert.equal(d.active, "");
+  // a timer body throws: the activity ends with an error result, nothing escapes
+  e = makeEnv({ jumper: true });
+  d = makeDiag(e.env);
+  d.loopback({});
+  e.state().port.poll = () => { throw new Error("boom"); };
+  e.clock.advance(2000);
+  assert.equal(d.active, "");
+  assert.equal(d.status().last.result.error, "boom");
+  assert.equal(e.state().port, null, "port closed after a failed timer");
+  assert.equal(e.clock.pending(), 0);
+  // Digital that throws on write while toggling
+  e = makeEnv();
+  d = makeDiag(e.env);
+  d.square({ pin: "17" });
+  e.digitals[0].write = () => { throw new Error("pin gone"); };
+  e.clock.advance(1000);
+  assert.equal(d.active, "");
+  console.log("ok nothing throws into XS");
+}
+function testBoundedReceive() {
+  const e = makeEnv({ jumper: true });
+  const d = makeDiag(e.env);
+  d.loopback({ internal: "1" });
+  const p = e.state().port;
+  const big = new Uint8Array(64).fill(7);
+  p.poll = function () { for (let i = 0; i < 400; i++) this.onRaw(big, 64); return 25600; };   // an RX FIFO that never empties
+  e.clock.advance(2000);
+  const res = d.status().last.result;
+  assert.equal(res.match, false);
+  assert.ok(res.overflow > 0, "overflow counted instead of growing");
+  assert.ok(res.read <= 256, "stored bytes bounded: " + res.read);
+  console.log("ok bounded receive buffer");
+}
+function testUartClk() {
+  let e = makeEnv({ clockOff: true });
+  let d = makeDiag(e.env);
+  const r = d.uartclk({ port: "2", pulse: "1" });
+  assert.equal(r.ok, true);
+  assert.equal(r.before.clockEnabled, false);
+  assert.equal(r.after.clockEnabled, true);
+  assert.equal(r.clock.rstEnAfter, "0x0");
+  assert.equal(e.UartDiag.calls.clock, 1);
+  // option on a test: uartclk=1 reaches openPort
+  e = makeEnv({ jumper: true });
+  d = makeDiag(e.env);
+  d.loopback({ internal: "1", uartclk: "1" });
+  assert.equal(e.UartDiag.calls.clock, 1);
+  e.clock.advance(2000);
+  assert.equal(d.status().last.uartclk, 1);
+  // stub (no native): clear message
+  e = makeEnv(); e.env.UartDiag = { native: false };
+  assert.ok(makeDiag(e.env).uartclk({}).error);
+  console.log("ok uartclk");
+}
+
+testSquare(); testPinread(); testLoopbackGood(); testLoopbackFaults(); testFifoProbe(); testRegs(); testBusyAndStop(); testVerdicts(); testV78HardwareCases(); testNothingThrows(); testBoundedReceive(); testUartClk();
 console.log("all diag tests passed");

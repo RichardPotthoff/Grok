@@ -17,6 +17,8 @@
 #include "soc/gpio_periph.h"
 #include "soc/io_mux_reg.h"
 #include "soc/dport_reg.h"
+#include "soc/dport_access.h"
+#include <string.h>
 
 #define kRegCount 20
 
@@ -40,14 +42,24 @@ static int getPin(xsMachine *the, int arg)
 	return pin;
 }
 
-static uint32_t *getU32(xsMachine *the, int arg, uint32_t minCount)
+/*
+	Output arrays are Uint8Array (or ArrayBuffer): xsmc's buffer accessors only accept typed arrays with 1-byte
+	elements, a Uint32Array throws "invalid buffer" (v78 crashed on that). 32-bit words are memcpy'd in
+	native byte order (little endian), the JS side reads them through a Uint32Array over the same buffer.
+*/
+static uint8_t *getOut(xsMachine *the, int arg, uint32_t minWords)
 {
 	void *data;
 	xsUnsignedValue byteLength;
 	xsmcGetBufferWritable(xsArg(arg), &data, &byteLength);
-	if ((byteLength / 4) < minCount)
+	if (byteLength < (minWords * 4))
 		xsRangeError("array too small");
 	return data;
+}
+
+static void putWords(uint8_t *out, const uint32_t *words, uint32_t count)
+{
+	memcpy(out, words, count * 4);
 }
 
 /*
@@ -77,7 +89,8 @@ void xs_uartdiag_regs(xsMachine *the)
 	int port = getPort(the, 0);
 	int tx = getPin(the, 1);
 	int rx = getPin(the, 2);
-	uint32_t *o = getU32(the, 3, kRegCount);
+	uint8_t *out = getOut(the, 3, kRegCount);
+	uint32_t o[kRegCount];
 	uint32_t in0 = REG_READ(GPIO_IN_REG), in1 = REG_READ(GPIO_IN1_REG);
 
 	o[0] = REG_READ(UART_STATUS_REG(port));
@@ -87,8 +100,8 @@ void xs_uartdiag_regs(xsMachine *the)
 	o[4] = REG_READ(UART_CONF0_REG(port));
 	o[5] = REG_READ(UART_CONF1_REG(port));
 	o[6] = REG_READ(UART_CLKDIV_REG(port));
-	o[7] = REG_READ(DPORT_PERIP_CLK_EN_REG);
-	o[8] = REG_READ(DPORT_PERIP_RST_EN_REG);
+	o[7] = DPORT_REG_READ(DPORT_PERIP_CLK_EN_REG);		// DPORT registers: SMP-safe read
+	o[8] = DPORT_REG_READ(DPORT_PERIP_RST_EN_REG);
 	o[9] = REG_READ(GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * tx);
 	o[10] = REG_READ(GPIO_PIN_MUX_REG[tx]);
 	o[11] = REG_READ(GPIO_PIN_MUX_REG[rx]);
@@ -98,8 +111,9 @@ void xs_uartdiag_regs(xsMachine *the)
 	o[15] = REG_READ(GPIO_ENABLE_REG);
 	o[16] = REG_READ(GPIO_ENABLE1_REG);
 	o[17] = REG_READ(UART_MEM_CONF_REG(port));
-	o[18] = 0;
+	o[18] = UART_FIFO_AHB_REG(port);		// the address xs_serial_write stores to (for the log)
 	o[19] = 0x55415254;
+	putWords(out, o, kRegCount);
 }
 
 void xs_uartdiag_txcount(xsMachine *the)
@@ -152,7 +166,8 @@ void xs_uartdiag_edges(xsMachine *the)
 	int port = getPort(the, 0);
 	int tx = getPin(the, 1);
 	int usec = xsmcToInteger(xsArg(2));
-	uint32_t *o = getU32(the, 3, 4);
+	uint8_t *out = getOut(the, 3, 4);
+	uint32_t o[4];
 	int64_t end;
 	uint32_t lastTxd, lastPad, lastRxd, edgesTxd = 0, edgesPad = 0, edgesRxd = 0, samples = 0;
 	volatile uint32_t *inReg = (tx < 32) ? (volatile uint32_t *)GPIO_IN_REG : (volatile uint32_t *)GPIO_IN1_REG;
@@ -184,6 +199,82 @@ void xs_uartdiag_edges(xsMachine *the)
 	o[1] = edgesPad;
 	o[2] = edgesRxd;
 	o[3] = samples;
+	putWords(out, o, 4);
+}
+
+/*
+	Enable the UART bus clock and release its reset (and the shared UART FIFO memory clock / reset, and the
+	memory power-down bit), the same bits uart_module_enable() sets in IDF 6.1, but unconditionally.
+	pulse != 0 also pulses the port's reset (registers return to defaults, so only before opening a port).
+	out[0..2] = DPORT_PERIP_CLK_EN, DPORT_PERIP_RST_EN, UART_MEM_CONF before; out[3..5] after.
+*/
+void xs_uartdiag_clock(xsMachine *the)
+{
+	static const uint32_t kClk[3] = { DPORT_UART_CLK_EN, DPORT_UART1_CLK_EN, DPORT_UART2_CLK_EN };
+	static const uint32_t kRst[3] = { DPORT_UART_RST, DPORT_UART1_RST, DPORT_UART2_RST };
+	int port = getPort(the, 0);
+	int pulse = xsmcToInteger(xsArg(1));
+	uint8_t *out = getOut(the, 2, 6);
+	uint32_t o[6];
+
+	o[0] = DPORT_REG_READ(DPORT_PERIP_CLK_EN_REG);
+	o[1] = DPORT_REG_READ(DPORT_PERIP_RST_EN_REG);
+	o[2] = REG_READ(UART_MEM_CONF_REG(port));
+
+	DPORT_SET_PERI_REG_MASK(DPORT_PERIP_CLK_EN_REG, kClk[port] | DPORT_UART_MEM_CLK_EN);
+	if (pulse)
+		DPORT_SET_PERI_REG_MASK(DPORT_PERIP_RST_EN_REG, kRst[port]);
+	DPORT_CLEAR_PERI_REG_MASK(DPORT_PERIP_RST_EN_REG, kRst[port] | DPORT_UART_MEM_RST);
+	REG_CLR_BIT(UART_MEM_CONF_REG(port), 1);		// mem_pd = 0
+
+	o[3] = DPORT_REG_READ(DPORT_PERIP_CLK_EN_REG);
+	o[4] = DPORT_REG_READ(DPORT_PERIP_RST_EN_REG);
+	o[5] = REG_READ(UART_MEM_CONF_REG(port));
+	putWords(out, o, 6);
+}
+
+/*
+	Write `count` bytes of 0x55 straight into the TX FIFO, by the AHB address (mode 0, what the IDF HAL and
+	Moddable use) or the APB address (mode 1), then busy-poll UART_STATUS for usec microseconds.
+	out[0] txfifo_cnt right after the write, out[1] largest txfifo_cnt seen, out[2] edges on the UART TXD
+	signal, out[3] txfifo_cnt at the end, out[4] samples, out[5] rxfifo_cnt at the end.
+*/
+void xs_uartdiag_poke(xsMachine *the)
+{
+	int port = getPort(the, 0);
+	int mode = xsmcToInteger(xsArg(1));
+	int count = xsmcToInteger(xsArg(2));
+	int usec = xsmcToInteger(xsArg(3));
+	uint8_t *out = getOut(the, 4, 6);
+	uint32_t o[6];
+	uint32_t addr = mode ? UART_FIFO_REG(port) : UART_FIFO_AHB_REG(port);
+	uint32_t s, cnt, maxCnt = 0, edges = 0, samples = 0, lastTxd;
+	int64_t end;
+
+	if (count < 0) count = 0;
+	if (count > 64) count = 64;
+	if (usec < 0) usec = 0;
+	if (usec > 50000) usec = 50000;
+
+	for (int i = 0; i < count; i++)
+		WRITE_PERI_REG(addr, 0x55);
+	s = REG_READ(UART_STATUS_REG(port));
+	o[0] = (s >> 16) & 0xFF;
+	lastTxd = s >> 31;
+	end = esp_timer_get_time() + usec;
+	do {
+		s = REG_READ(UART_STATUS_REG(port));
+		cnt = (s >> 16) & 0xFF;
+		if (cnt > maxCnt) maxCnt = cnt;
+		if ((s >> 31) != lastTxd) { edges++; lastTxd = s >> 31; }
+		samples++;
+	} while (esp_timer_get_time() < end);
+	o[1] = maxCnt;
+	o[2] = edges;
+	o[3] = cnt;
+	o[4] = samples;
+	o[5] = s & 0xFF;
+	putWords(out, o, 6);
 }
 
 void xs_uartdiag_idf_open(xsMachine *the)

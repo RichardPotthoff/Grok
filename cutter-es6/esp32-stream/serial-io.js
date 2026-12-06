@@ -20,11 +20,19 @@
  *   driver  "moddable" (default, ECMA-419 serial.c) | "idf" (ESP-IDF uart driver via uartdiag-native.c)
  *   route   "iomux" (default, whatever uart_set_pin chose) | "matrix" (force the GPIO matrix after open)
  *   callbacks false = no onWritable / onReadable at all (no interrupt involved; polling only)
+ *   uartclk 0 (default) | 1 = also force the UART bus + FIFO-memory clock on and the reset off, before and
+ *           after the port is opened | 2 = as 1 and pulse the port's reset before opening (v79 test of
+ *           "UART2 is gated / in reset after Moddable's constructor"; UartDiag.clock)
+ *
+ * Every read loop is bounded (MAX_DRAIN bytes per call) and every callback / timer body is wrapped in
+ * try/catch: an exception in a timer or serial callback aborts XS and resets the board (v78 did).
  */
 import Serial from "embedded:io/serial";
 import Timer from "timer";
 import UartDiag from "uartdiag";
 import { CELL } from "es6-cb/gcode-ring";
+
+const MAX_DRAIN = 512;      // bytes one drainRx() call may take; a FIFO that never reads empty cannot spin forever
 
 export function errorText(e) {
   if (e == null) return "";
@@ -48,7 +56,7 @@ function idfSerial(port, tx, rx, baud) {
 }
 
 /**
- * @param {{baud: number, device?: string, port?: number, transmit?: number, receive?: number, driver?: string, route?: string, callbacks?: boolean, rxPollMs?: number}} o
+ * @param {{baud: number, device?: string, port?: number, transmit?: number, receive?: number, driver?: string, route?: string, callbacks?: boolean, rxPollMs?: number, uartclk?: number}} o
  * @returns {{attach(ring, stream): void, write(pos, k): boolean, writeRaw(data): boolean, close(): void, baud: number, diag: object}}
  */
 export function openSerial(o) {
@@ -60,7 +68,14 @@ export function openSerial(o) {
   const driver = lin ? "pty" : (o.driver || "moddable"), route = o.route || "iomux";
   const callbacks = o.callbacks !== false;
   const diag = { onWritable: 0, lastWritable: 0, writes: 0, refused: 0, writeErrors: 0, lastError: "", loggedError: false,
-    rxCallback: 0, rxPolled: 0, port: portNo, driver, route };
+    rxCallback: 0, rxPolled: 0, rxLimitHits: 0, callbackErrors: 0, port: portNo, driver, route, uartclk: o.uartclk | 0, clock: null };
+  const clockBuf = new Uint8Array(24);
+  function applyClock(pulse) {
+    if (!(o.uartclk > 0) || lin || !UartDiag.native) return;
+    UartDiag.clock(portNo, pulse ? 1 : 0, clockBuf);
+    const w = new Uint32Array(clockBuf.buffer);
+    diag.clock = { clkEnBefore: w[0], rstEnBefore: w[1], memConfBefore: w[2], clkEnAfter: w[3], rstEnAfter: w[4], memConfAfter: w[5] };
+  }
   const report = (s) => { try { trace(s + "\n"); } catch (e) {} };
 
   function tryWrite(view) {
@@ -99,27 +114,40 @@ export function openSerial(o) {
       if (!(n > 0)) break;
       total += n;
       deliver(rx, n);
+      if (total >= MAX_DRAIN) { diag.rxLimitHits++; break; }
     }
     return total;
+  }
+  function guarded(fn) {            // callbacks must not throw: that aborts XS
+    return function (a) {
+      try { return fn.call(this, a); }
+      catch (e) {
+        diag.callbackErrors++;
+        diag.lastError = errorText(e);
+        if (!diag.loggedError) { diag.loggedError = true; report("serial callback error: " + diag.lastError); }
+      }
+    };
   }
 
   const opts = { baud: o.baud, format: "buffer" };
   if (callbacks) {
-    opts.onWritable = function (count) {
+    opts.onWritable = guarded(function (count) {
       known = count;
       diag.onWritable++;
       diag.lastWritable = count;
       if (stream) stream.writable(count);
-    };
-    opts.onReadable = function (count) { diag.rxCallback += drainRx(); };
+    });
+    opts.onReadable = guarded(function (count) { diag.rxCallback += drainRx(); });
   }
   if (lin) opts.device = o.device;
   else { opts.port = portNo; opts.transmit = tx; opts.receive = rxPin; }
+  if (o.uartclk > 0 && !lin && UartDiag.native) applyClock(o.uartclk > 1);
   const serial = driver === "idf" ? idfSerial(portNo, tx, rxPin, o.baud) : new Serial(opts);
+  if (o.uartclk > 0 && !lin && UartDiag.native) applyClock(false);
   if (!lin && route === "matrix") UartDiag.route(portNo, tx, rxPin, 1);
   const pollMs = lin ? 0 : (o.rxPollMs ?? 5);
   let pollTimer = null;
-  if (pollMs > 0 || driver === "idf") pollTimer = Timer.repeat(() => { diag.rxPolled += drainRx(); }, pollMs > 0 ? pollMs : 5);
+  if (pollMs > 0 || driver === "idf") pollTimer = Timer.repeat(guarded(() => { diag.rxPolled += drainRx(); }), pollMs > 0 ? pollMs : 5);
 
   function part(k) {                     // view of length k over the scratch (ESP32) / ArrayBuffer (lin)
     let v = parts[k];

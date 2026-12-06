@@ -573,3 +573,21 @@ baud), internal loopback (UART core), external loopback with edge counts on the 
 signal (pin routing), a GPIO square wave on the pin (cable / board / FTDI LED), and register dumps. Options for
 UART number, the ESP-IDF driver and forced GPIO-matrix routing are in place, none is the default until a test
 shows which one fixes it.
+
+### 10.8 v78 on hardware: writes that never land (v79)
+
+The pins and cable are fine (a GPIO17 square wave blinks the FTDI LED; GPIO16 sees edges), so section 10.7's
+"the FIFO drained" reading was wrong. `/fifoprobe?baud=9600` accepted 320 bytes with `txfifo_cnt` 0 before and
+after: at 9600 baud 320 bytes need 333 ms and the loop took microseconds, so the bytes were not counted by any FIFO.
+`xs_serial_write` refuses only when `txfifo_cnt > 128 - n`, which is why neither v77 (29 lines) nor v78 ever saw
+`output full`, and why `onWritable` never came (the TX-empty state never changes).
+
+IDF 6.1 reads: `esp_perip_clk_init` turns the UART1 / UART2 bus clocks off and asserts their resets at boot;
+`uart_param_config` -> `uart_module_enable` turns the clock on, clears `mem_pd` and pulses the reset once;
+`uart_ll_sclk_enable` is empty on the ESP32; the shared UART FIFO memory clock (bit 24) is not touched by either.
+So the source says the clock should be on; v79 reads the bits (CLK_EN bit 23, RST_EN bit 23, bit 24) and
+offers `/uartclk` and `uartclk=1` to force them. The v78 crashes were mine: xsmc accepts only 1-byte typed arrays
+for native buffers (Uint32Array -> `invalid buffer`), and a per-byte `Array.push` on a stuck read loop reached the
+40,960-byte chunk limit. v79 uses Uint8Array outputs, fixed buffers, bounded loops, try/catch around every entry,
+and a boot id so a browser retry after a reset cannot crash the board again.
+

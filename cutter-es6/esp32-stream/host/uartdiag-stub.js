@@ -6,6 +6,8 @@ export default class UartDiag {
   static loop() {}
   static route() {}
   static edges() {}
+  static clock() {}
+  static poke() {}
   static idfOpen() { return -1; }
   static idfWrite() { return 0; }
   static idfRead() { return 0; }

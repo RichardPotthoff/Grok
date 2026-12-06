@@ -77,7 +77,11 @@ const cfg = {
   httpPort: num(config.httpPort, 80), device: config.serialDevice || "",
   tx: num(config.txPin, 17), rx: num(config.rxPin, 16),
   uartPort: num(config.uartPort, 2), uartDriver: config.uartDriver || "moddable", uartRoute: config.uartRoute || "iomux",
+  uartClk: num(config.uartClk, 0),
 };
+// Changes on every boot. Diagnostic URLs must carry &boot=<this id> (the page reads it from /status): a browser
+// that retries a GET after the board crashed and rebooted sends the old id and is refused instead of crashing it again.
+const bootId = Math.floor(Math.random() * 0xffffff).toString(16) + (Time.ticks & 0xfff).toString(16);
 
 // ---- 1. job ----
 let job, printer, st;
@@ -141,7 +145,8 @@ function closePort() {
 function uartOpts(baud, q) {
   q = q || {};
   const p = num(q.port, cfg.uartPort);
-  return { baud, port: p, transmit: num(q.tx, cfg.tx), receive: num(q.rx, cfg.rx), driver: q.driver || cfg.uartDriver, route: q.route || cfg.uartRoute };
+  return { baud, port: p, transmit: num(q.tx, cfg.tx), receive: num(q.rx, cfg.rx), driver: q.driver || cfg.uartDriver, route: q.route || cfg.uartRoute,
+    uartclk: num(q.uartclk, cfg.uartClk) };
 }
 function startStream(mode, baud, inflight, q) {
   if (stream && stream.state === RUNNING) return { error: "running" };
@@ -170,13 +175,13 @@ function status() {
   const s = stream ? stream.stats() : { state: "idle" };
   const d = port ? port.diag : {};
   const h = sampleHeap();
-  return { ...s, baud: port ? port.baud : cfg.baud, maxLoopGapMs: beat.maxGap,
+  return { bootId, ...s, baud: port ? port.baud : cfg.baud, maxLoopGapMs: beat.maxGap,
     gcDuringStream: startHeap ? gcState.total - startHeap.gcAcc : undefined,
     onWritable: s.onWritable, lastWritable: s.lastWritable,
     writes: s.writes, refused: s.refused, acks: s.acks,
     writeErrors: d.writeErrors || 0, lastWriteError: d.lastError || "",
     uart: { ...d, txFifo: port ? port.txCount() : -1, rxFifo: port ? port.rxCount() : -1 },
-    uartCfg: { port: cfg.uartPort, tx: cfg.tx, rx: cfg.rx, driver: cfg.uartDriver, route: cfg.uartRoute, native: !!UartDiag.native },
+    uartCfg: { port: cfg.uartPort, tx: cfg.tx, rx: cfg.rx, driver: cfg.uartDriver, route: cfg.uartRoute, uartClk: cfg.uartClk, native: !!UartDiag.native },
     uartTest: uartTestInfo(), diag: diag.status(),
     heap: h, peak: { chunk: peak.chunk, slot: peak.slot, minFree: peak.minFree === Infinity ? -1 : peak.minFree },
     wifi: wifiInfo, tests: results };
@@ -240,7 +245,7 @@ function startUartTest(baud, q) {
 const Digital = (typeof device !== "undefined" && device.io && device.io.Digital) || null;
 const diag = makeDiag({
   Timer, now: ms, log, Digital, UartDiag,
-  defaults: { baud: cfg.baud, port: cfg.uartPort, tx: cfg.tx, rx: cfg.rx, driver: cfg.uartDriver, route: cfg.uartRoute },
+  defaults: { baud: cfg.baud, port: cfg.uartPort, tx: cfg.tx, rx: cfg.rx, driver: cfg.uartDriver, route: cfg.uartRoute, uartclk: cfg.uartClk },
   busy: () => (stream && stream.state === RUNNING ? "stream running; /stop first" : null),
   openPort: (o) => { stopUartTest(); return openPortFor(o); },
   closePort,
@@ -251,16 +256,19 @@ const PAGE = `<!doctype html><meta name=viewport content="width=device-width,ini
 <style>body{font:15px -apple-system,sans-serif;margin:1em}pre{background:#eee;padding:.6em;white-space:pre-wrap}button{font-size:1em;margin:.2em}fieldset{margin:.4em 0;padding:.2em .5em}</style>
 <h3>esp32-stream</h3><div><button onclick="go('/start?mode=paced')">start paced</button><button onclick="go('/start?mode=free')">start free</button><button onclick="go('/uarttest')">uart test</button><button onclick="go('/stop')">stop</button>
 <select id=b><option>115200<option>230400<option>460800<option>921600<option>9600</select>
-uart<select id=p><option>2<option>1</select><select id=d><option>moddable<option>idf</select><select id=r><option>iomux<option>matrix</select></div>
+uart<select id=p><option>2<option>1</select><select id=d><option>moddable<option>idf</select><select id=r><option>iomux<option>matrix</select>
+<label><input type=checkbox id=c>uartclk</label></div>
 <fieldset><legend>pin / UART diagnostics (stop the stream first)</legend>
 <button onclick="go('/square?pin=17&hz=2')">square 17 @2Hz</button><button onclick="go('/square?pin=17&burst=1')">square 17 burst</button><button onclick="go('/square?pin=16&hz=2')">square 16 @2Hz</button><button onclick="go('/pinread?pin=16')">read pin 16</button><button onclick="go('/pinread?pin=17')">read pin 17</button><br>
-<button onclick="go('/loopback?internal=1')">loopback internal</button><button onclick="go('/loopback')">loopback 16-17 jumper</button><button onclick="go('/fifoprobe?baud=9600')">fifo probe 9600</button><button onclick="go('/regs')">registers</button></fieldset>
+<button onclick="go('/loopback?internal=1')">loopback internal</button><button onclick="go('/loopback')">loopback 16-17 jumper</button><button onclick="go('/fifoprobe?baud=9600')">fifo probe 9600</button><button onclick="go('/regs')">registers</button><button onclick="go('/uartclk')">uartclk (clock on, reset off)</button></fieldset>
 <pre id=s>…</pre>
-<script>function go(u){const o=u.split('?')[0],sep=()=>u.indexOf('?')>=0?'&':'?';
+<script>let bid='';function go(u){const o=u.split('?')[0],sep=()=>u.indexOf('?')>=0?'&':'?';
 if(['/start','/uarttest','/loopback'].indexOf(o)>=0)u+=sep()+'baud='+b.value;
-if(['/start','/uarttest','/loopback','/fifoprobe','/regs'].indexOf(o)>=0)u+=sep()+'port='+p.value+'&driver='+d.value+'&route='+r.value;
-fetch(u).then(r=>r.json()).then(show)}
-function show(j){s.textContent=JSON.stringify(j,null,1)}setInterval(()=>fetch('/status').then(r=>r.json()).then(show).catch(()=>{}),1000)</script>`;
+if(['/start','/uarttest','/loopback','/fifoprobe','/regs','/uartclk'].indexOf(o)>=0)u+=sep()+'port='+p.value+'&driver='+d.value+'&route='+r.value;
+if(['/start','/uarttest','/loopback','/fifoprobe'].indexOf(o)>=0&&c.checked)u+=sep()+'uartclk=1';
+if(['/square','/pinread','/loopback','/fifoprobe','/uartclk'].indexOf(o)>=0){if(!bid){s.textContent='waiting for /status (boot id)';return}u+=sep()+'boot='+bid}
+fetch(u).then(r=>r.json()).then(show).catch(e=>{s.textContent='request failed: '+e})}
+function show(j){const t=j&&(j.bootId||(j.status&&j.status.bootId));if(t)bid=t;s.textContent=JSON.stringify(j,null,1)}setInterval(()=>fetch('/status').then(r=>r.json()).then(show).catch(()=>{}),1000)</script>`;
 function route(contentType, text) {
   const data = ArrayBuffer.fromString(text);
   return {
@@ -286,30 +294,39 @@ function startHttp() {
       port: cfg.httpPort,
       onRoute(request) {
         if (request.method !== "GET") return;
-        const p = request.path;
-        if (p === "/") return route("text/html", PAGE);
-        if (p === "/status") return json(status());
-        if (p === "/stop") { if (stream) stream.stop(); stopUartTest(); diag.stop(); return json(status()); }
-        if (p === "/start") {
-          const q = query(request.query);
-          const mode = q.mode === "free" ? "free" : "paced";
-          const r = startStream(mode, num(q.baud, cfg.baud), num(q.n, cfg.inflight), q);
-          return json({ ...r, ...status() });
-        }
-        if (p === "/uarttest") {
-          const q = query(request.query);
-          const r = startUartTest(num(q.baud, cfg.baud), q);
-          return json({ ...r, ...status() });
-        }
-        if (p === "/square" || p === "/pinread" || p === "/loopback" || p === "/fifoprobe" || p === "/regs") {
-          const q = query(request.query);
-          const r = p === "/regs" ? diag.regs(q) : diag[p.slice(1)](q);
-          return json({ ...r, status: status() });
-        }
+        try { return handleRoute(request); }
+        catch (e) { log(`http ${request.path}: ${e}`); return json({ error: String(e && e.message ? e.message : e) }); }
       },
     });
-    log(`http: listening on port ${cfg.httpPort}`);
+    log(`http: listening on port ${cfg.httpPort}, bootId ${bootId}`);
   } catch (e) { log(`http: ${e}`); }
+}
+const GUARDED = { "/square": 1, "/pinread": 1, "/loopback": 1, "/fifoprobe": 1, "/uartclk": 1 };
+function handleRoute(request) {
+  const p = request.path;
+  if (GUARDED[p]) {
+    const q = query(request.query);
+    if (q.boot !== bootId) return json({ error: "stale or missing boot id: reload the page, or add &boot=" + bootId + " (also in /status)", bootId });
+  }
+  if (p === "/") return route("text/html", PAGE);
+  if (p === "/status") return json(status());
+  if (p === "/stop") { if (stream) stream.stop(); stopUartTest(); diag.stop(); return json(status()); }
+  if (p === "/start") {
+    const q = query(request.query);
+    const mode = q.mode === "free" ? "free" : "paced";
+    const r = startStream(mode, num(q.baud, cfg.baud), num(q.n, cfg.inflight), q);
+    return json({ ...r, ...status() });
+  }
+  if (p === "/uarttest") {
+    const q = query(request.query);
+    const r = startUartTest(num(q.baud, cfg.baud), q);
+    return json({ ...r, ...status() });
+  }
+  if (p === "/square" || p === "/pinread" || p === "/loopback" || p === "/fifoprobe" || p === "/regs" || p === "/uartclk") {
+    const q = query(request.query);
+    const r = diag[p.slice(1)](q);
+    return json({ ...r, status: status() });
+  }
 }
 
 // ---- 3. Wi-Fi (retry, scan on first failure, do not block boot forever) ----

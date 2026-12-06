@@ -1,5 +1,5 @@
 /*
- * Hardware diagnostics for "the FTDI sees nothing" (v78). Pure logic with injected dependencies (Timer,
+ * Hardware diagnostics for "the FTDI sees nothing" (v78, hardened in v79). Pure logic with injected dependencies (Timer,
  * Digital, a serial port factory, UartDiag), so it also runs under Node (host/test-diag.js).
  *
  *   square    /square?pin=17&hz=2[&burst=1]        toggle a pin through io/digital (UART closed first)
@@ -7,7 +7,13 @@
  *   loopback  /loopback?baud=115200&port=2[&internal=1][&n=64][&driver=idf][&route=matrix]
  *   fifoprobe /fifoprobe?baud=9600&port=2          fill the TX FIFO, watch it drain (baud accuracy)
  *   regs      /regs?port=2&tx=17&rx=16             decoded UART + pin registers
+ *   uartclk   /uartclk?port=2[&pulse=1]            force the UART bus clock on / reset off (before: after: values)
  * Results go to the console (one line each) and to /status under "diag".
+ *
+ * v79: nothing here may throw into XS (an unhandled exception in a timer or HTTP callback aborts the board
+ * and resets it): every handler and every timer body is wrapped in try/catch; native output buffers are
+ * Uint8Array (xsmc rejects Uint32Array: "invalid buffer"); buffers are allocated once, none grows with the
+ * number of received bytes (v78's per-byte array push could request 40 KB of chunk heap).
  */
 
 const INT_BITS = ["RXFIFO_FULL", "TXFIFO_EMPTY", "PARITY_ERR", "FRM_ERR", "RXFIFO_OVF", "DSR_CHG", "CTS_CHG", "BRK_DET",
@@ -22,6 +28,7 @@ const hex = (v) => "0x" + (v >>> 0).toString(16);
 export function decodeRegs(a, port, apb = 80000000) {
   const div = (a[6] & 0xfffff) + ((a[6] >>> 20) & 0xf) / 16;
   const cb = 1 << CLK_BIT[port];
+  const src = (a[4] >>> 27) & 1 ? apb : 1000000;      // tick_ref_always_on = 1: APB, 0: 1 MHz REF_TICK
   return {
     port,
     txFifo: (a[0] >>> 16) & 0xff, rxFifo: a[0] & 0xff, txdLevel: a[0] >>> 31, rxdLevel: (a[0] >>> 15) & 1,
@@ -29,21 +36,30 @@ export function decodeRegs(a, port, apb = 80000000) {
     intRaw: intNames(a[1]), intSt: intNames(a[2]), intEna: intNames(a[3]),
     txEmptyThreshold: (a[5] >>> 8) & 0x7f,
     loopbackBit: (a[4] >>> 14) & 1,
-    baudEstimate: div > 0 ? Math.round(apb / div) : 0,
+    baudEstimate: div > 0 ? Math.round(src / div) : 0,
     apbClockSource: (a[4] >>> 27) & 1,
     clockEnabled: !!(a[7] & cb), uartMemClockEnabled: !!(a[7] & (1 << UART_MEM_CLK_BIT)), resetAsserted: !!(a[8] & cb),
     txPad: { outSignal: a[9] & 0x1ff, oenSel: (a[9] >>> 10) & 1, ioMuxFunc: (a[10] >>> 12) & 7, inputEnable: (a[10] >>> 9) & 1, level: a[13] },
     rxPad: { ioMuxFunc: (a[11] >>> 12) & 7, inputEnable: (a[11] >>> 9) & 1, level: a[14] },
     rxSignalIn: { viaMatrix: (a[12] >>> 7) & 1, pad: a[12] & 0x3f },
+    hex: { status: hex(a[0]), conf0: hex(a[4]), conf1: hex(a[5]), clkdiv: hex(a[6]), clkEn: hex(a[7]), rstEn: hex(a[8]),
+      txOutSel: hex(a[9]), txIoMux: hex(a[10]), rxIoMux: hex(a[11]), rxInSel: hex(a[12]), memConf: hex(a[17]), fifoAddr: hex(a[18]) },
     raw: Array.from(a.slice(0, 19), hex),
   };
+}
+/** the facts that decide the clock / reset / pin question, short enough to keep in a result */
+export function hwSummary(d) {
+  return { clockEnabled: d.clockEnabled, memClock: d.uartMemClockEnabled, resetAsserted: d.resetAsserted, clkEn: d.hex.clkEn, rstEn: d.hex.rstEn,
+    clkdiv: d.hex.clkdiv, conf0: d.hex.conf0, status: d.hex.status, txFifo: d.txFifo, rxFifo: d.rxFifo, baud: d.baudEstimate,
+    txIoMux: d.hex.txIoMux, txOutSel: d.hex.txOutSel, txPadFunc: d.txPad.ioMuxFunc, txOutSignal: d.txPad.outSignal, memConf: d.hex.memConf };
 }
 export function regsLine(d) {
   return `uart${d.port} regs: txFifo=${d.txFifo} rxFifo=${d.rxFifo} txd=${d.txdLevel} rxd=${d.rxdLevel} txState=${d.txState}` +
     ` intRaw=[${d.intRaw}] intEna=[${d.intEna}] intSt=[${d.intSt}] baud~${d.baudEstimate} clk=${d.clockEnabled ? "on" : "OFF"}` +
     ` memclk=${d.uartMemClockEnabled ? "on" : "OFF"} reset=${d.resetAsserted ? "ASSERTED" : "off"} loop=${d.loopbackBit}` +
     ` | txpad: outSig=${d.txPad.outSignal} iomuxFunc=${d.txPad.ioMuxFunc} ie=${d.txPad.inputEnable} level=${d.txPad.level}` +
-    ` | rxpad: iomuxFunc=${d.rxPad.ioMuxFunc} ie=${d.rxPad.inputEnable} level=${d.rxPad.level} rxIn=${d.rxSignalIn.viaMatrix ? "matrix pad " + d.rxSignalIn.pad : "iomux"}`;
+    ` | rxpad: iomuxFunc=${d.rxPad.ioMuxFunc} ie=${d.rxPad.inputEnable} level=${d.rxPad.level} rxIn=${d.rxSignalIn.viaMatrix ? "matrix pad " + d.rxSignalIn.pad : "iomux"}` +
+    ` | hex: status=${d.hex.status} conf0=${d.hex.conf0} clkdiv=${d.hex.clkdiv} clkEn=${d.hex.clkEn} rstEn=${d.hex.rstEn} memConf=${d.hex.memConf} txIoMux=${d.hex.txIoMux} txOutSel=${d.hex.txOutSel}`;
 }
 
 const errText = (e) => (e && e.message) ? String(e.message) : String(e);
@@ -52,15 +68,21 @@ const flt = (v, d) => { const n = parseFloat(v); return Number.isFinite(n) ? n :
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 /**
- * env: { Timer, now(), log(s), Digital|null, UartDiag|null, defaults: {baud, port, tx, rx, driver, route},
+ * env: { Timer, now(), log(s), Digital|null, UartDiag|null, defaults: {baud, port, tx, rx, driver, route, uartclk},
  *        busy(): string|null, openPort(opts): port, closePort() }
  */
 export function makeDiag(env) {
   const { Timer, now, log } = env;
-  const regBuf = new Uint32Array(20), edgeBuf = new Uint32Array(4);
+  // all buffers once: native output arrays are Uint8Array (xsmc rejects Uint32Array), words are read through a view
+  const regBytes = new Uint8Array(80), regWords = new Uint32Array(regBytes.buffer);
+  const edgeBytes = new Uint8Array(16), edgeWords = new Uint32Array(edgeBytes.buffer);
+  const pokeBytes = new Uint8Array(24), pokeWords = new Uint32Array(pokeBytes.buffer);
+  const clockBytes = new Uint8Array(24), clockWords = new Uint32Array(clockBytes.buffer);
+  const GOT = 256, got = new Uint8Array(GOT), pattern = new Uint8Array(120), chunk8 = new Uint8Array(8).fill(0x55);
   const native = !!(env.UartDiag && env.UartDiag.native);
   let act = null;
   let last = null;                       // last finished result
+  let gotN = 0, gotOver = 0;
 
   function stop() {
     if (!act) return false;
@@ -76,7 +98,6 @@ export function makeDiag(env) {
     act = a;
     return a;
   }
-  const later = (a, ms, fn) => { a.timers.push(Timer.set(() => { if (act === a) fn(); }, ms)); };
   function finish(a, result) {
     if (act !== a) return;
     last = { kind: a.kind, ...a.info, result };
@@ -84,6 +105,28 @@ export function makeDiag(env) {
     act = null;
     for (const t of a.timers) Timer.clear(t);
     try { if (a.cleanup) a.cleanup(); } catch (e) {}
+  }
+  /** a timer body threw: end the activity with the error instead of aborting XS */
+  function fail(a, e) {
+    const msg = errText(e);
+    log(`diag ${a.kind} ERROR in timer: ${msg}`);
+    if (act === a) finish(a, { error: msg });
+  }
+  const later = (a, ms, fn) => { a.timers.push(Timer.set(() => { if (act === a) { try { fn(); } catch (e) { fail(a, e); } } }, ms)); };
+  const every = (a, ms, fn) => { a.timers.push(Timer.repeat(() => { if (act === a) { try { fn(); } catch (e) { fail(a, e); } } }, ms)); };
+  /** every public entry point: an exception ends up as {error}, the activity is stopped and the port closed */
+  function handler(kind, fn) {
+    return function (q) {
+      try { return fn(q || {}); }
+      catch (e) {
+        const msg = errText(e);
+        try { stop(); } catch (e2) {}
+        try { env.closePort(); } catch (e3) {}
+        log(`diag ${kind} ERROR ${msg}`);
+        last = { kind, error: msg };
+        return { error: `${kind}: ${msg}` };
+      }
+    };
   }
   function guard() {
     const why = env.busy();
@@ -95,6 +138,11 @@ export function makeDiag(env) {
     const d = env.defaults;
     return { tx: int(q.tx, port === d.port ? d.tx : 17), rx: int(q.rx, port === d.port ? d.rx : 16) };
   };
+  function readRegs(port, tx, rx) {
+    env.UartDiag.regs(port, tx, rx, regBytes);
+    return decodeRegs(regWords, port);
+  }
+  function portRegs(p) { return p && native && p.regs(regBytes) !== false ? decodeRegs(regWords, p.portNo) : null; }
 
   // ---- /square ----
   function square(q) {
@@ -110,15 +158,15 @@ export function makeDiag(env) {
     if (burst) {
       const N = 2000;
       let first = true;
-      a.timers.push(Timer.repeat(() => {
+      every(a, 200, () => {
         const t0 = now();
         for (let i = 0; i < N; i++) { info.level ^= 1; d.write(info.level); }
         info.toggles += N;
         if (first) { first = false; const el = now() - t0; log(`diag square: burst of ${N} toggles on pin ${pin} took ${el} ms (~${el > 0 ? Math.round(N / el) : "?"} kHz); one burst every 200 ms`); }
-      }, 200));
+      });
     } else {
       const half = Math.max(1, Math.round(500 / hz));
-      a.timers.push(Timer.repeat(() => { info.level ^= 1; d.write(info.level); info.toggles++; }, half));
+      every(a, half, () => { info.level ^= 1; d.write(info.level); info.toggles++; });
     }
     log(`diag square: pin ${pin} ${burst ? "bursts (2000 toggles / 200 ms)" : "toggling every " + Math.max(1, Math.round(500 / hz)) + " ms (" + hz + " Hz)"}; the FTDI RX LED should flicker if pin ${pin} is wired to its RXD`);
     return { ok: true, kind: "square", pin, burst, hz };
@@ -137,18 +185,20 @@ export function makeDiag(env) {
         pin, mode: pull ? env.Digital.InputPullUp : env.Digital.Input,
         edge: env.Digital.Rising | env.Digital.Falling,
         onReadable() {
-          info.edges++;
-          info.level = this.read();
-          info.lastEdgeMs = now();
-          if (info.edges <= 60) log(`diag pinread: pin ${pin} -> ${info.level} (edge ${info.edges})`);
-          else if (info.edges === 61) log("diag pinread: more edges, not logging each");
+          try {
+            info.edges++;
+            info.level = this.read();
+            info.lastEdgeMs = now();
+            if (info.edges <= 60) log(`diag pinread: pin ${pin} -> ${info.level} (edge ${info.edges})`);
+            else if (info.edges === 61) log("diag pinread: more edges, not logging each");
+          } catch (e) {}
         },
       });
     } catch (e) { return { error: `Digital(${pin}): ${errText(e)}` }; }
     const a = begin("pinread", info, () => { try { d.close(); } catch (e) {} });
     info.level = d.read();
     log(`diag pinread: pin ${pin} level=${info.level} (pull-up ${pull ? "on" : "off"}); type in tio / send from the FTDI: a UART idles high and each byte drops it low`);
-    a.timers.push(Timer.repeat(() => { const l = d.read(); if (l !== info.level) { info.level = l; } }, 100));
+    every(a, 100, () => { info.level = d.read(); });
     return { ok: true, kind: "pinread", pin, level: info.level };
   }
 
@@ -156,21 +206,36 @@ export function makeDiag(env) {
   function regs(q) {
     if (!native) return { error: "registers need the ESP32 build" };
     const port = int(q.port, env.defaults.port), { tx, rx } = pins(q, port);
-    env.UartDiag.regs(port, tx, rx, regBuf);
-    const d = decodeRegs(regBuf, port);
+    const d = readRegs(port, tx, rx);
     log(regsLine(d));
     return { ok: true, regs: d };
   }
   function snapshotLine(p) {
-    if (!native || !p) return "";
-    p.regs(regBuf);
-    return regsLine(decodeRegs(regBuf, p.portNo));
+    const d = portRegs(p);
+    return d ? regsLine(d) : "";
+  }
+
+  // ---- /uartclk: the hypothesis "UART<port> is clock-gated or held in reset" ----
+  function uartclk(q) {
+    if (!native) return { error: "needs the ESP32 build" };
+    const port = int(q.port, env.defaults.port), { tx, rx } = pins(q, port), pulse = q.pulse === "1" ? 1 : 0;
+    const before = readRegs(port, tx, rx);
+    env.UartDiag.clock(port, pulse, clockBytes);
+    const c = { clkEnBefore: hex(clockWords[0]), rstEnBefore: hex(clockWords[1]), memConfBefore: hex(clockWords[2]),
+      clkEnAfter: hex(clockWords[3]), rstEnAfter: hex(clockWords[4]), memConfAfter: hex(clockWords[5]) };
+    const after = readRegs(port, tx, rx);
+    log(`diag uartclk uart${port} pulse=${pulse}: ${JSON.stringify(c)}`);
+    log("diag uartclk before: " + regsLine(before));
+    log("diag uartclk after:  " + regsLine(after));
+    return { ok: true, port, pulse, clock: c, before: hwSummary(before), after: hwSummary(after),
+      note: "set only the clock / reset bits; open the port afterwards (/uarttest?uartclk=1 does both). UART registers return to defaults when pulse=1." };
   }
 
   function openFor(q, extra) {
     const port = int(q.port, env.defaults.port), { tx, rx } = pins(q, port);
     const o = { baud: int(q.baud, env.defaults.baud), port, transmit: tx, receive: rx,
-      driver: q.driver || env.defaults.driver, route: q.route || env.defaults.route, ...extra };
+      driver: q.driver || env.defaults.driver, route: q.route || env.defaults.route,
+      uartclk: int(q.uartclk, env.defaults.uartclk | 0), ...extra };
     return env.openPort(o);
   }
 
@@ -181,23 +246,26 @@ export function makeDiag(env) {
     let p;
     try { p = openFor(q, { callbacks: q.callbacks !== "0", rxPollMs: 0 }); } catch (e) { return { error: `open: ${errText(e)}` }; }
     const baud = p.baud;
-    const info = { port: p.portNo, tx: p.tx, rx: p.rx, baud, internal, n, driver: p.driver, route: p.route };
+    const info = { port: p.portNo, tx: p.tx, rx: p.rx, baud, internal, n, driver: p.driver, route: p.route, uartclk: int(q.uartclk, env.defaults.uartclk | 0) };
     const a = begin("loopback", info, () => { try { p.loop(false); } catch (e) {} env.closePort(); });
-    const got = [];
+    gotN = 0; gotOver = 0;
     p.loop(internal);
-    p.onRaw = (bytes, k) => { for (let i = 0; i < k; i++) got.push(bytes[i]); };
-    p.poll();                              // flush anything stale
-    got.length = 0;
-    const pattern = new Uint8Array(n);
+    p.onRaw = (bytes, k) => {            // fixed buffer: count what does not fit instead of growing
+      for (let i = 0; i < k; i++) { if (gotN < GOT) got[gotN++] = bytes[i]; else gotOver++; }
+    };
+    p.poll();                              // flush anything stale (bounded)
+    gotN = 0; gotOver = 0;
     for (let i = 0; i < n; i++) pattern[i] = (i * 7 + 0x31) & 0xff;
+    const regsStart = portRegs(p);
+    if (regsStart) log("diag loopback start: " + regsLine(regsStart));
     const before = { tx: p.txCount(), rx: p.rxCount() };
-    const wrote = p.writeRaw(pattern) ? n : 0;
+    const wrote = p.writeRaw(pattern.subarray(0, n)) ? n : 0;
     const after = { tx: p.txCount(), rx: p.rxCount() };
     let edges = null;
     if (native) {
       const win = Math.min(40000, Math.ceil(n * 10 * 1e6 / baud) + 1500);
-      env.UartDiag.edges(p.portNo, p.tx, win, edgeBuf);
-      edges = { windowUs: win, txdSignal: edgeBuf[0], txPad: edgeBuf[1], rxdSignal: edgeBuf[2], samples: edgeBuf[3] };
+      env.UartDiag.edges(p.portNo, p.tx, win, edgeBytes);
+      edges = { windowUs: win, txdSignal: edgeWords[0], txPad: edgeWords[1], rxdSignal: edgeWords[2], samples: edgeWords[3] };
     }
     log(`diag loopback: wrote ${wrote}/${n} B at ${baud} baud on UART${p.portNo} (tx GPIO${p.tx} rx GPIO${p.rx}, ${internal ? "INTERNAL loopback" : "external jumper GPIO" + p.tx + " to GPIO" + p.rx}); txFifo ${before.tx}->${after.tx}${edges ? " edges txd=" + edges.txdSignal + " pad=" + edges.txPad + " rxd=" + edges.rxdSignal : ""}`);
     const txMs = n * 10000 / baud;
@@ -206,59 +274,79 @@ export function makeDiag(env) {
     const t0 = now();
     marks.forEach((m, i) => later(a, Math.ceil(m), () => {
       p.poll();
-      snaps.push({ ms: now() - t0, txFifo: p.txCount(), rxFifo: p.rxCount(), got: got.length });
+      snaps.push({ ms: now() - t0, txFifo: p.txCount(), rxFifo: p.rxCount(), got: gotN });
       if (i < marks.length - 1) return;
-      let match = got.length === n, bad = -1;
-      for (let k = 0; k < Math.min(got.length, n); k++) if (got[k] !== pattern[k]) { bad = k; match = false; break; }
-      const regLine = snapshotLine(p);
+      let match = gotN === n && gotOver === 0, bad = -1;
+      for (let k = 0; k < Math.min(gotN, n); k++) if (got[k] !== pattern[k]) { bad = k; match = false; break; }
+      const regsEnd = portRegs(p);
+      if (regsEnd) log("diag loopback end: " + regsLine(regsEnd));
       const dg = p.diag;
-      const result = { wrote, read: got.length, match, firstMismatch: bad, snaps, edges, txFifoStart: before.tx, txFifoAfterWrite: after.tx,
-        viaCallback: dg.rxCallback, viaPoll: dg.rxPolled, onWritable: dg.onWritable, verdict: verdictLoopback({ internal, wrote, n, got: got.length, match, edges, snaps, dg }) };
-      if (regLine) log("diag loopback: " + regLine);
+      const result = { wrote, read: gotN, overflow: gotOver, match, firstMismatch: bad, snaps, edges, txFifoStart: before.tx, txFifoAfterWrite: after.tx,
+        viaCallback: dg.rxCallback, viaPoll: dg.rxPolled, rxLimitHits: dg.rxLimitHits, onWritable: dg.onWritable,
+        hw: regsEnd ? hwSummary(regsEnd) : null,
+        verdict: verdictLoopback({ internal, wrote, n, got: gotN, match, edges, snaps, dg, regs: regsEnd }) };
       finish(a, result);
     }));
     return { ok: true, kind: "loopback", ...info, expectMs: Math.ceil(txMs + 300) };
   }
 
   // ---- /fifoprobe ----
+  function pokeStats(port, mode) {
+    env.UartDiag.poke(port, mode, 4, 20000, pokeBytes);
+    return { afterWrite: pokeWords[0], max: pokeWords[1], txdEdges: pokeWords[2], end: pokeWords[3], samples: pokeWords[4], rxEnd: pokeWords[5] };
+  }
+
   function fifoprobe(q) {
     const g = guard(); if (g) return g;
     let p;
     try { p = openFor(q, { callbacks: false, rxPollMs: 0 }); } catch (e) { return { error: `open: ${errText(e)}` }; }
     const baud = p.baud;
-    const info = { port: p.portNo, baud, driver: p.driver, route: p.route };
+    const info = { port: p.portNo, baud, driver: p.driver, route: p.route, uartclk: int(q.uartclk, env.defaults.uartclk | 0) };
     const a = begin("fifoprobe", info, () => env.closePort());
-    const chunk = new Uint8Array(8).fill(0x55);
+    const regsBefore = portRegs(p);
+    if (regsBefore) log("diag fifoprobe start: " + regsLine(regsBefore));
     const startTx = p.txCount();
-    let accepted = 0;
-    for (let i = 0; i < 40; i++) { if (!p.writeRaw(chunk)) break; accepted += 8; }
+    const tW = now();
+    let accepted = 0, refused = false, txFirst = -1, poke = null;
+    if (p.writeRaw(chunk8)) { accepted = 8; txFirst = p.txCount(); } else refused = true;
+    if (native && txFirst === 0) {        // 8 bytes accepted but the FIFO counter shows 0: where do they go?
+      poke = { ahb: pokeStats(p.portNo, 0), apb: pokeStats(p.portNo, 1) };
+      log(`diag fifoprobe: poke 4 bytes by AHB address ${JSON.stringify(poke.ahb)}; by APB address ${JSON.stringify(poke.apb)}`);
+    }
+    for (let i = 1; i < 40 && !refused; i++) { if (p.writeRaw(chunk8)) accepted += 8; else refused = true; }
+    const writeMs = now() - tW;
     const filledTx = p.txCount();
     const expectMs = Math.round(accepted * 10000 / baud);
-    log(`diag fifoprobe: UART${p.portNo} baud ${baud}: accepted ${accepted} B before "output full" (txFifo ${startTx}->${filledTx}); if the line works it drains in ~${expectMs} ms`);
+    log(`diag fifoprobe: UART${p.portNo} baud ${baud}: accepted ${accepted} B${refused ? ' before "output full"' : " (never refused)"} in ${writeMs} ms; txFifo ${startTx} -> first chunk ${txFirst} -> end ${filledTx}; if the line works it drains in ~${expectMs} ms`);
     const t0 = now();
     const samples = [];
     let drainedAt = -1, tick = 0;
-    a.timers.push(Timer.repeat(() => {
-      if (act !== a) return;
+    every(a, 5, () => {
       const el = now() - t0, c = p.txCount();
-      if (tick++ % 8 === 0 || (c === 0 && drainedAt < 0)) samples.push({ ms: el, txFifo: c });
+      if (tick++ % 8 === 0 || (c === 0 && drainedAt < 0)) { if (samples.length < 12) samples.push({ ms: el, txFifo: c }); }
       if (c === 0 && drainedAt < 0 && native) drainedAt = el;
       const limit = Math.max(1500, expectMs * 3 + 300);
       if (drainedAt >= 0 || el > limit) {
         let roomReturned = false;
-        try { roomReturned = p.writeRaw(chunk); } catch (e) {}
-        const result = { accepted, expectedDrainMs: expectMs, drainedAtMs: drainedAt, txFifoStart: startTx, txFifoFull: filledTx, samples, roomReturned,
-          verdict: verdictFifo({ accepted, expectMs, drainedAt, filledTx, roomReturned, native, last: samples.length ? samples[samples.length - 1].txFifo : -1 }) };
-        const regLine = snapshotLine(p);
-        if (regLine) log("diag fifoprobe: " + regLine);
-        finish(a, result);
+        try { roomReturned = p.writeRaw(chunk8); } catch (e) {}
+        const regsAfter = portRegs(p);
+        if (regsAfter) log("diag fifoprobe end: " + regsLine(regsAfter));
+        const r = { accepted, refused, writeMs, expectedDrainMs: expectMs, drainedAtMs: drainedAt, txFifoStart: startTx, txFifoFirstChunk: txFirst, txFifoEnd: filledTx,
+          samples, roomReturned, poke, hwBefore: regsBefore ? hwSummary(regsBefore) : null, hwAfter: regsAfter ? hwSummary(regsAfter) : null };
+        r.verdict = verdictFifo({ accepted, refused, expectMs, drainedAt, txFirst, filledTx, roomReturned, native, poke, baud,
+          last: samples.length ? samples[samples.length - 1].txFifo : -1, regs: regsAfter || regsBefore });
+        finish(a, r);
       }
-    }, 5));
-    return { ok: true, kind: "fifoprobe", ...info, accepted, expectedDrainMs: expectMs };
+    });
+    return { ok: true, kind: "fifoprobe", ...info, accepted, txFifoFirstChunk: txFirst, expectedDrainMs: expectMs };
   }
 
+  const H = {
+    square: handler("square", square), pinread: handler("pinread", pinread), loopback: handler("loopback", loopback),
+    fifoprobe: handler("fifoprobe", fifoprobe), regs: handler("regs", regs), uartclk: handler("uartclk", uartclk),
+  };
   return {
-    square, pinread, loopback, fifoprobe, regs, snapshotLine, stop,
+    ...H, snapshotLine, stop: () => { try { return stop(); } catch (e) { return false; } },
     get active() { return act ? act.kind : ""; },
     status() {
       return { active: act ? { kind: act.kind, ...act.info } : null, last, native };
@@ -266,8 +354,17 @@ export function makeDiag(env) {
   };
 }
 
+/** what UART<port>'s clock / reset bits say, as a sentence ("" when they look fine) */
+function clockProblem(r) {
+  if (!r) return "";
+  if (!r.clockEnabled) return `the UART bus clock bit is OFF (DPORT_PERIP_CLK_EN=${r.hex.clkEn}): FIFO writes are lost`;
+  if (r.resetAsserted) return `the UART is held in RESET (DPORT_PERIP_RST_EN=${r.hex.rstEn})`;
+  if (!r.uartMemClockEnabled) return `the shared UART FIFO memory clock bit is OFF (DPORT_PERIP_CLK_EN=${r.hex.clkEn})`;
+  return "";
+}
+
 export function verdictLoopback(r) {
-  const e = r.edges;
+  const e = r.edges, cp = clockProblem(r.regs);
   if (r.wrote === 0) return "write refused: TX FIFO did not accept the pattern";
   if (r.match) {
     return r.internal
@@ -276,8 +373,9 @@ export function verdictLoopback(r) {
         (r.dg.rxCallback === 0 ? " (bytes arrived only via polling: the UART interrupt does not reach JS)" : "");
   }
   if (r.got > 0) return `received ${r.got} of ${r.n} bytes, data differs: baud mismatch, noise or a floating line`;
+  if (cp) return `nothing received; ${cp}. Try uartclk=1`;
   if (e) {
-    if (e.txdSignal === 0) return "UART TXD signal never toggled: the transmitter is not sending (check clock/reset/baud in /regs)";
+    if (e.txdSignal === 0) return "UART TXD signal never toggled: the transmitter is not sending (check clock/reset/baud in the regs: lines)";
     if (r.internal) return "TXD toggles but the internal loopback received nothing: UART RX path / loopback bit not working";
     if (e.txPad === 0) return "UART TXD toggles but the GPIO pad does not follow: pin routing problem. Try route=matrix (&route=matrix) or another port (port=1)";
     if (e.rxdSignal === 0) return "the TX pad toggles but the UART RXD signal does not: jumper missing / wrong pin / RX pad not connected";
@@ -289,7 +387,20 @@ export function verdictLoopback(r) {
 export function verdictFifo(r) {
   if (r.accepted === 0) return "nothing accepted: TX FIFO already full or write failed";
   if (r.native) {
-    if (r.drainedAt < 0) return `FIFO never drained (txFifo stayed ${r.last}): the UART transmitter is not running (clock / reset / baud?)`;
+    const cp = clockProblem(r.regs);
+    if (r.txFirst === 0) {
+      // 8 bytes were accepted at a baud where they need ~8 ms, yet the hardware counter reads 0
+      const pk = r.poke;
+      let why;
+      if (cp) why = cp;
+      else if (pk && pk.apb.afterWrite > 0 && pk.ahb.afterWrite === 0) why = "writes by the APB FIFO address land, by the AHB address (used by the HAL and Moddable) do not";
+      else if (pk && pk.ahb.afterWrite === 0 && pk.ahb.txdEdges > 0) why = `bytes are transmitted at once (TXD toggles, FIFO count 0): the baud divider is wrong (baud~${r.regs ? r.regs.baudEstimate : "?"} for ${r.baud})`;
+      else if (pk && pk.ahb.afterWrite === 0 && pk.apb.afterWrite === 0) why = "FIFO writes (both addresses) land nowhere and the clock / reset bits look fine: the UART block does not respond (power / memory / wrong peripheral)";
+      else why = "cause not determined";
+      return `accepted ${r.accepted} B but the FIFO counter read 0 right after the first 8-byte write (it should be ~7-8 at ${r.baud} baud): ${why}. Try /uartclk then /uarttest?uartclk=1.`;
+    }
+    if (!r.refused && r.accepted >= 128) return `never refused ${r.accepted} B and the FIFO counter stays low${r.filledTx > 0 ? " (" + r.filledTx + ")" : ""}`;
+    if (r.drainedAt < 0) return `FIFO never drained (txFifo stayed ${r.last}): the UART transmitter is not running (clock / reset / baud?)${cp ? "; " + cp : ""}`;
     const ratio = r.expectMs > 0 ? r.drainedAt / r.expectMs : 0;
     return `FIFO drained in ${r.drainedAt} ms, expected ~${r.expectMs} ms (ratio ${ratio.toFixed(2)}): the transmitter runs${ratio > 0.8 && ratio < 1.4 ? " at the right baud" : " but at an unexpected rate"}. If the FTDI still sees nothing, the pin / wire is the problem (/square, /loopback).`;
   }
