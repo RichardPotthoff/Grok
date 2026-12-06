@@ -29,6 +29,12 @@ export default class UartDiag {
   static snap(tx, rx, out) @ "xs_uartdiag_snap";
   /** v84: what Moddable serial.c's `#if UART_NUM_MAX > 2` sees (bit 0), UART_NUM_MAX [15:8], SOC_UART_HP_NUM [23:16] */
   static build() @ "xs_uartdiag_build";
+  /** v85: rxfifo_cnt [7:0], rx memory rd_addr [18:8], wr_addr [29:19] of a UART (one integer) */
+  static rxInfo(port) @ "xs_uartdiag_rxinfo";
+  /** v85: serial-fixed receive fix: rxMode(1|0) sets, returns the previous mode; rxMode() reads */
+  static rxMode(mode) @ "xs_uartdiag_rxmode";
+  /** v85: [staleCount, mode] (Uint8Array(8)) */
+  static rxStats(out) @ "xs_uartdiag_rxstats";
   /** ESP-IDF uart driver (ring buffers + its own ISR) instead of the Moddable Serial; returns 0 or an esp_err_t */
   static idfOpen(port, tx, rx, baud) @ "xs_uartdiag_idf_open";
   /** non-blocking: returns bytes accepted (0..buffer.byteLength), 0 when the TX ring is full; never throws "output full" */

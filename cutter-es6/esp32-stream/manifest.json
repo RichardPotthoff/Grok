@@ -11,6 +11,7 @@
 		"uartRoute": "iomux",
 		"uartClk": "0",
 		"uartTxOe": "1",
+		"uartRxFix": "1",
 		"baud": "115200",
 		"inflight": "4",
 		"autostart": "",

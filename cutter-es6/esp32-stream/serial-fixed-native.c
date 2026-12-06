@@ -6,6 +6,14 @@
  * driver=moddablefix (serial-io.js). The upstream fix is /workspace/out/moddable-serial-idf61.patch;
  * delete this file and serial-fixed.js once Moddable has it.
  *
+ * v85: second change, receive side. IDF's uart_ll_get_rxfifo_len() says "full" (128) whenever the read and
+ * write pointers are equal and UART_STATUS.rxfifo_cnt is non-zero. On the classic ESP32 that counter is "not credible"
+ * after reads through the APB FIFO address (see the comment in uart_ll.h), so right after the last byte was read
+ * it can still be non-zero: xs_serial_read() then happily returns 128 (or whatever the caller asked for) stale FIFO
+ * bytes. serialfix_rxfifo_len() only calls an equal-pointer FIFO "full" when the counter itself says 128.
+ * gSerialFixRxMode: 1 = that fix (default), 0 = stock behaviour (to compare on hardware; UartDiag.rxMode()).
+ * gSerialFixRxStale counts the reads / deliveries where the two differ.
+ *
  * The remainder of this file is Moddable's, under its own licence (LGPL-3.0-or-later):
  */
 /*
@@ -111,6 +119,31 @@ static const xsHostHooks ICACHE_RODATA_ATTR xsSerialHooks = {
 };
 
 #define kTransmitTreshold (10)		// could be build-time or runtime configurable
+
+int gSerialFixRxMode = 1;
+uint32_t gSerialFixRxStale = 0;
+
+static uint32_t serialfix_rxfifo_len(uart_dev_t *dev)
+{
+	uint32_t cnt = dev->status.rxfifo_cnt;
+	typeof(dev->mem_rx_status) st;
+	uint32_t len;
+
+	st.val = dev->mem_rx_status.val;
+	if (st.wr_addr > st.rd_addr)
+		len = st.wr_addr - st.rd_addr;
+	else if (st.wr_addr < st.rd_addr)
+		len = (st.wr_addr + 128) - st.rd_addr;
+	else {
+		len = (cnt > 0) ? 128 : 0;			// what uart_ll_get_rxfifo_len() returns
+		if ((len > 0) && (cnt < 128)) {
+			gSerialFixRxStale++;
+			if (gSerialFixRxMode)
+				len = 0;					// equal pointers and a counter below 128: the FIFO is empty
+		}
+	}
+	return len;
+}
 
 void xs_serialfix_constructor(xsMachine *the)
 {
@@ -304,7 +337,7 @@ void xs_serialfix_read(xsMachine *the)
 	Serial serial = xsmcGetHostDataValidate(xsThis, (void *)&xsSerialHooks);
 	int available;
 
-	available = uart_ll_get_rxfifo_len(serial->uart_reg);
+	available = serialfix_rxfifo_len(serial->uart_reg);
 	if (0 == available)
 		return;
 
@@ -434,7 +467,7 @@ void serialDeliver(void *theIn, void *refcon, uint8_t *message, uint16_t message
 
 	if (serial->isReadable) {
 		serial->isReadable = 0;
-		count = uart_ll_get_rxfifo_len(serial->uart_reg);
+		count = serialfix_rxfifo_len(serial->uart_reg);
 		if (count) {
 			xsBeginHost(the);
 				xsmcSetInteger(xsResult, count);

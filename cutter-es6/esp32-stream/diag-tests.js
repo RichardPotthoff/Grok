@@ -10,6 +10,8 @@
  *   uartclk   /uartclk?port=2[&pulse=1]            force the UART bus clock on / reset off (before: after: values)
  *   uartregs  /uartregs?port=2[&drivers=moddable,moddablefix,idf][&baud=115200][&cb=1]   (v84) open the port with each driver in turn,
  *             write a short line, snapshot all three UARTs before / after the write / after the drain: which UART got the bytes?
+ *   rxtest    /rxtest?driver=moddablefix&n=200&pattern=lines|ok[&rxfix=0|1][&cb=0][&poll=0][&wait=10]   (v85) open the port, count and check what
+ *             the Pi sends (pi/rxsend.py): total / junk / missing bytes, first mismatch, receive capture, verdict
  *   txoe      option txoe=0 on /uarttest /start /loopback /fifoprobe to skip the pad-enable fix (default is on)
  * Results go to the console (one line each) and to /status under "diag".
  *
@@ -126,6 +128,67 @@ export function verdictUartRegs(build, port, phases) {
   else if (m && f && !ok(m) && !ok(f)) summary = ok(i) ? "neither Moddable build reaches UART" + port + " but the IDF driver does: the cause is not only the UART_NUM_MAX alias (compare the clk/reset/conf0 lines)" : "no driver reached the UART: check the pads / clock lines";
   else summary = "partial run: " + out.join("; ");
   return { summary, perDriver: out };
+}
+
+/**
+ * v85: checks a received stream against what pi/rxsend.py sends. pattern "lines": R000\n R001\n ... (5 B each, number mod 1000, n lines),
+ * pattern "ok": ok\n x n (3 B each). The token scanner resynchronises after a stray byte, so one phantom byte costs one token, not the rest of the run.
+ */
+export function makeRxChecker(pattern, n) {
+  const lines = pattern !== "ok";
+  const tokLen = lines ? 5 : 3, expectedBytes = n * tokLen;
+  const win = new Uint8Array(tokLen), badCtx = new Uint8Array(8);
+  const c = { total: 0, good: 0, junk: 0, seqErrors: 0, first: -1, nBad: 0, nextSeq: 0 };
+  const expectByte = (i) => {
+    const k = (i / tokLen) | 0, o = i - k * tokLen;
+    if (!lines) return "ok\n".charCodeAt(o);
+    if (o === 0) return 82;
+    if (o === 4) return 10;
+    const s = k % 1000;
+    return 48 + (o === 1 ? ((s / 100) | 0) : o === 2 ? (((s / 10) | 0) % 10) : s % 10);
+  };
+  let wn = 0;
+  const shapeOk = () => lines
+    ? win[0] === 82 && win[4] === 10 && win[1] >= 48 && win[1] <= 57 && win[2] >= 48 && win[2] <= 57 && win[3] >= 48 && win[3] <= 57
+    : win[0] === 111 && win[1] === 107 && win[2] === 10;
+  return {
+    feed(bytes, k) {
+      for (let i = 0; i < k; i++) {
+        const b = bytes[i], at = c.total++;
+        if (c.first < 0 && (at >= expectedBytes || b !== expectByte(at))) c.first = at;
+        if (c.first >= 0 && c.nBad < 8) badCtx[c.nBad++] = b;
+        win[wn++] = b;
+        while (wn === tokLen) {
+          if (shapeOk()) {
+            c.good++;
+            if (lines) { const s = (win[1] - 48) * 100 + (win[2] - 48) * 10 + (win[3] - 48); if (s !== c.nextSeq % 1000) c.seqErrors++; c.nextSeq = s + 1; }
+            wn = 0;
+          }
+          else { c.junk++; for (let j = 1; j < tokLen; j++) win[j - 1] = win[j]; wn--; }
+        }
+      }
+    },
+    result() {
+      let ctx = "";
+      for (let i = 0; i < c.nBad; i++) ctx += (badCtx[i] + 256).toString(16).slice(1);
+      return { pattern: lines ? "lines" : "ok", n, expectedBytes, total: c.total, extra: c.total - expectedBytes, goodTokens: c.good, junkBytes: c.junk, partialBytes: wn,
+        seqErrors: c.seqErrors, firstMismatch: c.first, atMismatch: ctx };
+    },
+  };
+}
+export function verdictRx(r, ctx) {
+  const extra = ctx && ctx.ghostBytes ? ` The driver returned ${ctx.ghostBytes} byte(s) in ${ctx.ghostReads} read(s) that started when the FIFO pointers said it was empty (ghost reads).` : "";
+  const stale = ctx && ctx.stale ? ` Equal pointers with a non-zero rxfifo_cnt (the state IDF's count calls "full") was seen ${ctx.stale} time(s).` : "";
+  if (r.total === 0) return "nothing received: is the Pi sender running (python3 pi/rxsend.py ...), the FTDI TXD on GPIO16, and the right baud?";
+  if (r.firstMismatch < 0 && r.junkBytes === 0 && r.total === r.expectedBytes && r.goodTokens === r.n && r.seqErrors === 0)
+    return `exact: ${r.total} B = ${r.n} ${r.pattern} tokens, no phantom or lost bytes.` + extra + stale;
+  const parts = [];
+  if (r.total > r.expectedBytes) parts.push(`PHANTOM BYTES: ${r.total} received for ${r.expectedBytes} sent (${r.total - r.expectedBytes} extra)`);
+  if (r.total < r.expectedBytes) parts.push(`${r.expectedBytes - r.total} byte(s) missing (${r.total} of ${r.expectedBytes})`);
+  if (r.junkBytes > 0) parts.push(`${r.junkBytes} byte(s) are not part of a valid token`);
+  if (r.seqErrors > 0) parts.push(`${r.seqErrors} out-of-sequence token(s) (lost or repeated data)`);
+  if (r.firstMismatch >= 0) parts.push(`first mismatch at byte ${r.firstMismatch} (got ${r.atMismatch})`);
+  return parts.join("; ") + "." + extra + stale;
 }
 
 const errText = (e) => (e && e.message) ? String(e.message) : String(e);
@@ -304,6 +367,7 @@ export function makeDiag(env) {
       driver: q.driver || env.defaults.driver, route: q.route || env.defaults.route,
       uartclk: int(q.uartclk, env.defaults.uartclk | 0),
       txoe: int(q.txoe, (env.defaults.txoe === undefined || env.defaults.txoe === null) ? 1 : env.defaults.txoe),
+      rxfix: int(q.rxfix, (env.defaults.rxfix === undefined || env.defaults.rxfix === null) ? 1 : env.defaults.rxfix),
       ...extra };
     return env.openPort(o);
   }
@@ -367,6 +431,43 @@ export function makeDiag(env) {
       finish(a, { port, tx, baud, build, phases: phases.map((x) => ({ driver: x.driver, error: x.error, accepted: x.accepted, afterWrite: x.afterWrite, afterDrain: x.afterDrain, edgesTxd: x.edgesTxd, edgesPad: x.edgesPad, where: x.where })), verdict: v });
     });
     return { ok: true, kind: "uartregs", ...info, expectMs: 30 + names.length * gap + 100, note: "result lands in /status diag.last and on the console; the port is closed afterwards" };
+  }
+
+  // ---- /rxtest (v85): does the receive path deliver exactly what the Pi sent? ----
+  function rxtest(q) {
+    if (!native) return { error: "needs the ESP32 build" };
+    const g = guard(); if (g) return g;
+    const n = clamp(int(q.n, 200), 1, 5000), pattern = q.pattern === "ok" ? "ok" : "lines";
+    const waitMs = clamp(flt(q.wait, 10), 2, 120) * 1000;
+    let p;
+    try { p = openFor(q, { callbacks: q.cb !== "0", rxPollMs: q.poll === "0" ? 0 : 5 }); } catch (e) { return { error: `open: ${errText(e)}` }; }
+    const chk = makeRxChecker(pattern, n);
+    const info = { port: p.portNo, tx: p.tx, rx: p.rx, baud: p.baud, driver: p.driver, rxfix: p.diag.rxFix, n, pattern, callbacks: q.cb !== "0", poll: q.poll !== "0", waitMs };
+    let lastAt = 0, t0 = now();
+    const a = begin("rxtest", info, () => { try { p.onRaw = null; } catch (e) {} env.closePort(); });
+    p.rxReset();
+    p.poll();                                // flush stale bytes (not counted)
+    p.rxReset();
+    p.onRaw = (bytes, k) => { if (k > 0) { chk.feed(bytes, k); lastAt = now(); } };
+    t0 = now();
+    const tokLen = pattern === "ok" ? 3 : 5;
+    const cmd = `python3 pi/rxsend.py --port /dev/gcode-uart --baud ${p.baud} --n ${n} --pattern ${pattern} --delay 1`;
+    log(`diag rxtest ready: uart${p.portNo} driver=${p.driver}${p.diag.rxFix >= 0 ? " rxfix=" + p.diag.rxFix : ""} baud ${p.baud} expecting ${n} x ${pattern} (${n * tokLen} B), window ${waitMs / 1000} s. On the Pi: ${cmd}`);
+    every(a, 50, () => {
+      const el = now() - t0, r0 = chk.result();
+      const quiet = lastAt > 0 && now() - lastAt >= 1000;
+      if (!quiet && el < waitMs) return;
+      p.poll();
+      const r = chk.result();
+      const cap = p.rxSummary ? p.rxSummary(32) : null;
+      const dg = p.diag;
+      const out = { ...r, driver: p.driver, rxfix: dg.rxFix, rxCallback: dg.rxCallback, rxPolled: dg.rxPolled, rxLimitHits: dg.rxLimitHits, ms: el, capture: cap };
+      out.verdict = verdictRx(r, cap);
+      if (p.rxLines) for (const l of p.rxLines({ hex: 96, reads: 16 })) log("diag rxtest " + l);
+      log(`diag rxtest verdict [${p.driver}${dg.rxFix >= 0 ? " rxfix=" + dg.rxFix : ""}]: ${out.verdict}`);
+      finish(a, out);
+    });
+    return { ok: true, kind: "rxtest", ...info, expectBytes: n * tokLen, senderCommand: cmd };
   }
 
   // ---- /loopback ----
@@ -482,7 +583,7 @@ export function makeDiag(env) {
   const H = {
     square: handler("square", square), pinread: handler("pinread", pinread), loopback: handler("loopback", loopback),
     fifoprobe: handler("fifoprobe", fifoprobe), regs: handler("regs", regs), uartclk: handler("uartclk", uartclk),
-    uartregs: handler("uartregs", uartregs),
+    uartregs: handler("uartregs", uartregs), rxtest: handler("rxtest", rxtest),
   };
   return {
     ...H, snapshotLine, stop: () => { try { return stop(); } catch (e) { return false; } },

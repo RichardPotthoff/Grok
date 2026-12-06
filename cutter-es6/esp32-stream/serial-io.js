@@ -41,7 +41,7 @@ import SerialFixed from "serial-fixed";
 import Timer from "timer";
 import UartDiag from "uartdiag";
 import { CELL } from "es6-cb/gcode-ring";
-import { MAX_DRAIN, rxRequest } from "rx-drain";
+import { drainRx as drainShared, makeRxGate, makeRxCapture } from "rx-drain";
 
 export function errorText(e) {
   if (e == null) return "";
@@ -87,6 +87,14 @@ export function openSerial(o) {
     diag.clock = { clkEnBefore: w[0], rstEnBefore: w[1], memConfBefore: w[2], clkEnAfter: w[3], rstEnAfter: w[4], memConfAfter: w[5] };
   }
   const report = (s) => { try { trace(s + "\n"); } catch (e) {} };
+  // v85: receive capture and the gate that decides whether serial.read is called. moddable (stock): UART_STATUS.rxfifo_cnt (as before);
+  // moddablefix: the pointer based count (rxfix=1, default) or rxfifo_cnt (rxfix=0, the v84 behaviour); idf: always read (its ISR owns the FIFO).
+  const rxFix = (o.rxfix === undefined || o.rxfix === null) ? 1 : (o.rxfix | 0);
+  diag.rxFix = driver === "moddablefix" ? rxFix : -1;
+  const cap = makeRxCapture(256, 64), drainInfo = { limitHits: 0 };
+  const hwRx = !lin && UartDiag.native && driver !== "idf";
+  const getRxInfo = hwRx ? () => UartDiag.rxInfo(portNo) : null;
+  const gate = makeRxGate(driver, rxFix, getRxInfo, hwRx ? () => UartDiag.rxCount(portNo) : null);
 
   function tryWrite(view) {
     try {
@@ -125,23 +133,12 @@ export function openSerial(o) {
     let total = 0;
     if (lin) {
       const ab = serial.read();
-      if (ab) { const u = new Uint8Array(ab); total = u.length; deliver(u, u.length); }
+      if (ab) { const u = new Uint8Array(ab); total = u.length; cap.read(u, total, 0, -1, -1); deliver(u, u.length); }
       return total;
     }
-    for (;;) {
-      // Moddable: only trust UART_STATUS.rxfifo_cnt (v79: uart_ll_get_rxfifo_len + a stale pointer
-      // returned junk and we logged rxPolled=385536). IDF: the driver ISR has already moved bytes
-      // into its ring, so rxfifo_cnt is almost always 0; idfRead uses uart_get_buffered_data_len.
-      const hw = (UartDiag.native && driver !== "idf") ? UartDiag.rxCount(portNo) : -1;
-      const avail = rxRequest(driver, hw, rx.length);
-      if (!(avail > 0)) break;
-      const buf = avail >= rx.length ? rx : new Uint8Array(rx.buffer, 0, avail);
-      const n = serial.read(buf);
-      if (!(n > 0)) break;
-      total += n;
-      deliver(rx, n);
-      if (total >= MAX_DRAIN) { diag.rxLimitHits++; break; }
-    }
+    drainInfo.limitHits = 0;
+    total = drainShared(serial, { driver, getHwRxCount: gate, buf: rx, deliver, info: drainInfo, capture: cap, getRxInfo });
+    diag.rxLimitHits += drainInfo.limitHits;
     return total;
   }
   function guarded(fn) {            // callbacks must not throw: that aborts XS
@@ -168,6 +165,7 @@ export function openSerial(o) {
   if (lin) opts.device = o.device;
   else { opts.port = portNo; opts.transmit = tx; opts.receive = rxPin; }
   if (o.uartclk > 0 && !lin && UartDiag.native) applyClock(o.uartclk > 1);
+  if (driver === "moddablefix" && !lin && UartDiag.native) UartDiag.rxMode(rxFix);
   const serial = driver === "idf" ? idfSerial(portNo, tx, rxPin, o.baud) : driver === "moddablefix" ? new SerialFixed(opts) : new Serial(opts);
   if (o.uartclk > 0 && !lin && UartDiag.native) applyClock(false);
   if (!lin && route === "matrix") UartDiag.route(portNo, tx, rxPin, 1);
@@ -198,6 +196,13 @@ export function openSerial(o) {
       return driver === "idf" ? UartDiag.idfRxCount(portNo) : UartDiag.rxCount(portNo);
     },
     regs(out) { return UartDiag.native && !lin ? UartDiag.regs(portNo, tx, rxPin, out) : false; },
+    /** v85: receive capture (first 256 B, last 64 B, per-read facts); reset when a stream attaches or a test starts */
+    rxReset() { cap.reset(); },
+    rxSummary(head) { const s = cap.summary(head); s.rxFix = diag.rxFix; s.limitHits = diag.rxLimitHits; return s; },
+    rxLines(opts) { return cap.lines(driver + (driver === "moddablefix" ? " rxfix=" + rxFix : ""), opts); },
+    get rxDumped() { return cap.dumped; },
+    set rxDumped(v) { cap.dumped = v; },
+    get rxTotal() { return cap.c.total; },
     set onRaw(fn) { onRaw = fn; },
     get onRaw() { return onRaw; },
     /** use this port for a stream (ring = its gcodeRing); hands over what the port last said it can take */
@@ -207,6 +212,7 @@ export function openSerial(o) {
         if (!lin) for (let i = 0; i < r.R / CELL; i++) cells.push(new Uint8Array(r.buf.buffer, i * CELL, CELL));
       }
       stream = s;
+      cap.reset();
       diag.onWritable = 0; diag.lastWritable = known; diag.writes = 0; diag.refused = 0; diag.writeErrors = 0;
       diag.lastError = ""; diag.loggedError = false;
       if (s && known > 0) s.writable(known);

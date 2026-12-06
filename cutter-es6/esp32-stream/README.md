@@ -50,6 +50,7 @@ comment line. Comment stripping is not implemented yet (it changes the bytes; ch
 | `serial-io.js` | ECMA-419 `embedded:io/serial` (UART2, GPIO16 RX / GPIO17 TX; `port`, `driver`, `route` options) for `es6-cb/uart-stream.js`; zero-copy cell writes; only `"output full"` is swallowed; receive is also polled every 5 ms |
 | `diag-tests.js` | `/square`, `/pinread`, `/loopback`, `/fifoprobe`, `/regs` (injectable, tested by `host/test-diag.js`) |
 | `serial-fixed.js`, `serial-fixed-native.c` | ESP32 only (`host/serial-fixed-stub.js` on Linux): temporary renamed copy of Moddable's serial driver with the UART2 branch fixed for IDF 6.1 (`driver=moddablefix`) |
+| `pi/rxsend.py` | on the Pi: sends the known pattern that `/rxtest` checks |
 | `uartdiag.js`, `uartdiag-native.c` | ESP32 only: UART / GPIO-matrix register reads, internal loopback bit, edge counter, forced GPIO-matrix routing, and the ESP-IDF uart driver as an alternative transport; `host/uartdiag-stub.js` on the Linux host |
 | `manifest.json` | ESP32 + `x-cli-lin`; config defaults; heap sizes (see below) |
 | `exit-device.js`, `host/` | host build: `host.c` (glib main loop), `exit-lin.js`, `config-lin.js` (config from `ESP32_STREAM_*` env), `run-host.sh`, `test-wifi-session.js`, `test-uart-kick.js`, `test-diag.js` |
@@ -558,6 +559,36 @@ and text on the FTDI, confirms the alias. If `moddablefix` also fails and `idf` 
 `conf0`, `clkdiv`, `memConf` lines of the two drivers).
 Options: `port=`, `baud=`, `drivers=moddable,moddablefix,idf` (subset), `cb=1` (open with onReadable / onWritable callbacks, i.e. the ISR path).
 Autostart: `mcconfig … autostart=uartregs`.
+
+## v85: phantom receive bytes with driver=moddablefix, the receive capture and /rxtest
+
+**Symptom (v84 hardware).** `driver=moddablefix` paced: acks and checksum right, but 2328 bytes were drained for 59 `ok\n` lines (177 bytes);
+`driver=idf` drains exactly 3 bytes per ack. The line parser ignores non-`ok` junk, so the stream stayed correct.
+
+**Likely cause.** The classic ESP32's `UART_STATUS.rxfifo_cnt` is "not credible" after reads through the APB FIFO address
+(comment in IDF's `uart_ll.h`): after the last real byte it can keep its old value for a while. Our drain loop re-checked it after every read, and
+`uart_ll_get_rxfifo_len()` (used by `xs_serial_read` and `serialDeliver`) returns **128** for a FIFO with equal read / write pointers and a non-zero counter,
+so each pass read stale FIFO memory (`cnt` bytes per pass; ~12 passes of 3 bytes = ~36 per ack). IDF's own driver reads once per interrupt and never re-checks.
+
+**Fix in `moddablefix`** (default on there; `rxfix=0` = v84 behaviour): equal pointers mean "full" only if the counter says 128 (`serialfix_rxfifo_len` in
+`serial-fixed-native.c`), and the drain loop is gated on the pointer based count (`rx-drain.js` `makeRxGate`). `driver=moddable` and `driver=idf` are unchanged.
+Options: `rxfix=0|1` on `/start`, `/uarttest`, `/rxtest` and the page checkbox; `mcconfig … uartRxFix=0`.
+
+**Receive capture.** Every stream / `/uarttest` / `/rxtest` records the first 256 received bytes, the last 64 and per-read facts. Console lines when it ends:
+
+```
+rx dump (stopped):
+rx capture [moddablefix rxfix=1]: 177 B in 71 reads (zero=0 stale=0 ghostReads=0 ghostBytes=0 maxRead=3) first 128 B:
+rx[0000] 6f6b0a6f6b0a... |ok.ok.|
+rx reads: #0 req3 cnt3>0 rw5/8>8/8 n3 | #1 ...      (req = size asked, cnt = rxfifo_cnt before>after, rw = rd/wr pointers before>after, n = returned)
+```
+
+`stale` = reads that started with equal pointers and a counter of 1..127 (IDF's count would have said "128"); `ghostBytes` = bytes returned by reads that started
+when the pointers said the FIFO was empty. `/status` has the same numbers under `rx` (first 48 bytes in hex and ascii).
+
+**`/rxtest`** (`&boot=<bootId>`; page button "rx test"): `GET /rxtest?driver=moddablefix&n=200&pattern=lines` opens UART2 with that driver and waits (up to `wait=10` s, ends 1 s after the last byte)
+for what `pi/rxsend.py` sends: `lines` = `R000\n R001\n ...` (5 B each), `ok` = `ok\n` x n. It prints `diag rxtest verdict [...]`: `exact`, `PHANTOM BYTES: N received for M sent`, `N byte(s) missing`, out-of-sequence tokens,
+the first mismatch, plus the capture lines. Options: `driver=moddable|moddablefix|idf`, `rxfix=0|1`, `cb=0` (no onReadable callback, poll only), `poll=0` (callbacks only), `n`, `pattern`, `wait`.
 ###  v83: free mode with driver=idf, "output full", and a tio disconnect
 
 `/start?mode=free&driver=idf` used to throw `Exception Error: output full` once the 1024-byte IDF

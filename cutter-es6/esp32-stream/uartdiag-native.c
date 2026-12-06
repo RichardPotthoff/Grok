@@ -5,6 +5,8 @@
  *
  * v84: xs_uartdiag_snap (all three UARTs + DPORT clock/reset + the TX/RX pads in one call) and
  * xs_uartdiag_build (what Moddable's `#if UART_NUM_MAX > 2` evaluates to against these IDF headers).
+ * v85: xs_uartdiag_rxinfo (rxfifo_cnt + rx memory read / write pointers of one UART), xs_uartdiag_rxmode
+ * (serial-fixed receive fix on / off) and xs_uartdiag_rxstats (counters kept by serial-fixed-native.c).
  */
 #include "xsPlatform.h"
 #include "xsmc.h"
@@ -388,6 +390,43 @@ void xs_uartdiag_build(xsMachine *the)
 	r |= ((int)UART_NUM_MAX & 0xff) << 8;
 	r |= (SOC_UART_HP_NUM & 0xff) << 16;
 	xsmcSetInteger(xsResult, r);
+}
+
+/* serial-fixed-native.c */
+extern int gSerialFixRxMode;
+extern uint32_t gSerialFixRxStale;
+
+/*
+	v85: what the receive side of one UART looks like, in one 30-bit integer:
+	[7:0] UART_STATUS.rxfifo_cnt   [18:8] UART_MEM_RX_STATUS.rd_addr   [29:19] UART_MEM_RX_STATUS.wr_addr
+*/
+void xs_uartdiag_rxinfo(xsMachine *the)
+{
+	int port = getPort(the, 0);
+	uint32_t status = REG_READ(UART_STATUS_REG(port));
+	uint32_t mem = REG_READ(UART_MEM_RX_STATUS_REG(port));
+	uint32_t rd = (mem >> 2) & 0x7ff, wr = (mem >> 13) & 0x7ff;
+	xsmcSetInteger(xsResult, (int)((status & 0xff) | (rd << 8) | (wr << 19)));
+}
+
+/* UartDiag.rxMode(n): 1 = serial-fixed treats equal pointers + counter < 128 as empty (default), 0 = stock; returns the previous mode.
+   rxMode() without argument only returns it. */
+void xs_uartdiag_rxmode(xsMachine *the)
+{
+	int previous = gSerialFixRxMode;
+	if (xsmcArgc > 0)
+		gSerialFixRxMode = xsmcToInteger(xsArg(0)) ? 1 : 0;
+	xsmcSetInteger(xsResult, previous);
+}
+
+/* out[0] = reads where equal pointers + counter in 1..127 was seen (stock would have said 128), out[1] = mode */
+void xs_uartdiag_rxstats(xsMachine *the)
+{
+	uint8_t *out = getOut(the, 0, 2);
+	uint32_t o[2];
+	o[0] = gSerialFixRxStale;
+	o[1] = (uint32_t)gSerialFixRxMode;
+	putWords(out, o, 2);
 }
 
 void xs_uartdiag_idf_open(xsMachine *the)

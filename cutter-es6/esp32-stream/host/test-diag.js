@@ -4,7 +4,7 @@
 // the verdict text must name it.
 //   node host/test-diag.js
 import assert from "node:assert/strict";
-import { makeDiag, decodeRegs, regsLine, hwSummary, verdictLoopback, verdictFifo, intNames, decodeSnap, snapLines, decodeBuild, verdictUartRegs } from "../diag-tests.js";
+import { makeDiag, decodeRegs, regsLine, hwSummary, verdictLoopback, verdictFifo, intNames, decodeSnap, snapLines, decodeBuild, verdictUartRegs, makeRxChecker, verdictRx } from "../diag-tests.js";
 
 // ---- virtual clock + timers ----
 function makeClock() {
@@ -149,8 +149,9 @@ function makeEnv(f = {}) {
       const txoeOn = (o.txoe === undefined || o.txoe === null) ? 1 : (o.txoe | 0);
       if (txoeOn) UartDiag.txoe(o.port, o.transmit, new Uint8Array(16));
       opened++;
+      env.lastOpen = o;
       uart.fifo = 0; uart.rx = []; uart.sent = []; uart.lastT = clock.now(); uart.loopbit = 0;
-      const diagc = { rxCallback: 0, rxPolled: 0, onWritable: 0 };
+      const diagc = { rxCallback: 0, rxPolled: 0, onWritable: 0, rxLimitHits: 0, rxFix: o.driver === "moddablefix" ? (o.rxfix === undefined ? 1 : o.rxfix) : -1 };
       port = {
         baud: o.baud, portNo: o.port, tx: o.transmit, rx: o.receive, driver: o.driver, route: o.route, diag: diagc, onRaw: null,
         loop(on) { uart.loopbit = on ? 1 : 0; },
@@ -173,6 +174,9 @@ function makeEnv(f = {}) {
           return true;
         },
         regs(out) { return UartDiag.regs(o.port, o.transmit, o.receive, out); },
+        rxReset() { env.rxResets = (env.rxResets || 0) + 1; },
+        rxSummary() { return { total: 0, reads: 0, zero: 0, stale: f.stale || 0, ghostReads: f.ghost ? 2 : 0, ghostBytes: f.ghost || 0, maxRead: 0, head: "", headAscii: "" }; },
+        rxLines() { return ["rx capture [sim]: 0 B"]; },
         diag: diagc,
         close() {},
       };
@@ -527,5 +531,72 @@ function testUartRegs() {
   console.log("ok uartregs (alias, fixed, idf, errors, decoders)");
 }
 
-testSquare(); testPinread(); testLoopbackGood(); testLoopbackFaults(); testFifoProbe(); testRegs(); testBusyAndStop(); testVerdicts(); testV78HardwareCases(); testNothingThrows(); testBoundedReceive(); testUartClk(); testV79HardwareFifoAnomaly(); testTxOe(); testUartRegs();
+function linesBytes(n, mutate) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const tok = `R${String(i % 1000).padStart(3, "0")}\n`;
+    const b = Array.from(tok, (c) => c.charCodeAt(0));
+    out.push(...(mutate ? mutate(i, b) : b));
+  }
+  return Uint8Array.from(out);
+}
+function feedRx(e, bytes, chunk = 5, stepMs = 2, startMs = 30) {
+  for (let i = 0, k = 0; i < bytes.length; i += chunk, k++) {
+    const part = bytes.slice(i, i + chunk);
+    e.clock.Timer.set(() => { const p = e.state().port; if (p && p.onRaw) p.onRaw(part, part.length); }, startMs + k * stepMs);
+  }
+}
+function rxrun(f, q, bytes, ms = 8000) {
+  const e = makeEnv(f), d = makeDiag(e.env);
+  const r = d.rxtest(q);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  if (bytes) feedRx(e, bytes);
+  e.clock.advance(ms);
+  return { e, d, r, res: d.status().last && d.status().last.result };
+}
+function testRxTest() {
+  // exact
+  let x = rxrun({}, { driver: "moddablefix", n: "50" }, linesBytes(50));
+  assert.equal(x.res.total, 250); assert.equal(x.res.goodTokens, 50); assert.equal(x.res.junkBytes, 0); assert.equal(x.res.firstMismatch, -1);
+  assert.ok(/^exact: 250 B = 50 lines tokens/.test(x.res.verdict), x.res.verdict);
+  assert.equal(x.e.state().port, null, "port closed afterwards");
+  assert.equal(x.e.env.lastOpen.driver, "moddablefix"); assert.equal(x.e.env.lastOpen.rxfix, 1);
+  assert.ok(x.r.senderCommand.indexOf("--n 50 --pattern lines") >= 0);
+  assert.ok(x.e.log.some((l) => /diag rxtest ready: uart2 driver=moddablefix rxfix=1 baud 115200 expecting 50 x lines \(250 B\)/.test(l)));
+  assert.ok(x.e.log.some((l) => l.startsWith("diag rxtest rx capture [sim]")), "capture lines are printed");
+  assert.ok(x.res.ms < 3000, "ends 1 s after the last byte, not at the window: " + x.res.ms);
+  // rxfix=0 reaches the open call
+  x = rxrun({}, { driver: "moddablefix", n: "5", rxfix: "0" }, linesBytes(5));
+  assert.equal(x.e.env.lastOpen.rxfix, 0);
+  // phantom bytes (the v84 hardware symptom: junk after each token)
+  x = rxrun({ ghost: 40, stale: 7 }, { driver: "moddablefix", n: "50", rxfix: "0" }, linesBytes(50, (i, b) => (i % 5 === 0 ? [...b, 0, 0, 0] : b)));
+  assert.equal(x.res.total, 250 + 30); assert.equal(x.res.extra, 30);
+  assert.ok(x.res.junkBytes >= 30 && x.res.firstMismatch === 5, JSON.stringify(x.res));
+  assert.ok(/PHANTOM BYTES: 280 received for 250 sent \(30 extra\)/.test(x.res.verdict), x.res.verdict);
+  assert.ok(/ghost reads/.test(x.res.verdict) && /seen 7 time/.test(x.res.verdict), x.res.verdict);
+  // missing bytes
+  x = rxrun({}, { driver: "idf", n: "50" }, linesBytes(50, (i, b) => (i === 20 ? [] : b)));
+  assert.equal(x.res.total, 245);
+  assert.ok(/5 byte\(s\) missing \(245 of 250\)/.test(x.res.verdict) && /out-of-sequence/.test(x.res.verdict), x.res.verdict);
+  // ok pattern, split in odd chunks
+  x = rxrun({}, { driver: "moddablefix", n: "30", pattern: "ok" }, Uint8Array.from("ok\n".repeat(30), (c) => c.charCodeAt(0)));
+  assert.ok(/^exact: 90 B = 30 ok tokens/.test(x.res.verdict), x.res.verdict);
+  // nothing from the Pi
+  x = rxrun({}, { driver: "moddablefix", n: "30", wait: "3" }, null, 5000);
+  assert.ok(/nothing received/.test(x.res.verdict), x.res.verdict); assert.equal(x.res.total, 0);
+  // refuses while a stream runs; host build says so
+  const e = makeEnv(); e.env.busy = () => "stream running; /stop first";
+  assert.ok(/stream running/.test(makeDiag(e.env).rxtest({}).error));
+  const e2 = makeEnv(); e2.env.UartDiag = { native: false };
+  assert.ok(/needs the ESP32 build/.test(makeDiag(e2.env).rxtest({}).error));
+  // checker alone: a phantom byte in the middle costs one token, the scanner resynchronises
+  const chk = makeRxChecker("lines", 10);
+  chk.feed(linesBytes(10, (i, b) => (i === 3 ? [0, ...b] : b)), 51);
+  const r = chk.result();
+  assert.equal(r.goodTokens, 10); assert.equal(r.junkBytes, 1); assert.equal(r.firstMismatch, 15); assert.equal(r.total, 51);
+  assert.ok(/PHANTOM BYTES: 51 received for 50 sent \(1 extra\)/.test(verdictRx(r, null)));
+  console.log("ok rxtest (exact, phantom, missing, ok pattern, nothing, rxfix option)");
+}
+
+testSquare(); testPinread(); testLoopbackGood(); testLoopbackFaults(); testFifoProbe(); testRegs(); testBusyAndStop(); testVerdicts(); testV78HardwareCases(); testNothingThrows(); testBoundedReceive(); testUartClk(); testV79HardwareFifoAnomaly(); testTxOe(); testUartRegs(); testRxTest();
 console.log("all diag tests passed");
