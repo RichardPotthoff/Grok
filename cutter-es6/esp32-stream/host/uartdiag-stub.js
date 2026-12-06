@@ -12,6 +12,7 @@ export default class UartDiag {
   static snap() { return false; }
   static build() { return 0; }
   static rxInfo() { return -1; }
+  static rxConf() { return -1; }
   static rxMode() { return 1; }
   static rxStats() {}
   static idfOpen() { return -1; }

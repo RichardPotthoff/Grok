@@ -127,8 +127,10 @@ function testGateChoice() {
   const u = makeUart(); u.push([1, 2, 3]);
   let infoCalls = 0, cntCalls = 0;
   const info = () => { infoCalls++; return u.rxInfo(); }, cnt = () => { cntCalls++; return u.rxCount(); };
-  assert.equal(makeRxGate("moddable", 1, info, cnt)(), 3); assert.equal(cntCalls, 1, "stock moddable keeps the rxfifo_cnt gate");
-  assert.equal(makeRxGate("moddablefix", 1, info, cnt)(), 3); assert.equal(infoCalls, 1, "moddablefix rxfix=1 uses the pointers");
+  // v87: the pointer gate is the default for both Moddable drivers; rxfix=0 is the explicit count-gate diagnostic
+  assert.equal(makeRxGate("moddable", 1, info, cnt)(), 3); assert.equal(infoCalls, 1, "stock moddable rxfix=1 (default) uses the pointers");
+  assert.equal(makeRxGate("moddable", 0, info, cnt)(), 3); assert.equal(cntCalls, 1, "stock moddable rxfix=0 keeps the rxfifo_cnt gate");
+  assert.equal(makeRxGate("moddablefix", 1, info, cnt)(), 3); assert.equal(infoCalls, 2, "moddablefix rxfix=1 uses the pointers");
   assert.equal(makeRxGate("moddablefix", 0, info, cnt)(), 3); assert.equal(cntCalls, 2, "moddablefix rxfix=0 keeps the v84 gate");
   assert.equal(makeRxGate("idf", 1, info, cnt), cnt, "idf: no pointer gate (rx-drain reads always)");
   assert.equal(makeRxGate("moddablefix", 1, null, null), null);
@@ -146,10 +148,11 @@ function testCapture() {
   cap.read(buf, 0, 3, w(0, 6, 6), w(0, 6, 6));
   assert.equal(cap.c.zero, 1);
   const s = cap.summary(48);
+  assert.equal(s.mismatch, 1); assert.equal(s.maxOffset, -3); assert.equal(s.firstMismatch, 6);
   assert.equal(s.total, 15); assert.equal(s.head.length, 16);                 // 8 bytes captured
   assert.equal(s.headAscii, "A.B.C.D.");
   const lines = cap.lines("moddablefix rxfix=0", { hex: 64, reads: 4 });
-  assert.ok(/^rx capture \[moddablefix rxfix=0\]: 15 B in 8 reads \(zero=1 stale=1 ghostReads=1 ghostBytes=3 maxRead=3\) first 8 B:$/.test(lines[0]), lines[0]);
+  assert.ok(/^rx capture \[moddablefix rxfix=0\]: 15 B in 8 reads \(zero=1 stale=1 ghostReads=1 ghostBytes=3 maxRead=3 mismatch=1 maxOffset=-3 stranded=0\) first 8 B:$/.test(lines[0]), lines[0]);
   assert.ok(/^rx\[0000\] 410a420a430a440a \|A\.B\.C\.D\.\|$/.test(lines[1]), lines[1]);
   assert.ok(lines.some((l) => /^rx\[tail 7\.\.\] /.test(l)) === false, "tail line only when more than the 64 tail bytes were seen beyond the captured head");
   assert.ok(lines.some((l) => /^rx reads: #0 req3 cnt2>0 rw4\/6>6\/6 n2 \|/.test(l)), lines.join("\n"));

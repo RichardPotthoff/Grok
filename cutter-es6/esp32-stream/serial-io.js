@@ -41,7 +41,7 @@ import SerialFixed from "serial-fixed";
 import Timer from "timer";
 import UartDiag from "uartdiag";
 import { CELL } from "es6-cb/gcode-ring";
-import { makeRxGate, makeRxCapture, makeRxLoop, MAX_DRAIN } from "rx-drain";
+import { makeRxGate, makeRxCapture, makeRxLoop, flushRx, mismatchLine, conf1Decode, rxInfoDecode, rxAvailFixed, MAX_DRAIN } from "rx-drain";
 
 export function errorText(e) {
   if (e == null) return "";
@@ -90,10 +90,12 @@ export function openSerial(o) {
     diag.clock = { clkEnBefore: w[0], rstEnBefore: w[1], memConfBefore: w[2], clkEnAfter: w[3], rstEnAfter: w[4], memConfAfter: w[5] };
   }
   const report = (s) => { try { trace(s + "\n"); } catch (e) {} };
-  // v85: receive capture and the gate that decides whether serial.read is called. moddable (stock): UART_STATUS.rxfifo_cnt (as before);
-  // moddablefix: the pointer based count (rxfix=1, default) or rxfifo_cnt (rxfix=0, the v84 behaviour); idf: always read (its ISR owns the FIFO).
+  // v85: receive capture and the gate that decides whether serial.read is called. v87: moddable and moddablefix use the pointer
+  // based count by default (rxfix=1); rxfix=0 is the explicit diagnostic that gates on UART_STATUS.rxfifo_cnt only (it strands
+  // bytes when the count lags the pointers); idf: always read (its ISR owns the FIFO).
   const rxFix = (o.rxfix === undefined || o.rxfix === null) ? 1 : (o.rxfix | 0);
-  diag.rxFix = driver === "moddablefix" ? rxFix : -1;
+  diag.rxFix = driver === "idf" ? -1 : rxFix;
+  let flushInfo = null;
   const cap = makeRxCapture(256, 64), drainInfo = { limitHits: 0 };
   const hwRx = !lin && UartDiag.native && driver !== "idf";
   const getRxInfo = hwRx ? () => UartDiag.rxInfo(portNo) : null;
@@ -170,6 +172,16 @@ export function openSerial(o) {
     diag.rxLimitHits += drainInfo.limitHits;
     return n;
   }
+  /** discard what a previous run left in the receive FIFO (pointer based, bounded); not counted in the capture or the counters */
+  function flushLeftover() {
+    if (rxLoop.busy) return null;
+    if (lin) {
+      let discarded = 0, reads = 0;
+      for (; reads < 32;) { const ab = serial.read(); reads++; if (!ab || !ab.byteLength) break; discarded += ab.byteLength; }
+      return (flushInfo = { discarded, reads, staleCnt: 0, residual: 0, before: null, after: null });
+    }
+    return (flushInfo = flushRx(serial, { driver, buf: rx, getRxInfo }));
+  }
   function guarded(fn) {            // callbacks must not throw: that aborts XS
     return function (a) {
       try { return fn.call(this, a); }
@@ -225,8 +237,28 @@ export function openSerial(o) {
     regs(out) { return UartDiag.native && !lin ? UartDiag.regs(portNo, tx, rxPin, out) : false; },
     /** v85: receive capture (first 256 B, last 64 B, per-read facts); reset when a stream attaches or a test starts */
     rxReset() { cap.reset(); },
+    /** v87: live receive FIFO state {cnt, rd, wr, avail (by the pointers), offset (avail - cnt)}, or null (idf / host) */
+    rxState() {
+      if (lin || !UartDiag.native || driver === "idf") return null;
+      const w = UartDiag.rxInfo(portNo);
+      if (w < 0) return null;
+      const i = rxInfoDecode(w), avail = rxAvailFixed(i.cnt, i.rd, i.wr);
+      return { cnt: i.cnt, rd: i.rd, wr: i.wr, avail, offset: avail - i.cnt };
+    },
+    /** v87: UART_CONF1 receive thresholds {full, tout, toutEn} (what makes onReadable fire), or null */
+    rxConf() {
+      if (lin || !UartDiag.native || driver === "idf") return null;
+      const w = UartDiag.rxConf(portNo);
+      return w === -1 ? null : conf1Decode(w);
+    },
+    /** v87: what the last attach() threw away from the receive FIFO ({discarded, reads, ...}) */
+    get rxFlush() { return flushInfo; },
+    /** v87: throw away what is in the receive FIFO now (by the pointers); not counted as received */
+    rxFlushNow() { return flushLeftover(); },
+    mismatchLine() { return mismatchLine(cap.c); },
     rxSummary(head) {
       const s = cap.summary(head);
+      s.fifo = this.rxState(); s.conf = this.rxConf(); s.flush = flushInfo;
       s.rxFix = diag.rxFix; s.limitHits = diag.rxLimitHits;
       s.rxCallback = diag.rxCallback; s.rxPolled = diag.rxPolled; s.rxNested = diag.rxNested;
       s.sum = diag.rxCallback + diag.rxPolled; s.match = s.sum === s.total;
@@ -237,7 +269,7 @@ export function openSerial(o) {
       return `onWritable ${d.onWritable} last=${d.lastWritable} idle=${d.wrIdle} inDrain=${d.wrInDrain} inWrite=${d.wrInWrite} inDrainWrite=${d.wrInDrainWrite}` +
         ` txEmpty=${d.wrTxEmpty} txRoom=${d.wrTxRoom} lastTxFifo=${d.wrLastTxFifo} writesInDrain=${d.writesInDrain} refusedInDrain=${d.refusedInDrain}`;
     },
-    rxLines(opts) { return cap.lines(driver + (driver === "moddablefix" ? " rxfix=" + rxFix : ""), opts); },
+    rxLines(opts) { return cap.lines(driver + (driver !== "idf" ? " rxfix=" + rxFix : ""), opts); },
     get rxDumped() { return cap.dumped; },
     set rxDumped(v) { cap.dumped = v; },
     get rxTotal() { return cap.c.total; },
@@ -249,6 +281,8 @@ export function openSerial(o) {
         ring = r; cells = [];
         if (!lin) for (let i = 0; i < r.R / CELL; i++) cells.push(new Uint8Array(r.buf.buffer, i * CELL, CELL));
       }
+      stream = null;
+      flushLeftover();      // before the stream can see them: a stray "k\n" from the previous run is not an ack
       stream = s;
       cap.reset();
       diag.onWritable = 0; diag.lastWritable = known; diag.writes = 0; diag.refused = 0; diag.writeErrors = 0;

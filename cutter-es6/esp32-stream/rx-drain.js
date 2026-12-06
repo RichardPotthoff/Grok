@@ -19,6 +19,13 @@
  * v86: drainRx can copy into o.stage and defer deliver until the loop finishes, so a shared 64-byte buf cannot be
  * overwritten mid-deliver. makeRxLoop() is the serial-io path: it refuses to nest (counts o.counts.nested), attributes
  * each byte to "callback" or "poll" at the read itself, and only then calls deliver (which may pump / write / onWritable).
+ *
+ * v87: hardware (v86 rxfix=0, port closed and reopened in the same boot) showed rxfifo_cnt lagging the read / write
+ * pointers by a constant 2 bytes. A gate that reads only rxfifo_cnt bytes then leaves 2 bytes in the FIFO for good
+ * ("k\n" of the last "ok\n": nothing pushes them out once the sender waits for that ack). The pointers (UART_MEM_RX_STATUS)
+ * are what uart_ll_read_rxfifo / uart_ll_get_rxfifo_len (stock Moddable serial.c) go by, so the default gate for driver
+ * moddable and moddablefix is now pointer based (rxfix=0 keeps the count gate as an explicit diagnostic).
+ * flushRx() drains whatever a previous run left, by the pointers, bounded; the capture counts count-vs-pointer mismatches.
  */
 
 export const MAX_DRAIN = 512;
@@ -113,11 +120,49 @@ export function rxAvailFixed(cnt, rd, wr) {
   if (wr < rd) return wr + RX_FIFO - rd;
   return cnt >= RX_FIFO ? RX_FIFO : 0;
 }
-/** what the drain loop asks the driver for: the hardware count (see rxRequest) */
+/**
+ * What the drain loop asks the driver for. v87: the pointer based count for moddable and moddablefix unless rxFix is 0
+ * (then the old rxfifo_cnt gate, which strands bytes when the count lags the pointers); idf and hosts without
+ * hardware access use the plain count (or null = always try).
+ */
 export function makeRxGate(driver, rxFix, getInfo, getCnt) {
   if (driver === "idf" || !getInfo) return getCnt || null;
-  if (driver !== "moddable" && rxFix) return () => { const w = getInfo(); if (w < 0) return -1; const i = rxInfoDecode(w); return rxAvailFixed(i.cnt, i.rd, i.wr); };
+  if (rxFix) return () => { const w = getInfo(); if (w < 0) return -1; const i = rxInfoDecode(w); return rxAvailFixed(i.cnt, i.rd, i.wr); };
   return getCnt || null;
+}
+
+/**
+ * Throw away what is in the receive FIFO now, by the pointers (never by the count alone): read until the pointers are
+ * equal. Bounded (o.maxReads, default 32 reads) because bytes may keep arriving and a stale count must not loop forever.
+ * o: {driver, buf, getRxInfo, maxReads}. Returns {discarded, reads, staleCnt, residual, before, after} (before / after = decoded rxInfo or null).
+ * staleCnt: the count still says bytes with equal pointers (nothing to read); residual: pointer-visible bytes left (still arriving).
+ */
+export function flushRx(serial, o) {
+  const buf = o.buf, getInfo = o.getRxInfo || null, maxReads = o.maxReads || 32;
+  const hw = !!getInfo && o.driver !== "idf";
+  const w0 = hw ? getInfo() : -1;
+  const out = { discarded: 0, reads: 0, staleCnt: 0, residual: 0, before: w0 >= 0 ? rxInfoDecode(w0) : null, after: null };
+  for (let r = 0; r < maxReads; r++) {
+    let req = buf.length;
+    if (hw) {
+      const w = getInfo();
+      if (w < 0) break;
+      const i = rxInfoDecode(w);
+      const avail = rxAvailFixed(i.cnt, i.rd, i.wr);
+      if (avail <= 0) { out.staleCnt = i.cnt; break; }
+      if (avail < req) req = avail;
+    }
+    const view = req >= buf.length ? buf : new Uint8Array(buf.buffer, buf.byteOffset || 0, req);
+    const n = serial.read(view);
+    out.reads++;
+    if (!(n > 0)) break;
+    out.discarded += n;
+  }
+  if (hw) {
+    const w = getInfo();
+    if (w >= 0) { out.after = rxInfoDecode(w); out.residual = rxAvailFixed(out.after.cnt, out.after.rd, out.after.wr); }
+  }
+  return out;
 }
 
 const hex2 = (b) => (b + 256).toString(16).slice(1);
@@ -132,7 +177,7 @@ export function makeRxCapture(cap = 256, reads = 64) {
   const bytes = new Uint8Array(cap), tail = new Uint8Array(64);
   const r8 = new Uint8Array(reads * 4), r16 = new Uint16Array(reads * 4);
   let c, dumped = false;
-  const reset = () => { c = { total: 0, reads: 0, zero: 0, stale: 0, ghostReads: 0, ghostBytes: 0, maxRead: 0, hasInfo: false }; dumped = false; };
+  const reset = () => { c = { total: 0, reads: 0, zero: 0, stale: 0, ghostReads: 0, ghostBytes: 0, maxRead: 0, hasInfo: false, mismatch: 0, maxOffset: 0, stranded: 0, lastOffset: 0, first: -1, fCnt: 0, fRd: 0, fWr: 0 }; dumped = false; };
   reset();
   return {
     reset,
@@ -150,6 +195,19 @@ export function makeRxCapture(cap = 256, reads = 64) {
         if (a.rd === a.wr && a.cnt > 0 && a.cnt < RX_FIFO) c.stale++;
         const promised = rxAvailFixed(a.cnt, a.rd, a.wr);
         if (n > promised) { c.ghostReads++; c.ghostBytes += n - promised; }
+        // v87: pointer difference minus rxfifo_cnt before the read (a byte that arrives between the two register reads
+        // gives a transient +-1; a constant offset is the lagging count seen on hardware)
+        const off = promised - a.cnt;
+        if (off !== 0) {
+          c.mismatch++;
+          if (Math.abs(off) > Math.abs(c.maxOffset)) c.maxOffset = off;
+          if (c.first < 0) { c.first = k; c.fCnt = a.cnt; c.fRd = a.rd; c.fWr = a.wr; }
+        }
+      }
+      if (i1 >= 0) {
+        const e = rxInfoDecode(i1), pe = rxAvailFixed(e.cnt, e.rd, e.wr);
+        c.lastOffset = pe - e.cnt;
+        if (e.cnt === 0 && pe > 0) c.stranded++;   // after the read the count says empty but the pointers still show bytes
       }
       if (k < reads) {
         const b = i0 >= 0 ? rxInfoDecode(i0) : { cnt: 0, rd: 0, wr: 0 }, e = i1 >= 0 ? rxInfoDecode(i1) : { cnt: 0, rd: 0, wr: 0 };
@@ -166,12 +224,12 @@ export function makeRxCapture(cap = 256, reads = 64) {
       const k = Math.min(head, c.total, cap);
       let h = "", a = "";
       for (let i = 0; i < k; i++) { h += hex2(bytes[i]); a += pr(bytes[i]); }
-      return { total: c.total, reads: c.reads, zero: c.zero, stale: c.stale, ghostReads: c.ghostReads, ghostBytes: c.ghostBytes, maxRead: c.maxRead, head: h, headAscii: a };
+      return { total: c.total, reads: c.reads, zero: c.zero, stale: c.stale, ghostReads: c.ghostReads, ghostBytes: c.ghostBytes, maxRead: c.maxRead, mismatch: c.mismatch, maxOffset: c.maxOffset, stranded: c.stranded, lastOffset: c.lastOffset, firstMismatch: c.first, head: h, headAscii: a };
     },
     /** console lines: totals, hex + ascii of the first bytes (32 per line), the tail, the first per-read facts */
     lines(label, o) {
       const nHex = (o && o.hex) || 128, nReads = (o && o.reads) || 24;
-      const out = [`rx capture [${label}]: ${c.total} B in ${c.reads} reads (zero=${c.zero} stale=${c.stale} ghostReads=${c.ghostReads} ghostBytes=${c.ghostBytes} maxRead=${c.maxRead}) first ${Math.min(c.total, nHex, cap)} B:`];
+      const out = [`rx capture [${label}]: ${c.total} B in ${c.reads} reads (zero=${c.zero} stale=${c.stale} ghostReads=${c.ghostReads} ghostBytes=${c.ghostBytes} maxRead=${c.maxRead} mismatch=${c.mismatch} maxOffset=${c.maxOffset} stranded=${c.stranded}) first ${Math.min(c.total, nHex, cap)} B:`];
       const shown = Math.min(c.total, nHex, cap);
       for (let i = 0; i < shown; i += 32) {
         let h = "", a = "";
@@ -193,3 +251,12 @@ export function makeRxCapture(cap = 256, reads = 64) {
     },
   };
 }
+
+/** one line for "rx check" / the log: how often and by how much the count and the pointers disagreed */
+export function mismatchLine(c) {
+  if (!c.hasInfo) return "count-vs-pointer: n/a";
+  return `count-vs-pointer: mismatch ${c.mismatch}/${c.reads} reads maxOffset ${c.maxOffset} lastOffset ${c.lastOffset} stranded ${c.stranded}` +
+    (c.first >= 0 ? ` first read #${c.first} cnt${c.fCnt} rd${c.fRd} wr${c.fWr}` : " first none");
+}
+/** UART_CONF1 word -> thresholds (receive FIFO full threshold, receive timeout) */
+export function conf1Decode(w) { return { full: w & 0x7f, tout: (w >>> 24) & 0x7f, toutEn: (w >>> 31) & 1 }; }

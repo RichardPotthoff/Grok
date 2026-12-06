@@ -409,6 +409,14 @@ void xs_uartdiag_rxinfo(xsMachine *the)
 	xsmcSetInteger(xsResult, (int)((status & 0xff) | (rd << 8) | (wr << 19)));
 }
 
+/* v87: UART_CONF1 (rxfifo_full_thrhd [6:0], txfifo_empty_thrhd [14:8], rx_tout_thrhd [30:24], rx_tout_en [31]): the receive
+   thresholds that decide when Moddable's onReadable fires (serial.c never sets them) */
+void xs_uartdiag_rxconf(xsMachine *the)
+{
+	int port = getPort(the, 0);
+	xsmcSetInteger(xsResult, (int)REG_READ(UART_CONF1_REG(port)));
+}
+
 /* UartDiag.rxMode(n): 1 = serial-fixed treats equal pointers + counter < 128 as empty (default), 0 = stock; returns the previous mode.
    rxMode() without argument only returns it. */
 void xs_uartdiag_rxmode(xsMachine *the)

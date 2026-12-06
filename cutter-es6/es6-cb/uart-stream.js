@@ -25,9 +25,18 @@
  * (possibly partial) accept, or true for "all k bytes". It must not throw; pump still treats
  * "output full" / "would overflow" as a refusal and retries on the kick if a caller does throw.
  *
+ * Ack watchdog (paced mode, needs io.later). A lost or stranded "ok" must not hang the stream forever:
+ *   - all lines sent, no ack for ackTimeoutMs (default 5000): the stream ends with state "done" and
+ *     stats().missingAcks = K, stats().warning = "missing acks: K ..." (the caller prints its rx check / dump);
+ *   - lines still to send, no ack for ackTimeoutMs, 2x, 4x ...: io.warn(text) once per level (not an abort:
+ *     a real printer may take long on one move); stats().ackWarnings counts them;
+ *   - no ack for stuckMs (default 60000, 0 = never): the stream ends with state "stopped" and a warning.
+ * io.diag() (optional) returns a small object (the FIFO cnt/rd/wr) that is kept as stats().fifoAtWarn
+ * and passed to io.warn(text, diag). "No ack" time counts from the last ack or, if later, the last write.
+ *
  * @param {ReturnType<import("./gcode-ring.js").gcodeRing>} ring
- * @param {{write: (pos: number, k: number) => boolean, defer: (fn: () => void) => void, later?: (fn: () => void, ms: number) => void, now: () => number}} io
- * @param {{mode?: "free" | "paced", inflight?: number, sliceMs?: number, hash?: boolean, onDone?: (s: object) => void}} [opts]
+ * @param {{write: (pos: number, k: number) => boolean, defer: (fn: () => void) => void, later?: (fn: () => void, ms: number) => void, now: () => number, warn?: (text: string, diag?: object) => void, diag?: () => object}} io
+ * @param {{mode?: "free" | "paced", inflight?: number, sliceMs?: number, hash?: boolean, ackTimeoutMs?: number, stuckMs?: number, onDone?: (s: object) => void}} [opts]
  */
 import { CELL, PAUSED_TIME, PAUSED_FULL, DONE } from "./gcode-ring.js";
 
@@ -45,6 +54,9 @@ export function uartStream(ring, io, opts) {
   let t0 = 0, tEnd = 0, lastWrite = -1, maxWriteGap = 0, maxSlice = 0, slices = 0, writes = 0, refused = 0;
   let onWritableCalls = 0, lastWritable = 0;
   const kickMs = (opts && opts.kickMs) || 8;
+  const ackTimeoutMs = opts && opts.ackTimeoutMs != null ? opts.ackTimeoutMs : 5000;
+  const stuckMs = opts && opts.stuckMs != null ? opts.stuckMs : 60000;
+  let lastAckAt = 0, ackWarnings = 0, warnLevel = 0, watchArmed = false, missingAcks = 0, warning = "", fifoAtWarn = null;
   let h = 0x811c9dc5;
 
   function schedule() { if (!scheduled && state === RUNNING) { scheduled = true; io.defer(safe(slice)); } }
@@ -126,6 +138,47 @@ export function uartStream(ring, io, opts) {
     if (ring.done && ring.ready() === 0 && (!paced || acks >= ring.lines)) finish(DONE_STATE);
     else if (hasUnsent()) scheduleKick();
   }
+  function diagNow() { try { return io.diag ? io.diag() : null; } catch (e) { return null; } }
+  function outstanding() { return ring.linesSent - acks; }
+  function armWatch() {
+    if (watchArmed || state !== RUNNING || !paced || !io.later || !(ackTimeoutMs > 0)) return;
+    watchArmed = true;
+    io.later(safe(watch), Math.max(50, Math.min(500, ackTimeoutMs >> 2)));
+  }
+  function watch() {
+    watchArmed = false;
+    if (state !== RUNNING) return;
+    const now = io.now();
+    const idle = now - (lastWrite > lastAckAt ? lastWrite : lastAckAt);
+    const out = outstanding();
+    if (out > 0 && idle >= ackTimeoutMs) {
+      const allSent = ring.done && ring.ready() === 0;
+      const d = diagNow();
+      const dtxt = d ? " fifo " + JSON.stringify(d) : "";
+      if (allSent) {
+        missingAcks = ring.lines - acks;
+        fifoAtWarn = d;
+        warning = "missing acks: " + missingAcks + " (all " + ring.lines + " lines sent, " + acks + " acked, no ack for " + idle + " ms)" + dtxt;
+        if (io.warn) io.warn(warning, d);
+        finish(DONE_STATE);
+        return;
+      }
+      if (stuckMs > 0 && idle >= stuckMs) {
+        fifoAtWarn = d;
+        warning = "stuck: no ack for " + idle + " ms with " + out + " lines outstanding, " + ring.linesSent + "/" + ring.lines + " sent" + dtxt;
+        if (io.warn) io.warn(warning, d);
+        finish(STOPPED);
+        return;
+      }
+      if (idle >= ackTimeoutMs * (1 << warnLevel)) {
+        warnLevel++; ackWarnings++;
+        fifoAtWarn = d;
+        const text = "no ack for " + idle + " ms: " + out + " lines outstanding, " + acks + " acks, " + ring.linesSent + " lines sent" + dtxt;
+        if (io.warn) io.warn(text, d);
+      }
+    }
+    armWatch();
+  }
   function finish(s) {
     if (state !== RUNNING) return;
     state = s; tEnd = io.now();
@@ -141,11 +194,12 @@ export function uartStream(ring, io, opts) {
       z: Math.round(ring.z * 1000) / 1000,
       maxSliceMs: maxSlice, maxWriteGapMs: maxWriteGap, slices, writes, refused,
       onWritable: onWritableCalls, lastWritable,
+      missingAcks, ackWarnings, warning: warning || undefined, fifoAtWarn: fifoAtWarn || undefined,
       fnv: hash ? (h >>> 0).toString(16).padStart(8, "0") : undefined,
     };
   }
   return {
-    start() { if (state !== IDLE) return; state = RUNNING; t0 = io.now(); schedule(); safe(pump)(); },
+    start() { if (state !== IDLE) return; state = RUNNING; t0 = io.now(); lastAckAt = t0; schedule(); safe(pump)(); armWatch(); },
     stop() { finish(STOPPED); },
     /** Serial onWritable(count): count bytes can be written now */
     writable(count) { onWritableCalls++; lastWritable = count; txFree = count; safe(pump)(); },
@@ -153,7 +207,7 @@ export function uartStream(ring, io, opts) {
     readable(bytes, n) {
       for (let i = 0; i < n; i++) {
         const b = bytes[i];
-        if (b === 10 || b === 13) { if (rxOk === 2) acks++; rxOk = 0; rxAtStart = true; continue; }
+        if (b === 10 || b === 13) { if (rxOk === 2) { acks++; lastAckAt = io.now(); warnLevel = 0; } rxOk = 0; rxAtStart = true; continue; }
         if (rxAtStart) { rxOk = b === 111 ? 1 : 3; rxAtStart = false; }   // 'o'
         else if (rxOk === 1) rxOk = b === 107 ? 2 : 3;                    // 'k'
       }

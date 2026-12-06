@@ -35,6 +35,8 @@ def main():
     ap.add_argument("--speed", type=float, default=25.0, help="mm/s for every move; 0 = use F from the file")
     ap.add_argument("--fast", action="store_true", help="reply ok immediately, no simulated motion")
     ap.add_argument("--no-ok", action="store_true", help="never reply (free-running mode needs no ok)")
+    ap.add_argument("--drop-ack-at", type=int, action="append", default=[], metavar="N",
+                    help="do not reply ok to line number N (1-based; repeat for several): tests the ESP32 missing-ack timeout, e.g. --drop-ack-at 35086")
     ap.add_argument("--out", default="received.gcode")
     ap.add_argument("--idle", type=float, default=5.0, help="seconds without data that end the run")
     ap.add_argument("--lines", type=int, default=0, help="end after this many lines (0 = idle timeout)")
@@ -119,7 +121,7 @@ def main():
                             planner.popleft()
                         start = max(time.monotonic(), planner[-1] if planner else 0.0)
                         planner.append(start + dur)
-                    if not a.no_ok:
+                    if not a.no_ok and nlines not in a.drop_ack_at:
                         ser.write(b"ok\n")
                     if a.lines and nlines >= a.lines:
                         raise StopIteration

@@ -614,6 +614,34 @@ onWritable 569 last=64 idle=554 inDrain=12 inWrite=3 inDrainWrite=0 txEmpty=400 
 (ack -> pump -> write). `txEmpty` vs `txRoom` is the hardware TX FIFO at the callback (`txRoom` = it fired with bytes still in the FIFO).
 Compare `rxfix=1` and `rxfix=0` (and `driver=idf`) on the same paced duck; the counters should MATCH in every case. `rxfix=0` is still
 available to compare onWritable rates (v85: 15230 vs 569).
+
+## v87: pointer gate by default, leftover flush, ack timeout
+
+**Hardware (v86).** `rxfix=1` exact. `rxfix=0` after closing and reopening the port hung: 35086 lines sent, 35085 acks. In every read the
+read / write pointers showed 2 bytes more than `rxfifo_cnt` (`#0 cnt12 rw764/650`: pointer difference 14), so a gate that reads only
+`rxfifo_cnt` bytes leaves 2 bytes behind ("k\n" of the last ack) and nothing ever pushes them out.
+
+**Now.**
+- Driver `moddable` and `moddablefix` gate on the pointers (`rxAvailFixed`) by default. `rxfix=0` (page checkbox, `&rxfix=0`) is the count gate, kept only to reproduce the problem.
+- `attach()` flushes the FIFO by the pointers before the stream starts and logs it:
+  `rx flush at start: discarded 2 B in 1 reads staleCnt 0 residual 0; fifo cnt 0 rd 12 wr 12; conf {"full":N,"tout":N,"toutEn":1} (values as read from UART_CONF1); gate=pointers`.
+- Paced ack watchdog: `ackTimeoutMs` (default 5000) / `stuckMs` (default 60000, 0 = never). After the last line, no ack for 5 s -> state `done`, `missingAcks: K`,
+  `WARN missing acks: K (all N lines sent, A acked, no ack for T ms) fifo {"cnt":0,"rd":..,"wr":..,"avail":2,"offset":2}` and the usual `rx check` + dump.
+  Mid-stream: `WARN no ack for 5000 ms: 4 lines outstanding ...` (again at 10 s, 20 s ...), no abort until `stuckMs`.
+- `rx check` has `count-vs-pointer: mismatch M/R reads maxOffset O lastOffset L stranded S first read #k cnt.. rd.. wr..`, then
+  `rx fifo now: ...; start flush: ...; conf {...}`.
+- `/status`: `rx.fifo` (live cnt / rd / wr / avail / offset), `rx.conf` (UART_CONF1 receive thresholds), `rx.flush`, `rx.mismatch` ...;
+  `maxLoopGapMs` / `gcDuringStream` stop at the end of the stream (`maxLoopGapSinceStreamEndMs`, `gcSinceStreamEnd` count afterwards);
+  gen self-tests print `overshoot` (the stop test runs per time-sliced step, so bytes / lines differ by up to one step between boots).
+- `/reopen?n=3&boot=<bootId>[&rxfix=0|1]` closes and reopens the port n times and logs `reopen #i: rx fifo at open cnt .. rd .. wr .. avail .. offset ..`.
+
+**Pi / ESP steps** (boot id from `/status`; `B=<bootId>`):
+1. Normal: `/start?mode=paced&boot=` ... expect `rx flush at start: discarded 0 B`, `gate=pointers`, `rx check ... MATCH`, `count-vs-pointer: mismatch 0/..` or a small constant offset (e.g. `maxOffset 2`) and `stranded 0`, state `done`, `missingAcks 0`.
+2. Reproduce the offset on purpose: `/start?mode=paced` (rxfix=1) to the end, `/reopen?n=3&boot=B` (note `offset` in each `rx fifo at open`), then `/start?mode=paced&rxfix=0&boot=B` (the port is reopened because the options differ).
+   Old behaviour expected: stream sends everything, `acks` one short; after 5 s: `state done`, `missingAcks 1`, `WARN missing acks: 1 ...`, `rx fifo now: cnt 0 ... avail 2 offset 2`, `stranded` > 0.
+3. Stop / restart: `/start?mode=paced`, after ~10 s `/stop?boot=B` (acks in flight), `/start?mode=paced` again (same port): `rx flush at start: discarded N B` with N = the bytes of the in-flight acks.
+4. Missing-ack timeout on purpose: start the simulator with `python3 pi/printer_sim.py --drop-ack-at 35086 ...` (no ok for the last line; `--drop-ack-at 1000` drops one in the middle: the window shrinks to 3 and the stream still finishes). The run must end by itself 5 s after the last line: `state done`, `missingAcks 1`, `WARN missing acks: 1 (all 35086 lines sent, 35085 acked, ...)`, then `rx check` and the dump.
+
 ###  v83: free mode with driver=idf, "output full", and a tio disconnect
 
 `/start?mode=free&driver=idf` used to throw `Exception Error: output full` once the 1024-byte IDF

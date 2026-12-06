@@ -31,6 +31,8 @@ export default class UartDiag {
   static build() @ "xs_uartdiag_build";
   /** v85: rxfifo_cnt [7:0], rx memory rd_addr [18:8], wr_addr [29:19] of a UART (one integer) */
   static rxInfo(port) @ "xs_uartdiag_rxinfo";
+  /** v87: UART_CONF1 word: rxfifo_full_thrhd [6:0], rx_tout_thrhd [30:24], rx_tout_en [31] (rx-drain.js conf1Decode) */
+  static rxConf(port) @ "xs_uartdiag_rxconf";
   /** v85: serial-fixed receive fix: rxMode(1|0) sets, returns the previous mode; rxMode() reads */
   static rxMode(mode) @ "xs_uartdiag_rxmode";
   /** v85: [staleCount, mode] (Uint8Array(8)) */

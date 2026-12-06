@@ -85,6 +85,7 @@ const cfg = {
   tx: num(config.txPin, 17), rx: num(config.rxPin, 16),
   uartPort: num(config.uartPort, 2), uartDriver: config.uartDriver || "moddable", uartRoute: config.uartRoute || "iomux",
   uartClk: num(config.uartClk, 0), uartTxOe: config.uartTxOe === "0" ? 0 : 1, uartRxFix: config.uartRxFix === "0" ? 0 : 1,
+  ackTimeoutMs: num(config.ackTimeoutMs, 5000), stuckMs: num(config.stuckMs, 60000),
 };
 // Changes on every boot. Diagnostic URLs must carry &boot=<this id> (the page reads it from /status): a browser
 // that retries a GET after the board crashed and rebooted sends the old id and is refused instead of crashing it again.
@@ -108,6 +109,10 @@ function gcTest(label) {
   return r;
 }
 /** the producer alone for `bytes` (thrown away) in sliceMs slices, as when streaming; then done() */
+// The stop test (`g.produced >= bytes`) runs after each time-sliced produce() step; a step ends when the ring is full or
+// the 5 ms slice is used up, and where a slice ends depends on timing (Wi-Fi, GC). So bytes / lines of two runs over the
+// same generator differ by up to one step (v86: 98378 B / 3492 lines vs 98348 B / 3491 lines, one 30-byte line); the
+// G-code itself is identical. `overshoot` is how far past the target the last step went.
 function genTest(label, bytes, done) {
   cursorReset(cursor);
   const g = gcodeRing(printer, cursor, { ring: cfg.ring, now: ms });
@@ -125,7 +130,7 @@ function genTest(label, bytes, done) {
     if (r !== DONE && g.produced < bytes) { Timer.set(guard(step), 0); return; }
     const el = ms() - t0, h1 = sampleHeap();
     sampleGc();
-    const res = { label, bytes: g.produced, lines: g.lines, ms: el, bytesPerSec: Math.round(g.produced * 1000 / el), slices, maxSliceMs: maxSlice, maxLoopGapMs: beat.maxGap, gc: gcState.total - gc0 };
+    const res = { label, bytes: g.produced, overshoot: g.produced - bytes, lines: g.lines, ms: el, bytesPerSec: Math.round(g.produced * 1000 / el), slices, maxSliceMs: maxSlice, maxLoopGapMs: beat.maxGap, gc: gcState.total - gc0 };
     log(`gen ${label}: ${JSON.stringify(res)}`);
     results[label] = res;
     done();
@@ -135,7 +140,7 @@ function genTest(label, bytes, done) {
 const results = {};
 
 // ---- streaming ----
-let port = null, stream = null, ring = null, last = null, lastLog = 0, startHeap = null;
+let port = null, stream = null, ring = null, last = null, lastLog = 0, startHeap = null, streamEnd = null;
 let portKey = "";
 /** o: {baud, port, transmit, receive, driver, route, callbacks?, rxPollMs?}; reopened when anything changes */
 function openPortFor(o) {
@@ -143,6 +148,21 @@ function openPortFor(o) {
   if (port && portKey !== key) closePort();
   if (!port) { port = openSerial(cfg.device ? { device: cfg.device, baud: o.baud } : o); portKey = key; }
   return port;
+}
+/** v87: close and reopen the port n times (same options) and log the receive FIFO right after each open */
+function reopenPort(baud, n, q) {
+  if (stream && stream.state === RUNNING) return { error: "stream running; /stop first" };
+  stopUartTest();
+  diag.stop();
+  const states = [];
+  for (let i = 0; i < n; i++) {
+    closePort();
+    openPortFor(uartOpts(baud, q));
+    const f = port.rxState();
+    states.push(f);
+    log(`reopen #${i + 1}: rx fifo at open ${f ? `cnt ${f.cnt} rd ${f.rd} wr ${f.wr} avail ${f.avail} offset ${f.offset}` : "n/a"} conf ${JSON.stringify(port.rxConf())}`);
+  }
+  return { reopened: n, states };
 }
 function closePort() {
   stopUartTest();
@@ -159,6 +179,9 @@ function dumpRx(why) {
     log(`rx check (${why}): rxCallback=${d.rxCallback} + rxPolled=${d.rxPolled} = ${sum}, rx.total=${total} ${match}` +
       (sum === total ? "" : " delta=" + (sum - total)) + ` nested=${d.rxNested || 0}`);
     if (port.wrLine) log(port.wrLine());
+    if (port.mismatchLine) log(port.mismatchLine());
+    const f = port.rxState ? port.rxState() : null, fl = port.rxFlush;
+    log(`rx fifo now: ${f ? `cnt ${f.cnt} rd ${f.rd} wr ${f.wr} avail ${f.avail} offset ${f.offset}` : "n/a"}; start flush: ${fl ? `discarded ${fl.discarded} B in ${fl.reads} reads` : "n/a"}; conf ${JSON.stringify(port.rxConf ? port.rxConf() : null)}`);
     if (total > 0) {
       log(`rx dump (${why}):`);
       for (const l of port.rxLines()) log(l);
@@ -184,15 +207,24 @@ function startStream(mode, baud, inflight, q) {
   const gcStream0 = gcState.total;
   startHeap = { ...startHeap, gcAcc: gcStream0 };
   resetGap();
+  streamEnd = null;
   stopUartTest();
-  stream = uartStream(ring, { write: port.write, defer: (fn) => Timer.set(guard(fn), 0), later: (fn, ms) => Timer.set(guard(fn), ms), now: ms },
-    { mode, inflight, sliceMs: cfg.sliceMs, hash: cfg.hash, onDone: guard((s) => {
+  stream = uartStream(ring, { write: port.write, defer: (fn) => Timer.set(guard(fn), 0), later: (fn, ms) => Timer.set(guard(fn), ms), now: ms,
+      warn: (text) => log("WARN " + text), diag: () => port.rxState() },
+    { mode, inflight, sliceMs: cfg.sliceMs, hash: cfg.hash, ackTimeoutMs: num(q && q.ackTimeout, cfg.ackTimeoutMs), stuckMs: num(q && q.stuck, cfg.stuckMs),
+      onDone: guard((s) => {
+      // freeze the loop-gap and GC figures of the stream itself; what happens afterwards (HTTP, /status, GC) is counted separately
+      sampleGc();
+      streamEnd = { maxLoopGapMs: beat.maxGap, gcDuringStream: gcState.total - gcStream0, endGc: gcState.total };
+      resetGap();
       last = status();
       log(`stream ${s.state}: ${JSON.stringify(last)}`);
       dumpRx(s.state);
       if (cfg.device && config.exitWhenDone === "1") Timer.set(guard(() => platformExit(0)), 2000);   // let the pty drain
     }) });
-  port.attach(ring, stream);
+  port.attach(ring, stream);     // also throws away what the previous run left in the receive FIFO (pointer based)
+  const fl = port.rxFlush, f0 = port.rxState(), cf = port.rxConf();
+  log(`rx flush at start: ${fl ? `discarded ${fl.discarded} B in ${fl.reads} reads staleCnt ${fl.staleCnt} residual ${fl.residual}` : "n/a"}; fifo ${f0 ? `cnt ${f0.cnt} rd ${f0.rd} wr ${f0.wr}` : "n/a"}; conf ${JSON.stringify(cf)}; gate=${port.driver === "idf" ? "idf" : port.diag.rxFix ? "pointers" : "count (rxfix=0 diagnostic)"}`);
   stream.start();
   log(`stream start: mode=${mode} baud=${baud}${mode === "paced" ? " inflight=" + inflight : ""} ring=${cfg.ring} slice=${cfg.sliceMs} ms uart${port.portNo} tx=GPIO${port.tx} rx=GPIO${port.rx} driver=${port.driver} route=${port.route} txoe=${port.diag.txoe}`);
   return { ok: true };
@@ -201,8 +233,10 @@ function status() {
   const s = stream ? stream.stats() : { state: "idle" };
   const d = port ? port.diag : {};
   const h = sampleHeap();
-  return { bootId, ...s, baud: port ? port.baud : cfg.baud, maxLoopGapMs: beat.maxGap,
-    gcDuringStream: startHeap ? gcState.total - startHeap.gcAcc : undefined,
+  const ended = !!streamEnd && stream && stream.state !== RUNNING;     // v87: frozen when the stream ends
+  return { bootId, ...s, baud: port ? port.baud : cfg.baud, maxLoopGapMs: ended ? streamEnd.maxLoopGapMs : beat.maxGap,
+    gcDuringStream: ended ? streamEnd.gcDuringStream : (startHeap ? gcState.total - startHeap.gcAcc : undefined),
+    maxLoopGapSinceStreamEndMs: ended ? beat.maxGap : undefined, gcSinceStreamEnd: ended ? gcState.total - streamEnd.endGc : undefined,
     onWritable: s.onWritable, lastWritable: s.lastWritable,
     writes: s.writes, refused: s.refused, acks: s.acks,
     writeErrors: d.writeErrors || 0, lastWriteError: d.lastError || "",
@@ -353,7 +387,7 @@ function startHttp() {
     log(`http: listening on port ${cfg.httpPort}, bootId ${bootId}`);
   } catch (e) { log(`http: ${e}`); }
 }
-const GUARDED = { "/square": 1, "/pinread": 1, "/loopback": 1, "/fifoprobe": 1, "/uartclk": 1, "/uartregs": 1, "/rxtest": 1 };
+const GUARDED = { "/square": 1, "/pinread": 1, "/loopback": 1, "/fifoprobe": 1, "/uartclk": 1, "/uartregs": 1, "/rxtest": 1, "/reopen": 1 };
 function handleRoute(request) {
   const p = request.path;
   if (GUARDED[p]) {
@@ -367,6 +401,11 @@ function handleRoute(request) {
     const q = query(request.query);
     const mode = q.mode === "free" ? "free" : "paced";
     const r = startStream(mode, num(q.baud, cfg.baud), num(q.n, cfg.inflight), q);
+    return json({ ...r, ...status() });
+  }
+  if (p === "/reopen") {
+    const q = query(request.query);
+    const r = reopenPort(num(q.baud, cfg.baud), Math.max(1, Math.min(10, num(q.n, 1))), q);
     return json({ ...r, ...status() });
   }
   if (p === "/uarttest") {
