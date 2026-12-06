@@ -242,13 +242,16 @@ function startUartTest(baud, q) {
     uartTest.n++;
     const line = "uart2 test " + uartTest.n + "\n";
     const before = port.txCount();
+    const allBefore = (port.driver === "moddable" && UartDiag.native) ? [UartDiag.txCount(0), UartDiag.txCount(1), UartDiag.txCount(2)] : null;
     const ok = port.writeRaw(line);
     const after = port.txCount();
+    const allAfter = allBefore ? [UartDiag.txCount(0), UartDiag.txCount(1), UartDiag.txCount(2)] : null;
     const d = port.diag;
     log("uart test " + uartTest.n + (ok ? " written" : " write refused") +
       (d.writeErrors ? " writeErrors=" + d.writeErrors + " " + d.lastError : "") +
       " onWritable=" + d.onWritable + " last=" + d.lastWritable + " rxCallback=" + d.rxCallback + " rxPolled=" + d.rxPolled +
-      (before >= 0 ? " txFifo " + before + "->" + after : ""));
+      (before >= 0 ? " txFifo " + before + "->" + after : "") +
+      (allAfter ? " txFifoAll " + allBefore.join(",") + "->" + allAfter.join(",") : ""));
     if (uartTest.n % 5 === 1) { const l = diag.snapshotLine(port); if (l) log("uart test " + l); }
   };
   uartTest = { n: 0, baud, timer: null, flushRx };

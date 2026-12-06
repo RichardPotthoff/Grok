@@ -25,6 +25,7 @@
 		"*": [
 			"./main",
 			"./serial-io",
+			"./rx-drain",
 			"./diag-tests",
 			"./wifi-session",
 			"./gc-delta"
@@ -56,6 +57,7 @@
 		"es6/*",
 		"es6-cb/*",
 		"serial-io",
+		"rx-drain",
 		"diag-tests",
 		"uartdiag",
 		"wifi-session",

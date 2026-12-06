@@ -34,8 +34,7 @@ import Serial from "embedded:io/serial";
 import Timer from "timer";
 import UartDiag from "uartdiag";
 import { CELL } from "es6-cb/gcode-ring";
-
-const MAX_DRAIN = 512;      // bytes one drainRx() call may take; a FIFO that never reads empty cannot spin forever
+import { MAX_DRAIN, rxRequest } from "rx-drain";
 
 export function errorText(e) {
   if (e == null) return "";
@@ -114,15 +113,12 @@ export function openSerial(o) {
       return total;
     }
     for (;;) {
-      // Only trust UART_STATUS.rxfifo_cnt. uart_ll_get_rxfifo_len (what xs_serial_read uses) also looks at
-      // the RX write/read pointers; when those are stale it returns a non-zero length even if rxfifo_cnt
-      // is 0, and reading an empty FIFO returns repeating garbage (v79 uarttest: rxPolled=385536).
-      let avail = rx.length;
-      if (UartDiag.native) {
-        avail = UartDiag.rxCount(portNo);
-        if (!(avail > 0)) break;
-        if (avail > rx.length) avail = rx.length;
-      }
+      // Moddable: only trust UART_STATUS.rxfifo_cnt (v79: uart_ll_get_rxfifo_len + a stale pointer
+      // returned junk and we logged rxPolled=385536). IDF: the driver ISR has already moved bytes
+      // into its ring, so rxfifo_cnt is almost always 0; idfRead uses uart_get_buffered_data_len.
+      const hw = (UartDiag.native && driver !== "idf") ? UartDiag.rxCount(portNo) : -1;
+      const avail = rxRequest(driver, hw, rx.length);
+      if (!(avail > 0)) break;
       const buf = avail >= rx.length ? rx : new Uint8Array(rx.buffer, 0, avail);
       const n = serial.read(buf);
       if (!(n > 0)) break;
@@ -180,7 +176,11 @@ export function openSerial(o) {
     poll() { const n = drainRx(); diag.rxPolled += n; return n; },
     loop(on) { if (UartDiag.native && !lin) UartDiag.loop(portNo, !!on); },
     txCount() { return UartDiag.native && !lin ? UartDiag.txCount(portNo) : -1; },
-    rxCount() { return UartDiag.native && !lin ? UartDiag.rxCount(portNo) : -1; },
+    rxCount() {
+      if (!UartDiag.native || lin) return -1;
+      // IDF: report the driver ring, not the hardware FIFO the ISR has already drained
+      return driver === "idf" ? UartDiag.idfRxCount(portNo) : UartDiag.rxCount(portNo);
+    },
     regs(out) { return UartDiag.native && !lin ? UartDiag.regs(portNo, tx, rxPin, out) : false; },
     set onRaw(fn) { onRaw = fn; },
     get onRaw() { return onRaw; },

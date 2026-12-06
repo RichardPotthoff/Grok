@@ -386,6 +386,20 @@ void xs_uartdiag_idf_read(xsMachine *the)
 	xsmcSetInteger(xsResult, got);
 }
 
+void xs_uartdiag_idf_rxcount(xsMachine *the)
+{
+	int port = getPort(the, 0);
+	size_t buffered = 0;
+	if (!gInstalled[port]) {
+		xsmcSetInteger(xsResult, -1);
+		return;
+	}
+	if (ESP_OK == uart_get_buffered_data_len(port, &buffered))
+		xsmcSetInteger(xsResult, (int)buffered);
+	else
+		xsmcSetInteger(xsResult, -1);
+}
+
 void xs_uartdiag_idf_close(xsMachine *the)
 {
 	int port = getPort(the, 0);

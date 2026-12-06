@@ -31,6 +31,8 @@ export default class UartDiag {
   static idfWrite(port, buffer) @ "xs_uartdiag_idf_write";
   /** read up to buffer.byteLength bytes without blocking; returns the count */
   static idfRead(port, buffer) @ "xs_uartdiag_idf_read";
+  /** bytes waiting in the IDF driver RX ring (not the hardware rxfifo_cnt) */
+  static idfRxCount(port) @ "xs_uartdiag_idf_rxcount";
   static idfClose(port) @ "xs_uartdiag_idf_close";
 }
 UartDiag.native = true;

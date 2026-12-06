@@ -56,6 +56,14 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## IDF driver RX: do not gate on the hardware FIFO (v81)
+
+- v80 hardware: UART2 TX works with `driver=idf` (`uart2 test N` on `/dev/gcode-uart`, `oenSel=0 gpioEn17=1`). A paced stream sent 4 lines (38 B, the inflight window); printer_sim replied `ok\n` four times, but the ESP showed `acks=0` and `rxPolled=0` and stalled. `driver=moddable` still puts nothing on the wire (open question, not blocking).
+- Cause: v80 `drainRx` gated every native read on `UartDiag.rxCount()` (hardware `rxfifo_cnt`). The IDF driver's ISR had already moved those bytes into its ring, so the count was 0 and `idfRead` (`uart_read_bytes` / `uart_get_buffered_data_len`) never ran.
+- Fix: for `driver=idf`, `drainRx` calls `serial.read` until it returns 0 (still capped at 512 B per call). The `rxfifo_cnt` gate stays for the Moddable driver. `port.rxCount()` on the IDF path reports the driver ring length, not the hardware FIFO (loopback / `/status` / snaps).
+- Cheap extra: uart test with `driver=moddable` logs `txFifoAll` for UART0/1/2 before and after each write, in case those bytes are landing on another UART.
+- SW `cutter-offline-v81-20261206`.
+
 ## UART2 TX pad output enable, RX poll, fifoprobe timing (v80)
 
 - v79 hardware: clock/reset already on (`clk=on memclk=on reset=off`); `/uartclk` changed nothing. FIFO poke by AHB and APB both worked (`afterWrite:3`, 39 TXD edges). `/uarttest` still put nothing on the wire: pin 17 pad level stayed 1, green LED dark. `txOutSel=0x500` is OUT_SEL=256 plus OEN_SEL=1; IO_MUX MCU_SEL=4 (U2TXD) was already right.

@@ -480,3 +480,22 @@ Evidence from IDF 6.1 and older IDF, and from Moddable:
 
 The log lines to send back: the `uart2 regs:` line (with the new `oenSel` / `gpioEn` fields) after the port is open, the `uart test 1 written …` line, and whether `tio` on `/dev/gcode-uart` showed `uart2 test N`.
 
+### v80 hardware: IDF TX works, paced acks stalled (v81)
+
+With `driver=idf` the uart test printed `uart2 test N` in tio on `/dev/gcode-uart` and `/regs` showed
+`oenSel=0 gpioEn17=1 txOutSel=0x100`. A paced start sent the inflight window (4 lines, 38 B, `writes=2`);
+`printer_sim` received them and replied `ok\n` four times, but the ESP stayed at `acks=0` / `rxPolled=0`
+and never sent another line. `driver=moddable` still produces nothing on the wire (open; the uart test now
+logs `txFifoAll` for UART0/1/2 around each write).
+
+v80 `drainRx` used `UartDiag.rxCount()` (hardware `rxfifo_cnt`) as a gate for every native driver. The IDF
+uart driver ISR had already drained that FIFO into its ring, so the gate was always 0 and `idfRead` was
+never called. v81 skips the gate when `driver=idf` and reads until `serial.read` returns 0 (MAX_DRAIN still
+applies). The Moddable path still refuses to read when `rxfifo_cnt` is 0. `port.rxCount()` on the IDF path
+reports the ring length (`uart_get_buffered_data_len`) so loopback / `/status` are not looking at an empty
+hardware counter.
+
+Flash v81, then on the Pi: `python3 pi/printer_sim.py --expect 2f230e05` on `/dev/gcode-uart`, and on the
+page set `driver=idf` and **start paced**. Progress should show `acks` rising with `lines`, and the
+simulator should finish with checksum `2f230e05`.
+

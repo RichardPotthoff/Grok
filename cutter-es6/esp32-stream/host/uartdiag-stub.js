@@ -12,6 +12,7 @@ export default class UartDiag {
   static idfOpen() { return -1; }
   static idfWrite() { return 0; }
   static idfRead() { return 0; }
+  static idfRxCount() { return -1; }
   static idfClose() {}
 }
 UartDiag.native = false;

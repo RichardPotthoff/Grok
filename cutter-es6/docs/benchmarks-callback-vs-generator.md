@@ -599,3 +599,11 @@ That is an IDF 6.1 change, not a Moddable typo: older `gpio_ll_iomux_out` wrote 
 
 The fifoprobe figures `accepted 320 B in 59 ms; drainedAtMs 10` were not a 9600-baud drain. The first Moddable write left `txfifo_cnt=0`, the two 20 ms pokes were counted in `writeMs`, and the "drain" sample was of an already-empty FIFO. The UART2 transmitter's rate is the poke (39 edges for 4 bytes), not those numbers.
 
+### 10.10 v80 paced run with driver=idf: acks never arrived (v81)
+
+TX on the IDF driver is fine (uart test text reached `/dev/gcode-uart`; a paced start sent 4 lines and
+printer_sim replied `ok\n` four times). The ESP counted `acks=0` because v80 `drainRx` gated reads on
+the hardware `rxfifo_cnt`. With `uart_driver_install` the IDF ISR has already moved those bytes into its
+ring, so the count stays 0 and `uart_read_bytes` is never called. v81 does not apply that gate to
+`driver=idf`.
+
