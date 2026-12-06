@@ -17,6 +17,8 @@ export default class UartDiag {
   static loop(port, on) @ "xs_uartdiag_loop";
   /** 0 = ESP-IDF default (IO_MUX direct when the pin is the default one), 1 = force the GPIO matrix, 2 = redo uart_set_pin */
   static route(port, tx, rx, mode) @ "xs_uartdiag_route";
+  /** after the port is open: clear OEN_SEL / OEN_INV on the TX pin and set GPIO_ENABLE (out = Uint8Array(16)) */
+  static txoe(port, tx, out) @ "xs_uartdiag_txoe";
   /** busy-poll for usec microseconds (max 50000) counting edges; out = Uint8Array(16): words TXD signal, TX pad, RXD signal, samples */
   static edges(port, tx, usec, out) @ "xs_uartdiag_edges";
   /** enable the UART bus + FIFO memory clock and release reset (pulse = 1 also pulses the reset); out = Uint8Array(24): clk_en, rst_en, mem_conf before, then after */

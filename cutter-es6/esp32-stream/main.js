@@ -77,7 +77,7 @@ const cfg = {
   httpPort: num(config.httpPort, 80), device: config.serialDevice || "",
   tx: num(config.txPin, 17), rx: num(config.rxPin, 16),
   uartPort: num(config.uartPort, 2), uartDriver: config.uartDriver || "moddable", uartRoute: config.uartRoute || "iomux",
-  uartClk: num(config.uartClk, 0),
+  uartClk: num(config.uartClk, 0), uartTxOe: config.uartTxOe === "0" ? 0 : 1,
 };
 // Changes on every boot. Diagnostic URLs must carry &boot=<this id> (the page reads it from /status): a browser
 // that retries a GET after the board crashed and rebooted sends the old id and is refused instead of crashing it again.
@@ -146,7 +146,7 @@ function uartOpts(baud, q) {
   q = q || {};
   const p = num(q.port, cfg.uartPort);
   return { baud, port: p, transmit: num(q.tx, cfg.tx), receive: num(q.rx, cfg.rx), driver: q.driver || cfg.uartDriver, route: q.route || cfg.uartRoute,
-    uartclk: num(q.uartclk, cfg.uartClk) };
+    uartclk: num(q.uartclk, cfg.uartClk), txoe: q.txoe !== undefined ? num(q.txoe, 1) : cfg.uartTxOe };
 }
 function startStream(mode, baud, inflight, q) {
   if (stream && stream.state === RUNNING) return { error: "running" };
@@ -168,7 +168,7 @@ function startStream(mode, baud, inflight, q) {
     } });
   port.attach(ring, stream);
   stream.start();
-  log(`stream start: mode=${mode} baud=${baud}${mode === "paced" ? " inflight=" + inflight : ""} ring=${cfg.ring} slice=${cfg.sliceMs} ms uart${port.portNo} tx=GPIO${port.tx} rx=GPIO${port.rx} driver=${port.driver} route=${port.route}`);
+  log(`stream start: mode=${mode} baud=${baud}${mode === "paced" ? " inflight=" + inflight : ""} ring=${cfg.ring} slice=${cfg.sliceMs} ms uart${port.portNo} tx=GPIO${port.tx} rx=GPIO${port.rx} driver=${port.driver} route=${port.route} txoe=${port.diag.txoe}`);
   return { ok: true };
 }
 function status() {
@@ -181,7 +181,7 @@ function status() {
     writes: s.writes, refused: s.refused, acks: s.acks,
     writeErrors: d.writeErrors || 0, lastWriteError: d.lastError || "",
     uart: { ...d, txFifo: port ? port.txCount() : -1, rxFifo: port ? port.rxCount() : -1 },
-    uartCfg: { port: cfg.uartPort, tx: cfg.tx, rx: cfg.rx, driver: cfg.uartDriver, route: cfg.uartRoute, uartClk: cfg.uartClk, native: !!UartDiag.native },
+    uartCfg: { port: cfg.uartPort, tx: cfg.tx, rx: cfg.rx, driver: cfg.uartDriver, route: cfg.uartRoute, uartClk: cfg.uartClk, uartTxOe: cfg.uartTxOe, native: !!UartDiag.native },
     uartTest: uartTestInfo(), diag: diag.status(),
     heap: h, peak: { chunk: peak.chunk, slot: peak.slot, minFree: peak.minFree === Infinity ? -1 : peak.minFree },
     wifi: wifiInfo, tests: results };
@@ -211,6 +211,7 @@ function stopUartTest() {
   if (!uartTest) return;
   if (uartTest.timer) Timer.clear(uartTest.timer);
   if (port) port.onRaw = null;
+  if (uartTest.flushRx) try { uartTest.flushRx(true); } catch (e) {}
   log("uart test stop after " + uartTest.n + " lines");
   uartTest = null;
 }
@@ -219,7 +220,23 @@ function startUartTest(baud, q) {
   stopUartTest();
   diag.stop();
   openPortFor(uartOpts(baud, q));
-  port.onRaw = (bytes, n) => { log("uart rx: " + rxText(bytes, n)); };
+  let rxWin = { t: ms(), n: 0, chunks: 0, sample: "" };
+  const flushRx = (force) => {
+    if (!rxWin.n) return;
+    const el = ms() - rxWin.t;
+    log(`uart rx: ${rxWin.n} B in ${rxWin.chunks} chunks over ${el} ms, sample ${rxWin.sample || "-"}${rxWin.n > 16 ? "..." : ""}`);
+    rxWin = { t: ms(), n: 0, chunks: 0, sample: "" };
+  };
+  port.onRaw = (bytes, n) => {
+    if (!(n > 0)) return;
+    if (!rxWin.sample) {
+      let h = "";
+      for (let i = 0; i < n && i < 16; i++) h += (bytes[i] + 256).toString(16).slice(1);
+      rxWin.sample = h;
+    }
+    rxWin.n += n; rxWin.chunks++;
+    if (ms() - rxWin.t >= 1000) flushRx();
+  };
   const tick = () => {
     if (!uartTest) return;
     uartTest.n++;
@@ -234,10 +251,10 @@ function startUartTest(baud, q) {
       (before >= 0 ? " txFifo " + before + "->" + after : ""));
     if (uartTest.n % 5 === 1) { const l = diag.snapshotLine(port); if (l) log("uart test " + l); }
   };
-  uartTest = { n: 0, baud, timer: null };
+  uartTest = { n: 0, baud, timer: null, flushRx };
   tick();
   uartTest.timer = Timer.repeat(tick, 1000);
-  log(`uart test start: baud=${baud} uart${port.portNo} tx=GPIO${port.tx} rx=GPIO${port.rx} driver=${port.driver} route=${port.route} (watch the FTDI in tio; /loopback and /square test the pins)`);
+  log(`uart test start: baud=${baud} uart${port.portNo} tx=GPIO${port.tx} rx=GPIO${port.rx} driver=${port.driver} route=${port.route} txoe=${port.diag.txoe} (watch the FTDI in tio on the UART adapter, not the console)`);
   return { ok: true, baud, port: port.portNo, driver: port.driver, route: port.route };
 }
 
@@ -245,7 +262,7 @@ function startUartTest(baud, q) {
 const Digital = (typeof device !== "undefined" && device.io && device.io.Digital) || null;
 const diag = makeDiag({
   Timer, now: ms, log, Digital, UartDiag,
-  defaults: { baud: cfg.baud, port: cfg.uartPort, tx: cfg.tx, rx: cfg.rx, driver: cfg.uartDriver, route: cfg.uartRoute, uartclk: cfg.uartClk },
+  defaults: { baud: cfg.baud, port: cfg.uartPort, tx: cfg.tx, rx: cfg.rx, driver: cfg.uartDriver, route: cfg.uartRoute, uartclk: cfg.uartClk, txoe: cfg.uartTxOe },
   busy: () => (stream && stream.state === RUNNING ? "stream running; /stop first" : null),
   openPort: (o) => { stopUartTest(); return openPortFor(o); },
   closePort,
@@ -257,7 +274,7 @@ const PAGE = `<!doctype html><meta name=viewport content="width=device-width,ini
 <h3>esp32-stream</h3><div><button onclick="go('/start?mode=paced')">start paced</button><button onclick="go('/start?mode=free')">start free</button><button onclick="go('/uarttest')">uart test</button><button onclick="go('/stop')">stop</button>
 <select id=b><option>115200<option>230400<option>460800<option>921600<option>9600</select>
 uart<select id=p><option>2<option>1</select><select id=d><option>moddable<option>idf</select><select id=r><option>iomux<option>matrix</select>
-<label><input type=checkbox id=c>uartclk</label></div>
+<label><input type=checkbox id=c>uartclk</label> <label><input type=checkbox id=t>txoe=0 (skip pad enable)</label></div>
 <fieldset><legend>pin / UART diagnostics (stop the stream first)</legend>
 <button onclick="go('/square?pin=17&hz=2')">square 17 @2Hz</button><button onclick="go('/square?pin=17&burst=1')">square 17 burst</button><button onclick="go('/square?pin=16&hz=2')">square 16 @2Hz</button><button onclick="go('/pinread?pin=16')">read pin 16</button><button onclick="go('/pinread?pin=17')">read pin 17</button><br>
 <button onclick="go('/loopback?internal=1')">loopback internal</button><button onclick="go('/loopback')">loopback 16-17 jumper</button><button onclick="go('/fifoprobe?baud=9600')">fifo probe 9600</button><button onclick="go('/regs')">registers</button><button onclick="go('/uartclk')">uartclk (clock on, reset off)</button></fieldset>
@@ -266,6 +283,7 @@ uart<select id=p><option>2<option>1</select><select id=d><option>moddable<option
 if(['/start','/uarttest','/loopback'].indexOf(o)>=0)u+=sep()+'baud='+b.value;
 if(['/start','/uarttest','/loopback','/fifoprobe','/regs','/uartclk'].indexOf(o)>=0)u+=sep()+'port='+p.value+'&driver='+d.value+'&route='+r.value;
 if(['/start','/uarttest','/loopback','/fifoprobe'].indexOf(o)>=0&&c.checked)u+=sep()+'uartclk=1';
+if(['/start','/uarttest','/loopback','/fifoprobe'].indexOf(o)>=0&&t.checked)u+=sep()+'txoe=0';
 if(['/square','/pinread','/loopback','/fifoprobe','/uartclk'].indexOf(o)>=0){if(!bid){s.textContent='waiting for /status (boot id)';return}u+=sep()+'boot='+bid}
 fetch(u).then(r=>r.json()).then(show).catch(e=>{s.textContent='request failed: '+e})}
 function show(j){const t=j&&(j.bootId||(j.status&&j.status.bootId));if(t)bid=t;s.textContent=JSON.stringify(j,null,1)}setInterval(()=>fetch('/status').then(r=>r.json()).then(show).catch(()=>{}),1000)</script>`;

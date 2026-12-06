@@ -23,6 +23,9 @@
  *   uartclk 0 (default) | 1 = also force the UART bus + FIFO-memory clock on and the reset off, before and
  *           after the port is opened | 2 = as 1 and pulse the port's reset before opening (v79 test of
  *           "UART2 is gated / in reset after Moddable's constructor"; UartDiag.clock)
+ *   txoe    1 (default, v80) = after open, clear the TX pin's OEN_SEL and set GPIO_ENABLE, so the pad is
+ *           actually driven. IDF 6.1's gpio_hal_iomux_out no longer does this (older gpio_ll_iomux_out set
+ *           oen_sel=0). 0 = leave the pin as uart_set_pin / the matrix route left it (diagnosis).
  *
  * Every read loop is bounded (MAX_DRAIN bytes per call) and every callback / timer body is wrapped in
  * try/catch: an exception in a timer or serial callback aborts XS and resets the board (v78 did).
@@ -56,7 +59,7 @@ function idfSerial(port, tx, rx, baud) {
 }
 
 /**
- * @param {{baud: number, device?: string, port?: number, transmit?: number, receive?: number, driver?: string, route?: string, callbacks?: boolean, rxPollMs?: number, uartclk?: number}} o
+ * @param {{baud: number, device?: string, port?: number, transmit?: number, receive?: number, driver?: string, route?: string, callbacks?: boolean, rxPollMs?: number, uartclk?: number, txoe?: number}} o
  * @returns {{attach(ring, stream): void, write(pos, k): boolean, writeRaw(data): boolean, close(): void, baud: number, diag: object}}
  */
 export function openSerial(o) {
@@ -68,8 +71,9 @@ export function openSerial(o) {
   const driver = lin ? "pty" : (o.driver || "moddable"), route = o.route || "iomux";
   const callbacks = o.callbacks !== false;
   const diag = { onWritable: 0, lastWritable: 0, writes: 0, refused: 0, writeErrors: 0, lastError: "", loggedError: false,
-    rxCallback: 0, rxPolled: 0, rxLimitHits: 0, callbackErrors: 0, port: portNo, driver, route, uartclk: o.uartclk | 0, clock: null };
-  const clockBuf = new Uint8Array(24);
+    rxCallback: 0, rxPolled: 0, rxLimitHits: 0, callbackErrors: 0, port: portNo, driver, route, uartclk: o.uartclk | 0, txoe: (o.txoe === undefined || o.txoe === null) ? 1 : (o.txoe | 0), clock: null, txOe: null };
+  const clockBuf = new Uint8Array(24), txoeBuf = new Uint8Array(16);
+  const txoeOn = (o.txoe === undefined || o.txoe === null) ? 1 : (o.txoe | 0);
   function applyClock(pulse) {
     if (!(o.uartclk > 0) || lin || !UartDiag.native) return;
     UartDiag.clock(portNo, pulse ? 1 : 0, clockBuf);
@@ -110,7 +114,17 @@ export function openSerial(o) {
       return total;
     }
     for (;;) {
-      const n = serial.read(rx);
+      // Only trust UART_STATUS.rxfifo_cnt. uart_ll_get_rxfifo_len (what xs_serial_read uses) also looks at
+      // the RX write/read pointers; when those are stale it returns a non-zero length even if rxfifo_cnt
+      // is 0, and reading an empty FIFO returns repeating garbage (v79 uarttest: rxPolled=385536).
+      let avail = rx.length;
+      if (UartDiag.native) {
+        avail = UartDiag.rxCount(portNo);
+        if (!(avail > 0)) break;
+        if (avail > rx.length) avail = rx.length;
+      }
+      const buf = avail >= rx.length ? rx : new Uint8Array(rx.buffer, 0, avail);
+      const n = serial.read(buf);
       if (!(n > 0)) break;
       total += n;
       deliver(rx, n);
@@ -145,6 +159,11 @@ export function openSerial(o) {
   const serial = driver === "idf" ? idfSerial(portNo, tx, rxPin, o.baud) : new Serial(opts);
   if (o.uartclk > 0 && !lin && UartDiag.native) applyClock(false);
   if (!lin && route === "matrix") UartDiag.route(portNo, tx, rxPin, 1);
+  if (txoeOn && !lin && UartDiag.native) {
+    UartDiag.txoe(portNo, tx, txoeBuf);
+    const w = new Uint32Array(txoeBuf.buffer);
+    diag.txOe = { outSelBefore: w[0], gpioEnBefore: w[1], outSelAfter: w[2], gpioEnAfter: w[3] };
+  }
   const pollMs = lin ? 0 : (o.rxPollMs ?? 5);
   let pollTimer = null;
   if (pollMs > 0 || driver === "idf") pollTimer = Timer.repeat(guarded(() => { diag.rxPolled += drainRx(); }), pollMs > 0 ? pollMs : 5);

@@ -56,6 +56,14 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## UART2 TX pad output enable, RX poll, fifoprobe timing (v80)
+
+- v79 hardware: clock/reset already on (`clk=on memclk=on reset=off`); `/uartclk` changed nothing. FIFO poke by AHB and APB both worked (`afterWrite:3`, 39 TXD edges). `/uarttest` still put nothing on the wire: pin 17 pad level stayed 1, green LED dark. `txOutSel=0x500` is OUT_SEL=256 plus OEN_SEL=1; IO_MUX MCU_SEL=4 (U2TXD) was already right.
+- Cause: IDF 6.1 `gpio_hal_iomux_out` only sets MCU_SEL. Older `gpio_ll_iomux_out` also wrote `oen_sel=0`. On the ESP32, OEN_SEL=1 takes the pad OE from GPIO_ENABLE_REG; after `gpio_output_disable` / `uart_release_pin` / Digital close that bit is 0, so the pad driver is off. Moddable serial.c only calls `uart_set_pin`.
+- Fix (default on): after the port opens, clear OEN_SEL / OEN_INV and set GPIO_ENABLE for the TX pin. Opt out with `txoe=0` / `uartTxOe=0`. Matrix route already used `esp_rom_gpio_connect_out_signal` (OE + ENABLE) and gets the same helper.
+- Also: `/regs` prints oenSel, oenInv, gpioEn17 and GPIO_ENABLE_REG. RX poll reads only when STATUS.rxfifo_cnt > 0 (the v79 garbage flood was `uart_ll_get_rxfifo_len` trusting stale pointers). `uart rx:` is at most one hex summary line per second. fifoprobe no longer includes the poke busy-waits in writeMs and does not report a drain time when the first JS write left the FIFO at 0 (the 59 ms / drainedAtMs 10 figures were that, not a 9600-baud drain).
+- SW `cutter-offline-v80-20261206`.
+
 ## UART2 clock hunt, crash fixes, boot-id guard (v79)
 
 - v78 hardware: wiring fine (/square blinks the FTDI LED, /pinread sees edges). /fifoprobe 9600: 320 B accepted, txFifo 0->0, then `XS abort: unhandled exception invalid buffer`; the browser re-sent the GET after the reset and crashed it again. /loopback?internal=1: `Chunk allocation: failed for 40968 bytes`, `XS abort: memory full`.

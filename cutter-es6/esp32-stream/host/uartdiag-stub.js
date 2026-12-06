@@ -5,6 +5,7 @@ export default class UartDiag {
   static rxCount() { return -1; }
   static loop() {}
   static route() {}
+  static txoe() {}
   static edges() {}
   static clock() {}
   static poke() {}

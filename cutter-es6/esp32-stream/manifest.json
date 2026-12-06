@@ -10,6 +10,7 @@
 		"uartDriver": "moddable",
 		"uartRoute": "iomux",
 		"uartClk": "0",
+		"uartTxOe": "1",
 		"baud": "115200",
 		"inflight": "4",
 		"autostart": "",

@@ -60,7 +60,7 @@ Config keys (`mcconfig … key=value`; defaults in `manifest.json`): `ssid`, `pa
 `free` | `uarttest` | `loopback` | `loopback-internal` | `fifoprobe` | `regs` | `square` | `square-burst` |
 `pinread` | empty), `baud` (115200), `inflight` (4), `sliceMs` (5), `ring` (2048), `hash` (1 = checksum while
 sending), `httpPort` (80), `txPin` (17), `rxPin` (16), `uartPort` (2; 1 puts UART1 on the same GPIO17 / GPIO16
-through the GPIO matrix), `uartDriver` (`moddable` | `idf`), `uartRoute` (`iomux` | `matrix`), `testBytes` (98304).
+through the GPIO matrix), `uartDriver` (`moddable` | `idf`), `uartRoute` (`iomux` | `matrix`), `uartClk` (0, not the default to force), `uartTxOe` (1, default: enable the TX pad after open; 0 to leave it), `testBytes` (98304).
 
 ## Wiring (FTDI TTL-232R-3V3 cable = G-code port)
 
@@ -414,7 +414,7 @@ you force them on.
 | `/uartclk?port=2` | sets `DPORT_UART2_CLK_EN`, `DPORT_UART_MEM_CLK_EN`, clears `DPORT_UART2_RST`, `DPORT_UART_MEM_RST`, `mem_pd`; `&pulse=1` also pulses the reset. Returns the register values before / after |
 | `uartclk=1` (or `2` = also pulse the reset first) on `/uarttest`, `/start`, `/loopback`, `/fifoprobe`, the page checkbox, `mcconfig … uartClk=1` | forces those bits on **before and after** Moddable's serial (or the IDF driver) opens the port; not the default |
 
-**Test order for the v79 firmware** (open `http://<IP>/`; the page adds the boot id; with curl, first
+**Test order for the v79 firmware** (superseded by the v80 order at the end of this file; v80 also needs `&boot=<bootId>`) (open `http://<IP>/`; the page adds the boot id; with curl, first
 `curl http://<IP>/status` and copy `bootId`, then add `&boot=<id>`; if the board resets, reload the page):
 
 1. **registers** (`/regs?port=2`) first, before anything opens UART2. Send the line. If `clk=OFF` or
@@ -434,3 +434,49 @@ you force them on.
 write that does not fit the ring (`output full`), polls reads, closes with `uart_driver_delete`, and every call
 checks the port is open (it throws a JS error instead of touching a missing driver). Errors surface as JSON
 `{"error": …}`, never as an abort.
+
+### v79 hardware result and v80 (TX pad output enable)
+
+Richard's v79 run showed the clock hypothesis was wrong, and located the silence in the pad's output enable.
+
+Hardware facts (ESP32-D0WDQ6, Moddable 10.1, IDF 6.1):
+
+- `/regs` after UART2 was opened: `clk=on memclk=on reset=off`, `clkdiv` is a correct 9600 or 115201 divider, `iomuxFunc=4` (U2TXD, the right IO_MUX function), `outSig=256` (GPIO matrix not used, as expected on the default pins), `txOutSel=0x500`, pin 17 pad level stuck at 1. `/uartclk` changed nothing (already on).
+- `/fifoprobe?baud=9600` poke: AHB `{afterWrite:3,max:3,txdEdges:39,end:0}` and APB the same. Four bytes into the FIFO, the hardware counter goes to 3, the UART TXD signal toggles ~40 times (10 bits x 4), then the FIFO drains. The UART2 transmitter works internally, and both FIFO addresses accept writes.
+- The same probe then said `accepted 320 B (never refused) in 59 ms; drainedAtMs 10`. That is not a 9600-baud drain (320 bytes need ~333 ms). See below.
+- `/uarttest` (moddable, iomux, uartclk=1): 115 lines "written", `onWritable=0`, `txFifo 0->0`, `rxPolled=385536`, repeating identical `uart rx:` garbage although `/regs` `rxFifo` is 0, green FTDI LED never lit.
+
+**Root cause (pad driver off).** `txOutSel=0x500` is `OUT_SEL=256` plus bit 10 set. On the ESP32, `GPIO_FUNCn_OUT_SEL_CFG.OEN_SEL` (bit 10) chooses the pad's output enable: 0 = the peripheral's OE, 1 = `GPIO_ENABLE_REG`. `OEN_INV` is bit 11 (0 here). With `OEN_SEL=1` and GPIO 17's enable bit presumably 0, the pad is high-Z (the FTDI pull-up holds it at 1) even though IO_MUX `MCU_SEL=4` routes U2TXD to the pin.
+
+Evidence from IDF 6.1 and older IDF, and from Moddable:
+
+- Moddable `serial.c` only calls `uart_param_config` then `uart_set_pin`. It does not program the GPIO matrix or the OE bits itself.
+- `uart_set_pin` / `_uart_set_pin6` (`esp_driver_uart/src/uart.c`) on the default UART2 pins (GPIO17 TX, GPIO16 RX) calls `uart_try_set_iomux_pin` -> `gpio_iomux_output` -> `gpio_hal_iomux_out`.
+- In IDF 5.x, `gpio_ll_iomux_out()` explicitly did `hw->func_out_sel_cfg[gpio_num].oen_sel = 0` then selected the IOMUX function (e.g. [esp-idf gpio_ll.h](https://github.com/espressif/esp-idf/blob/b86fe0c66ca17d5907ae26ecdffc9d4eb79cec07/components/hal/esp32/include/hal/gpio_ll.h)).
+- In IDF 6.1, `gpio_hal_iomux_out()` (`components/esp_hal_gpio/gpio_hal.c`) only calls `gpio_ll_func_sel` (sets `MCU_SEL`). A comment claims "as long as the func sel is not GPIO, the oe can only be controlled by the peripheral". That is not how the classic ESP32 register works: the gpio_struct comment says if `OUT_SEL` is 256 **or** `OEN_SEL` is 1, OE comes from `GPIO_ENABLE_DATA`.
+- `gpio_output_disable()` (used by `uart_release_pin`, `gpio_reset_pin`, and Moddable Digital close after `/square`) sets `oen_sel=1` and clears the ENABLE bit, then sets `MCU_SEL` to GPIO. A later `uart_set_pin` puts `MCU_SEL` back to U2TXD and leaves `OEN_SEL=1` and ENABLE off. That matches the measured `txOutSel=0x500` with `iomuxFunc=4`.
+
+**v80 fix (default on):** after the port opens (IO_MUX or matrix), clear `OEN_SEL` and `OEN_INV` on the TX pin and set its `GPIO_ENABLE` bit (`UartDiag.txoe`). The matrix route already uses `esp_rom_gpio_connect_out_signal` (sets `OEN_SEL=0` and ENABLE); the same helper is still applied so both routes end in a driven pad. Opt out with `txoe=0` on `/uarttest`, `/start`, `/loopback`, `/fifoprobe`, the page checkbox, or `mcconfig … uartTxOe=0`.
+
+`/regs` now prints `oenSel=`, `oenInv=`, `gpioEn17=` (the ENABLE bit for the TX pin) and the full `gpioEn=` value of `GPIO_ENABLE_REG`.
+
+**The fifoprobe 59 ms / drainedAtMs 10 anomaly.** This was a measurement and a reporting problem, not a wrong baud:
+
+- The first 8-byte Moddable/JS write left `txFifo=0`. At 9600 baud those 8 bytes need ~8 ms to leave the FIFO, so a counter of 0 right after the write means the bytes did not land in UART2's FIFO (or landed in another UART; the probe now also logs UART0/1/2 counts before and after that write).
+- Because the counter was 0, the probe then ran the two 20 ms AHB and APB pokes (which *do* land). v79 included those busy-waits in `writeMs`, so 40 ms + the tight JS loop ≈ 59 ms. v80 times only the write loops.
+- It then wrote the rest of the 320 bytes. `xs_serial_write` refuses only when `requested > 128 - txfifo_cnt`. If the counter stays 0 there is always room, so nothing is refused, in a few tens of milliseconds of JS, not 333 ms of wire time.
+- `drainedAtMs 10` was the first drain sample after that loop. The FIFO was already empty (it never held the JS-written bytes). v80 does not report a drain time when the first chunk left the counter at 0.
+- The poke result is the baud evidence: 39 TXD edges and a FIFO count of 3 after 4 bytes, then a drain, at a `clkdiv` that decodes to 9600. The UART2 transmitter and divider are fine. Why the JS / Moddable write path did not increment the same FIFO is still surprising (poke uses the same AHB address as `uart_ll_write_txfifo` / `xs_serial_write`) and is logged; it is separate from the pad OE bug. If the other-UART counts move, that is the answer.
+
+**The `uart rx:` garbage flood.** `xs_serial_read` uses `uart_ll_get_rxfifo_len`, which trusts the RX FIFO write/read pointers as well as `STATUS.rxfifo_cnt`. When the pointers are stale it can return a non-zero length even though `rxfifo_cnt` is 0, and reading an empty FIFO returns repeating junk. v79 polled every 5 ms and logged every chunk (`rxPolled=385536`). v80 only reads when `STATUS.rxfifo_cnt` is greater than 0, and only that many bytes, and logs at most one `uart rx:` line per second as hex with counts.
+
+**Test order for the v80 firmware** (open `http://<IP>/`; the page adds the boot id and leaves **txoe on** unless you tick "txoe=0"; with curl, get `bootId` from `/status` first):
+
+1. **registers** (`/regs?port=2`) after a uart test or after opening the port: confirm `clk=on`, and look at `oenSel=` / `gpioEn17=`. On a v79-like board, before the fix (or with `txoe=0`) you should still see `oenSel=1 gpioEn17=0`. With the default fix, `oenSel=0` and `gpioEn17=1`, and `txOutSel` should lose bit 10 (0x500 -> 0x100 if the matrix is unused).
+2. **uart test** at 115200, with `tio -b 115200 /dev/gcode-uart` (the FTDI, not the console) watching for `uart2 test N` once a second. The green LED should blink. The console should not flood `uart rx:` lines; at most one summary line per second.
+3. If step 2 works: **start paced** with `printer_sim` on the same FTDI (`/dev/gcode-uart`). Watch the progress lines (`acks`, `lines`, `bytes`).
+4. Optional, if you want to see the old pin state: tick **txoe=0**, run **uart test** again (LED should stay dark), then **registers**.
+5. Optional: **fifo probe 9600** (now with a correct writeMs and no false drain time). Send the `diag fifoprobe` lines, including the other-UART counts and the poke results.
+
+The log lines to send back: the `uart2 regs:` line (with the new `oenSel` / `gpioEn` fields) after the port is open, the `uart test 1 written …` line, and whether `tio` on `/dev/gcode-uart` showed `uart2 test N`.
+

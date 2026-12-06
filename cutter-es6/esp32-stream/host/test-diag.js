@@ -71,7 +71,7 @@ function makeEnv(f = {}) {
   const state = { clk: clockBits, rst: f.reset ? 1 << 23 : 0 };
   const UartDiag = {
     native: true,
-    calls: { regs: 0, clock: 0, poke: 0 },
+    calls: { regs: 0, clock: 0, poke: 0, txoe: 0 },
     regs(p, tx, rx, out) {
       assert.ok(out instanceof Uint8Array, "regs output must be a Uint8Array (xsmc rejects Uint32Array)");
       assert.ok(out.byteLength >= 80);
@@ -80,7 +80,7 @@ function makeEnv(f = {}) {
       const o = words(out);
       o.fill(0);
       o[0] = ((f.zeroFifo ? 0 : uart.fifo) << 16) | (uart.rx.length); o[3] = 2; o[4] = 1 << 27; o[6] = f.badBaud ? 1 : 694; o[7] = state.clk; o[8] = state.rst;
-      o[10] = 4 << 12; o[11] = 4 << 12 | 1 << 9; o[19] = 0x55415254; return true;
+      o[9] = f.oenSel ? 0x500 : 0x100; o[10] = 4 << 12; o[11] = 4 << 12 | 1 << 9; o[15] = f.oenSel ? 0 : (1 << 17); o[19] = 0x55415254; return true;
     },
     edges(p, tx, usec, out) {
       assert.ok(out instanceof Uint8Array && out.byteLength >= 16);
@@ -102,8 +102,21 @@ function makeEnv(f = {}) {
       assert.ok(out instanceof Uint8Array && out.byteLength >= 24);
       UartDiag.calls.poke++;
       const o = words(out);
-      const lands = f.pokeApbOnly ? mode === 1 : !f.zeroFifo;
-      o[0] = lands ? count : 0; o[1] = lands ? count : 0; o[2] = f.instant ? 30 : 0; o[3] = 0; o[4] = 9000; o[5] = 0;
+      const lands = f.pokeLands ? true : (f.pokeApbOnly ? mode === 1 : !f.zeroFifo);
+      o[0] = lands ? count : 0; o[1] = lands ? count : 0; o[2] = (f.instant || f.pokeLands) ? 30 : (lands ? 8 : 0); o[3] = 0; o[4] = 9000; o[5] = 0;
+    },
+    txCount(p) {
+      if (f.zeroFifo) return 0;
+      uart.drain(port ? port.baud : 115200);
+      return (port && p === port.portNo) ? uart.fifo : 0;
+    },
+    rxCount() { return uart.rx.length; },
+    txoe(p, tx, out) {
+      assert.ok(out instanceof Uint8Array && out.byteLength >= 16);
+      UartDiag.calls.txoe++;
+      const o = words(out);
+      o[0] = f.oenSel ? 0x500 : 0x100; o[1] = f.oenSel ? 0 : (1 << 17);
+      o[2] = 0x100; o[3] = (1 << 17);
     },
   };
   const env = {
@@ -113,6 +126,8 @@ function makeEnv(f = {}) {
     openPort(o) {
       if (port) env.closePort();
       if (o.uartclk > 0) UartDiag.clock(o.port, 0, new Uint8Array(24));
+      const txoeOn = (o.txoe === undefined || o.txoe === null) ? 1 : (o.txoe | 0);
+      if (txoeOn) UartDiag.txoe(o.port, o.transmit, new Uint8Array(16));
       opened++;
       uart.fifo = 0; uart.rx = []; uart.sent = []; uart.lastT = clock.now(); uart.loopbit = 0;
       const diagc = { rxCallback: 0, rxPolled: 0, onWritable: 0 };
@@ -244,7 +259,12 @@ function testRegs() {
   assert.equal(r.regs.rxPad.inputEnable, 1);
   assert.equal(r.regs.baudEstimate, Math.round(80000000 / 694));
   assert.equal(hwSummary(r.regs).clockEnabled, true);
+  assert.equal(r.regs.txPad.oenSel, 0);
+  assert.equal(r.regs.txPad.oenInv, 0);
+  assert.equal(r.regs.txPad.gpioEnBit, 1);
   assert.ok(/clkEn=0x1800000/.test(regsLine(r.regs)), regsLine(r.regs));
+  assert.ok(/oenSel=0 oenInv=0 gpioEn17=1/.test(regsLine(r.regs)), regsLine(r.regs));
+  assert.ok(/gpioEn=0x20000/.test(regsLine(r.regs)), regsLine(r.regs));
   assert.ok(/uart2 regs: .*intEna=\[TXFIFO_EMPTY\]/.test(regsLine(r.regs)));
   assert.equal(intNames(0), "-");
   assert.equal(intNames(0x4003), "RXFIFO_FULL|TXFIFO_EMPTY|TX_DONE");
@@ -369,5 +389,49 @@ function testUartClk() {
   console.log("ok uartclk");
 }
 
-testSquare(); testPinread(); testLoopbackGood(); testLoopbackFaults(); testFifoProbe(); testRegs(); testBusyAndStop(); testVerdicts(); testV78HardwareCases(); testNothingThrows(); testBoundedReceive(); testUartClk();
+
+function testV79HardwareFifoAnomaly() {
+  // v79 on hardware: poke AHB/APB both work, but JS writes never increment the UART2 counter;
+  // writeMs used to include the 2x20 ms poke waits; drainedAt was 10 ms because the FIFO was always empty.
+  const x = run({ zeroFifo: true, pokeLands: true, oenSel: true }, "fifoprobe", { baud: "9600" }, 4000);
+  const r = x.last.result;
+  assert.equal(r.txFifoFirstChunk, 0);
+  assert.equal(r.accepted, 320);
+  assert.equal(r.drainedAtMs, -1, "must not report a drain time when the FIFO never filled");
+  assert.ok(r.poke && r.poke.ahb.afterWrite > 0 && r.poke.apb.afterWrite > 0);
+  assert.ok(/direct FIFO poke works/.test(r.verdict), r.verdict);
+  assert.ok(/did not land/.test(r.verdict), r.verdict);
+  assert.ok(/pad driver is off/.test(r.verdict), r.verdict);
+  assert.equal(r.hwBefore.oenSel, 1);
+  assert.equal(r.hwBefore.gpioEnBit, 0);
+  console.log("ok v79 hardware fifo anomaly verdict");
+}
+
+function testTxOe() {
+  // default: txoe is on and UartDiag.txoe is called at open
+  let e = makeEnv({ jumper: true });
+  let d = makeDiag(e.env);
+  d.loopback({ internal: "1" });
+  assert.equal(e.UartDiag.calls.txoe, 1);
+  e.clock.advance(2000);
+  // opt-out
+  e = makeEnv({ jumper: true });
+  d = makeDiag(e.env);
+  d.loopback({ internal: "1", txoe: "0" });
+  assert.equal(e.UartDiag.calls.txoe, 0);
+  e.clock.advance(2000);
+  assert.equal(d.status().last.txoe, 0);
+  // decode of the v79 pin state
+  const a = new Uint32Array(20);
+  a[9] = 0x500; a[10] = 4 << 12; a[15] = 0; a[19] = 0x55415254;
+  const dec = decodeRegs(a, 2);
+  assert.equal(dec.txPad.outSignal, 256);
+  assert.equal(dec.txPad.oenSel, 1);
+  assert.equal(dec.txPad.oenInv, 0);
+  assert.equal(dec.txPad.gpioEnBit, 0);
+  assert.ok(/oenSel=1 oenInv=0 gpioEn17=0/.test(regsLine(dec)), regsLine(dec));
+  console.log("ok txoe default-on and opt-out");
+}
+
+testSquare(); testPinread(); testLoopbackGood(); testLoopbackFaults(); testFifoProbe(); testRegs(); testBusyAndStop(); testVerdicts(); testV78HardwareCases(); testNothingThrows(); testBoundedReceive(); testUartClk(); testV79HardwareFifoAnomaly(); testTxOe();
 console.log("all diag tests passed");

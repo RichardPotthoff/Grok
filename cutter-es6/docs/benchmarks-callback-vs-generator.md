@@ -591,3 +591,11 @@ for native buffers (Uint32Array -> `invalid buffer`), and a per-byte `Array.push
 40,960-byte chunk limit. v79 uses Uint8Array outputs, fixed buffers, bounded loops, try/catch around every entry,
 and a boot id so a browser retry after a reset cannot crash the board again.
 
+### 10.9 v79 on hardware: pad output enable, not the clock (v80)
+
+The UART2 clock, reset, baud divider and FIFO are fine: `/regs` showed `clk=on memclk=on reset=off`, and a 4-byte poke by either FIFO address left `txfifo_cnt=3`, produced 39 TXD edges and then drained. IO_MUX `MCU_SEL=4` (U2TXD) was already correct. The pin stayed idle high because `GPIO_FUNC17_OUT_SEL_CFG=0x500` has `OEN_SEL=1`, so the pad's output enable comes from `GPIO_ENABLE_REG`, and bit 17 was off.
+
+That is an IDF 6.1 change, not a Moddable typo: older `gpio_ll_iomux_out` wrote `oen_sel=0` before selecting the IOMUX function; 6.1's `gpio_hal_iomux_out` only sets `MCU_SEL` and assumes OE then comes from the peripheral. On the classic ESP32 it does not, once `OEN_SEL` has been left at 1 by `gpio_output_disable` / `uart_release_pin`. v80 clears `OEN_SEL` and sets `GPIO_ENABLE` after every open (default; `txoe=0` skips it).
+
+The fifoprobe figures `accepted 320 B in 59 ms; drainedAtMs 10` were not a 9600-baud drain. The first Moddable write left `txfifo_cnt=0`, the two 20 ms pokes were counted in `writeMs`, and the "drain" sample was of an already-empty FIFO. The UART2 transmitter's rate is the poke (39 edges for 4 bytes), not those numbers.
+

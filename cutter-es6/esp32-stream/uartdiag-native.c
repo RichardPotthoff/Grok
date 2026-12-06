@@ -72,7 +72,7 @@ static void putWords(uint8_t *out, const uint32_t *words, uint32_t count)
 	out[6]  UART_CLKDIV    integer divider [19:0], fraction [23:20] (sixteenths): baud = APB / (div + frac / 16)
 	out[7]  DPORT_PERIP_CLK_EN  bit 2 UART0, bit 5 UART1, bit 23 UART2, bit 24 UART memory
 	out[8]  DPORT_PERIP_RST_EN  same bits; 1 = held in reset
-	out[9]  GPIO_FUNCn_OUT_SEL_CFG of the tx pin: signal index [8:0] (256 = plain GPIO, 198 = UART2 TXD), oen_sel bit 10
+	out[9]  GPIO_FUNCn_OUT_SEL_CFG of the tx pin: signal index [8:0] (256 = plain GPIO, 198 = UART2 TXD), OUT_INV bit 9, OEN_SEL bit 10, OEN_INV bit 11
 	out[10] IO_MUX register of the tx pin: MCU_SEL [14:12] (2 = GPIO, 4 = UART2 on pins 16 / 17), FUN_IE bit 9
 	out[11] IO_MUX register of the rx pin
 	out[12] GPIO_FUNCm_IN_SEL_CFG of the UART RXD signal: pad [5:0], bit 7 = through the GPIO matrix
@@ -159,6 +159,43 @@ void xs_uartdiag_route(xsMachine *the)
 		if (ESP_OK != uart_set_pin(port, tx, rx, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE))
 			xsUnknownError("uart_set_pin failed");
 	}
+}
+
+/*
+	After uart_set_pin on the IO_MUX route, IDF 6.1's gpio_hal_iomux_out() only sets MCU_SEL (the IOMUX
+	function). Older IDF gpio_ll_iomux_out() also wrote oen_sel = 0 so the peripheral controlled the pad's
+	output enable. The ESP32 GPIO_FUNCn_OUT_SEL_CFG field OEN_SEL (bit 10) is: 0 = peripheral OE, 1 =
+	GPIO_ENABLE_REG. gpio_output_disable() (called from uart_release_pin, gpio_reset_pin, and Digital close)
+	sets oen_sel = 1 and clears the ENABLE bit; a later uart_set_pin leaves both that way. With MCU_SEL=4
+	(U2TXD) but oen_sel=1 and ENABLE bit 0, the pad driver is off: the UART transmits internally (FIFO and
+	TXD signal toggle) and the pin stays high-Z / idle high.
+
+	This helper: clear oen_sel and oen_inv, set GPIO_ENABLE for the TX pin (belt and suspenders: the
+	struct comment also says OUT_SEL==256 uses GPIO_ENABLE). Does not change OUT_SEL or MCU_SEL, so it is
+	safe after both the IO_MUX and the GPIO-matrix routes.
+	out[0..3] = OUT_SEL_CFG before, ENABLE_REG before, OUT_SEL_CFG after, ENABLE_REG after (the 0..31 register).
+*/
+void xs_uartdiag_txoe(xsMachine *the)
+{
+	int tx = getPin(the, 1);
+	uint8_t *out = getOut(the, 2, 4);
+	uint32_t o[4];
+	uint32_t cfgReg = GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * tx;
+	uint32_t enReg = (tx < 32) ? GPIO_ENABLE_REG : GPIO_ENABLE1_REG;
+
+	o[0] = REG_READ(cfgReg);
+	o[1] = REG_READ(enReg);
+
+	REG_WRITE(cfgReg, o[0] & ~(GPIO_FUNC0_OEN_SEL_M | GPIO_FUNC0_OEN_INV_SEL_M));
+	if (tx < 32)
+		REG_WRITE(GPIO_ENABLE_W1TS_REG, 1u << tx);
+	else
+		REG_WRITE(GPIO_ENABLE1_W1TS_REG, 1u << (tx - 32));
+	PIN_INPUT_ENABLE(GPIO_PIN_MUX_REG[tx]);		// still let /regs read the pad level
+
+	o[2] = REG_READ(cfgReg);
+	o[3] = REG_READ(enReg);
+	putWords(out, o, 4);
 }
 
 void xs_uartdiag_edges(xsMachine *the)
