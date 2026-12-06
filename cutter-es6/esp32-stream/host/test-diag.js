@@ -4,7 +4,7 @@
 // the verdict text must name it.
 //   node host/test-diag.js
 import assert from "node:assert/strict";
-import { makeDiag, decodeRegs, regsLine, hwSummary, verdictLoopback, verdictFifo, intNames } from "../diag-tests.js";
+import { makeDiag, decodeRegs, regsLine, hwSummary, verdictLoopback, verdictFifo, intNames, decodeSnap, snapLines, decodeBuild, verdictUartRegs } from "../diag-tests.js";
 
 // ---- virtual clock + timers ----
 function makeClock() {
@@ -56,6 +56,7 @@ function makeUart(clock, f) {   // f: {dead, padBroken, jumper, noRx}
 function makeEnv(f = {}) {
   const clock = makeClock();
   const uart = makeUart(clock, f);
+  uart.other = 0; uart.otherAt = 0; uart.alias = false;
   const log = [];
   const digitals = [];
   class Digital {
@@ -105,6 +106,23 @@ function makeEnv(f = {}) {
       const lands = f.pokeLands ? true : (f.pokeApbOnly ? mode === 1 : !f.zeroFifo);
       o[0] = lands ? count : 0; o[1] = lands ? count : 0; o[2] = (f.instant || f.pokeLands) ? 30 : (lands ? 8 : 0); o[3] = 0; o[4] = 9000; o[5] = 0;
     },
+    snap(tx, rx, out) {                // v84: 36 words; UART2 = the simulated uart, UART1 = bytes that landed there by the alias bug
+      assert.ok(out instanceof Uint8Array && out.byteLength >= 144);
+      if (f.snapThrow) throw new TypeError("invalid buffer");
+      uart.drain(port ? port.baud : 115200);
+      const baud = port ? port.baud : 115200;
+      const dt = clock.now() - uart.otherAt;
+      uart.other = Math.max(0, uart.other - Math.floor(dt * baud / 10000));
+      uart.otherAt = clock.now();
+      const o = words(out);
+      o.fill(0);
+      for (let n = 0; n < 3; n++) { o[8 * n + 3] = 1 << 27; o[8 * n + 5] = 694; }
+      o[2 * 8 + 0] = (Math.min(uart.fifo, 128) << 16);
+      o[1 * 8 + 0] = (Math.min(uart.other, 128) << 16);
+      o[24] = (1 << 2) | (1 << 5) | (1 << 23) | (1 << 24); o[25] = 0;
+      o[26] = 0x100; o[27] = 4 << 12; o[29] = 4 << 12; o[31] = 1 << 17; o[34] = 0x60020000; o[35] = 0x534e4150;
+    },
+    build() { return (f.stockOk ? 1 : 0) | (3 << 8) | (3 << 16); },
     txCount(p) {
       if (f.zeroFifo) return 0;
       uart.drain(port ? port.baud : 115200);
@@ -126,6 +144,8 @@ function makeEnv(f = {}) {
     openPort(o) {
       if (port) env.closePort();
       if (o.uartclk > 0) UartDiag.clock(o.port, 0, new Uint8Array(24));
+      if (f.openFail === o.driver) throw new Error("uart_driver_install failed: esp_err 258");
+      uart.alias = !!f.alias && o.driver === "moddable";
       const txoeOn = (o.txoe === undefined || o.txoe === null) ? 1 : (o.txoe | 0);
       if (txoeOn) UartDiag.txoe(o.port, o.transmit, new Uint8Array(16));
       opened++;
@@ -147,6 +167,7 @@ function makeEnv(f = {}) {
           uart.drain(o.baud);
           if (!f.zeroFifo && data.length > 128 - uart.fifo) return false;
           if (f.zeroFifo) return true;                 // v78 hardware: everything accepted, nothing in the FIFO
+          if (uart.alias) { uart.other += data.length; uart.otherAt = clock.now(); return true; }   // stock serial.c on IDF 6.1: UART1's FIFO
           uart.fifo += data.length;
           for (const b of data) uart.sent.push(b);
           return true;
@@ -433,5 +454,78 @@ function testTxOe() {
   console.log("ok txoe default-on and opt-out");
 }
 
-testSquare(); testPinread(); testLoopbackGood(); testLoopbackFaults(); testFifoProbe(); testRegs(); testBusyAndStop(); testVerdicts(); testV78HardwareCases(); testNothingThrows(); testBoundedReceive(); testUartClk(); testV79HardwareFifoAnomaly(); testTxOe();
+function testUartRegs() {
+  // 1. the v84 hypothesis: stock Moddable writes UART1, the fixed copy and the IDF driver write UART2
+  let x = run({ alias: true }, "uartregs", {}, 5000);
+  assert.equal(x.r.ok, true, JSON.stringify(x.r));
+  assert.equal(x.last.kind, "uartregs");
+  const res = x.last.result, by = {};
+  for (const ph of res.phases) by[ph.driver] = ph;
+  assert.deepEqual(res.phases.map((ph) => ph.driver), ["moddable", "moddablefix", "idf"]);
+  assert.ok(by.moddable.afterWrite[1] > 0 && by.moddable.afterWrite[2] === 0, JSON.stringify(by.moddable));
+  assert.ok(by.moddablefix.afterWrite[2] > 0 && by.moddablefix.afterWrite[1] === 0, JSON.stringify(by.moddablefix));
+  assert.ok(by.idf.afterWrite[2] > 0, JSON.stringify(by.idf));
+  assert.equal(by.moddable.edgesTxd, 0);
+  assert.ok(by.moddablefix.edgesTxd > 0 && by.idf.edgesTxd > 0);
+  assert.ok(/CONFIRMED.*UART_NUM_MAX/.test(res.verdict.summary), res.verdict.summary);
+  assert.ok(/moddable: bytes went to UART1 .* NOT UART2/.test(res.verdict.perDriver[0]), res.verdict.perDriver[0]);
+  assert.deepEqual(by.moddable.afterDrain, [0, 0, 0]);        // everything drained before the port was closed
+  assert.equal(x.e.state().opened, 3);
+  assert.ok(x.e.state().closedCount >= 3 && x.e.state().port === null, "port closed after every phase and at the end");
+  assert.equal(x.d.active, "");
+  const L = x.e.log;
+  assert.ok(L.some((l) => /uartregs start: uart2 tx=GPIO17 rx=GPIO16 baud 115200 drivers moddable,moddablefix,idf; stock serial.c "#if UART_NUM_MAX > 2" = FALSE/.test(l)), "start line");
+  for (const tag of ["before-open", "moddable opened", "moddable after-write", "moddable drained", "moddablefix after-write", "idf after-write"])
+    assert.ok(L.filter((l) => l.startsWith(`uartregs ${tag}:`)).length === 3, "three lines for " + tag);
+  assert.ok(L.some((l) => /uartregs moddable after-write: txFifo u0=0 u1=\d+ u2=0 \|/.test(l)));
+  const UL = L.filter((l) => l.startsWith("uartregs "));
+  assert.ok(UL.every((l) => l.length < 330), "console lines stay compact: " + Math.max(...UL.map((l) => l.length)));
+  // 2. everything works (a build where the alias is not the problem)
+  x = run({ stockOk: true }, "uartregs", {}, 5000);
+  assert.ok(/both Moddable drivers reach the UART/.test(x.last.result.verdict.summary), x.last.result.verdict.summary);
+  // 3. an open that throws is recorded, the other drivers still run
+  x = run({ alias: true, openFail: "idf" }, "uartregs", {}, 5000);
+  const idf = x.last.result.phases.find((ph) => ph.driver === "idf");
+  assert.ok(/esp_err 258/.test(idf.error), JSON.stringify(idf));
+  assert.ok(/CONFIRMED/.test(x.last.result.verdict.summary));
+  // 4. a subset, a bad list, other port / baud
+  x = run({}, "uartregs", { drivers: "idf" }, 3000);
+  assert.deepEqual(x.last.result.phases.map((ph) => ph.driver), ["idf"]);
+  assert.ok(/partial run/.test(x.last.result.verdict.summary));
+  x = run({}, "uartregs", { drivers: "bogus" }, 100);
+  assert.ok(/drivers= must list/.test(x.r.error));
+  x = run({ alias: true }, "uartregs", { baud: "9600" }, 9000);
+  assert.equal(x.last.result.baud, 9600);
+  assert.ok(/CONFIRMED/.test(x.last.result.verdict.summary), JSON.stringify(x.last.result));
+  // 5. busy stream refuses; host build (no natives) says so
+  const e = makeEnv(); e.env.busy = () => "stream running; /stop first";
+  assert.ok(/stream running/.test(makeDiag(e.env).uartregs({}).error));
+  const e2 = makeEnv(); e2.env.UartDiag = { native: false };
+  assert.ok(/needs the ESP32 build/.test(makeDiag(e2.env).uartregs({}).error));
+  // 6. a throwing native ends the run with an error instead of aborting XS
+  x = run({ snapThrow: true }, "uartregs", {}, 3000);
+  assert.ok(x.r.error || (x.last && x.last.error) || (x.last.result && x.last.result.error), JSON.stringify(x.r) + JSON.stringify(x.last));
+  // 7. decoders
+  const a = new Uint32Array(36);
+  a[2 * 8] = (7 << 16) | 3; a[2 * 8 + 3] = 1 << 27; a[2 * 8 + 5] = 694; a[24] = (1 << 23) | (1 << 24); a[25] = 1 << 5; a[26] = 0x500; a[34] = 0x6002e000;
+  const d = decodeSnap(a, 17, 16);
+  assert.equal(d.u[2].txFifo, 7); assert.equal(d.u[2].rxFifo, 3); assert.equal(d.u[2].baud, 115274);
+  assert.equal(d.u[2].clk, true); assert.equal(d.u[1].clk, false); assert.equal(d.u[1].rst, true); assert.equal(d.memClk, true);
+  assert.equal(d.txPad.oenSel, 1); assert.equal(d.txPad.outSig, 256);
+  assert.ok(/txFifo u0=0 u1=0 u2=7 \| rxFifo u0=0 u1=0 u2=3/.test(snapLines("t", d)[0]));
+  assert.ok(/clk u0=OFF u1=OFF u2=on/.test(snapLines("t", d)[0]) && /u1=ASSERTED/.test(snapLines("t", d)[0]));
+  assert.deepEqual(decodeBuild((3 << 8) | (3 << 16)), { stockUart2Branch: false, uartNumMax: 3, socUartHp: 3 });
+  assert.deepEqual(decodeBuild(1 | (3 << 8) | (3 << 16)).stockUart2Branch, true);
+  const v = verdictUartRegs({ stockUart2Branch: false, uartNumMax: 3 }, 2, [
+    { driver: "moddable", afterWrite: [0, 0, 0], edgesTxd: 0, edgesPad: 0 },
+    { driver: "moddablefix", afterWrite: [0, 0, 20], edgesTxd: 300, edgesPad: 300 }]);
+  assert.ok(/CONFIRMED/.test(v.summary) && /no UART FIFO/.test(v.perDriver[0]), JSON.stringify(v));
+  const v2 = verdictUartRegs({ stockUart2Branch: true }, 2, [
+    { driver: "moddable", afterWrite: [0, 0, 0], edgesTxd: 0, edgesPad: 0 }, { driver: "moddablefix", afterWrite: [0, 0, 0], edgesTxd: 0, edgesPad: 0 },
+    { driver: "idf", afterWrite: [0, 0, 12], edgesTxd: 100, edgesPad: 100 }]);
+  assert.ok(/neither Moddable build reaches UART2 but the IDF driver does/.test(v2.summary), v2.summary);
+  console.log("ok uartregs (alias, fixed, idf, errors, decoders)");
+}
+
+testSquare(); testPinread(); testLoopbackGood(); testLoopbackFaults(); testFifoProbe(); testRegs(); testBusyAndStop(); testVerdicts(); testV78HardwareCases(); testNothingThrows(); testBoundedReceive(); testUartClk(); testV79HardwareFifoAnomaly(); testTxOe(); testUartRegs();
 console.log("all diag tests passed");

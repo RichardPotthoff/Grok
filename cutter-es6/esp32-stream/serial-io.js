@@ -21,7 +21,9 @@
  * v78: the receive side is also polled (rxPollMs, default 5 ms; serial.read() reads the FIFO directly), so
  * paced mode works even if the UART interrupt never reaches JS. Options for the "silent UART" hunt:
  *   port    0..2  (default 2: GPIO17 = TX, GPIO16 = RX; UART1 or UART0 go through the GPIO matrix)
- *   driver  "moddable" (default, ECMA-419 serial.c) | "idf" (ESP-IDF uart driver via uartdiag-native.c)
+ *   driver  "moddable" (default, ECMA-419 serial.c; on IDF 6.1 port 2 is UART1, see README v84) |
+ *            "moddablefix" (same driver with the UART2 branch fixed, serial-fixed-native.c) |
+ *            "idf" (ESP-IDF uart driver via uartdiag-native.c)
  *   route   "iomux" (default, whatever uart_set_pin chose) | "matrix" (force the GPIO matrix after open)
  *   callbacks false = no onWritable / onReadable at all (no interrupt involved; polling only)
  *   uartclk 0 (default) | 1 = also force the UART bus + FIFO-memory clock on and the reset off, before and
@@ -35,6 +37,7 @@
  * try/catch: an exception in a timer or serial callback aborts XS and resets the board (v78 did).
  */
 import Serial from "embedded:io/serial";
+import SerialFixed from "serial-fixed";
 import Timer from "timer";
 import UartDiag from "uartdiag";
 import { CELL } from "es6-cb/gcode-ring";
@@ -165,7 +168,7 @@ export function openSerial(o) {
   if (lin) opts.device = o.device;
   else { opts.port = portNo; opts.transmit = tx; opts.receive = rxPin; }
   if (o.uartclk > 0 && !lin && UartDiag.native) applyClock(o.uartclk > 1);
-  const serial = driver === "idf" ? idfSerial(portNo, tx, rxPin, o.baud) : new Serial(opts);
+  const serial = driver === "idf" ? idfSerial(portNo, tx, rxPin, o.baud) : driver === "moddablefix" ? new SerialFixed(opts) : new Serial(opts);
   if (o.uartclk > 0 && !lin && UartDiag.native) applyClock(false);
   if (!lin && route === "matrix") UartDiag.route(portNo, tx, rxPin, 1);
   if (txoeOn && !lin && UartDiag.native) {

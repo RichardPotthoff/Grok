@@ -8,6 +8,8 @@
  *   fifoprobe /fifoprobe?baud=9600&port=2          fill the TX FIFO, watch it drain (baud accuracy)
  *   regs      /regs?port=2&tx=17&rx=16             decoded UART + pin registers
  *   uartclk   /uartclk?port=2[&pulse=1]            force the UART bus clock on / reset off (before: after: values)
+ *   uartregs  /uartregs?port=2[&drivers=moddable,moddablefix,idf][&baud=115200][&cb=1]   (v84) open the port with each driver in turn,
+ *             write a short line, snapshot all three UARTs before / after the write / after the drain: which UART got the bytes?
  *   txoe      option txoe=0 on /uarttest /start /loopback /fifoprobe to skip the pad-enable fix (default is on)
  * Results go to the console (one line each) and to /status under "diag".
  *
@@ -69,6 +71,63 @@ export function regsLine(d) {
     ` | hex: status=${d.hex.status} conf0=${d.hex.conf0} clkdiv=${d.hex.clkdiv} clkEn=${d.hex.clkEn} rstEn=${d.hex.rstEn} memConf=${d.hex.memConf} txIoMux=${d.hex.txIoMux} txOutSel=${d.hex.txOutSel} gpioEn=${d.hex.gpioEn}`;
 }
 
+/**
+ * v84: UartDiag.snap words (layout in uartdiag-native.c) -> per-UART facts. a: Uint32Array(36).
+ */
+export function decodeSnap(a, tx = 17, rx = 16) {
+  const bits = [2, 5, 23];
+  const u = [0, 1, 2].map((n) => {
+    const b = 8 * n, st = a[b] >>> 0;
+    const div = (a[b + 5] & 0xfffff) + ((a[b + 5] >>> 20) & 0xf) / 16;
+    const src = (a[b + 3] >>> 27) & 1 ? 80000000 : 1000000;
+    return { n, txFifo: (st >>> 16) & 0xff, rxFifo: st & 0xff, txState: (st >>> 24) & 0xf, txd: st >>> 31,
+      intRaw: intNames(a[b + 1]), intEna: intNames(a[b + 2]), conf0: hex(a[b + 3]), conf1: hex(a[b + 4]), clkdiv: hex(a[b + 5]),
+      baud: div > 0 ? Math.round(src / div) : 0, memConf: hex(a[b + 6]), txMem: hex(a[b + 7]),
+      clk: !!(a[24] & (1 << bits[n])), rst: !!(a[25] & (1 << bits[n])) };
+  });
+  const gpioEn = a[31] >>> 0, gpioIn = a[32] >>> 0;
+  const bit = (r, pin) => (pin < 32 ? (r >>> pin) & 1 : 0);
+  return { u, memClk: !!(a[24] & (1 << 24)), clkEn: hex(a[24]), rstEn: hex(a[25]), fifoAddr2: hex(a[34]), rxMem2: hex(a[33]),
+    txPad: { pin: tx, outSig: a[26] & 0x1ff, oenSel: (a[26] >>> 10) & 1, oenInv: (a[26] >>> 11) & 1, iomux: hex(a[27]), func: (a[27] >>> 12) & 7, gpioEn: bit(gpioEn, tx), level: bit(gpioIn, tx) },
+    rxPad: { pin: rx, func: (a[29] >>> 12) & 7, level: bit(gpioIn, rx), u2rxdIn: hex(a[30]) } };
+}
+/** three short console lines for one snapshot */
+export function snapLines(tag, d) {
+  const on = (b) => (b ? "on" : "OFF"), by = (f) => d.u.map(f).join(" ");
+  const l1 = `uartregs ${tag}: txFifo ${by((x) => `u${x.n}=${x.txFifo}`)} | rxFifo ${by((x) => `u${x.n}=${x.rxFifo}`)} | txState ${by((x) => `u${x.n}=${x.txState}`)}` +
+    ` | clk ${by((x) => `u${x.n}=${on(x.clk)}`)} memclk=${on(d.memClk)} | reset ${by((x) => `u${x.n}=${x.rst ? "ASSERTED" : "off"}`)} (clkEn=${d.clkEn} rstEn=${d.rstEn})`;
+  const x = d.u[2];
+  const l2 = `uartregs ${tag}: u2 conf0=${x.conf0} conf1=${x.conf1} clkdiv=${x.clkdiv} (~${x.baud} baud) memConf=${x.memConf} intRaw=[${x.intRaw}] intEna=[${x.intEna}] txMem=${x.txMem} rxMem=${d.rxMem2} fifoAddr=${d.fifoAddr2}`;
+  const y = d.u[1];
+  const l3 = `uartregs ${tag}: u1 conf0=${y.conf0} clkdiv=${y.clkdiv} (~${y.baud} baud) intEna=[${y.intEna}] txMem=${y.txMem} | pads: tx${d.txPad.pin} outSig=${d.txPad.outSig} oenSel=${d.txPad.oenSel} gpioEn=${d.txPad.gpioEn}` +
+    ` func=${d.txPad.func} lvl=${d.txPad.level} | rx${d.rxPad.pin} func=${d.rxPad.func} lvl=${d.rxPad.level} u2rxdIn=${d.rxPad.u2rxdIn}`;
+  return [l1, l2, l3];
+}
+/** build = UartDiag.build() word; phases = [{driver, error?|wrote, afterWrite: [u0,u1,u2 txFifo], edgesTxd, edgesPad}] */
+export function decodeBuild(w) { return { stockUart2Branch: !!(w & 1), uartNumMax: (w >>> 8) & 0xff, socUartHp: (w >>> 16) & 0xff }; }
+export function verdictUartRegs(build, port, phases) {
+  const out = [];
+  const where = (ph) => {
+    if (ph.error) return `open failed (${ph.error})`;
+    const hits = ph.afterWrite.map((c, i) => (c > 0 ? i : -1)).filter((i) => i >= 0);
+    const wire = ph.edgesTxd > 0 || ph.edgesPad > 0;
+    if (hits.includes(port) || wire) return hits.includes(port) && wire ? `bytes reached UART${port} (FIFO ${ph.afterWrite[port]}) and TXD toggled (${ph.edgesTxd}/${ph.edgesPad} edges)` : hits.includes(port) ? `bytes reached UART${port} FIFO (${ph.afterWrite[port]}) but TXD did not toggle` : `TXD toggled (${ph.edgesTxd}/${ph.edgesPad} edges) although the UART${port} FIFO counter read 0 after the write`;
+    if (hits.length) return `bytes went to UART${hits[0]} (FIFO ${ph.afterWrite[hits[0]]}), NOT UART${port}; UART${port} FIFO stayed 0, no TXD edges`;
+    return `bytes reached no UART FIFO and TXD stayed quiet (UART${port} FIFO 0)`;
+  };
+  const by = {};
+  for (const ph of phases) { ph.where = where(ph); by[ph.driver] = ph; out.push(`${ph.driver}: ${ph.where}`); }
+  const ok = (ph) => ph && !ph.error && (ph.afterWrite[port] > 0 || ph.edgesTxd > 0);
+  const m = by.moddable, f = by.moddablefix, i = by.idf;
+  let summary;
+  if (m && f && !ok(m) && ok(f))
+    summary = `CONFIRMED: stock Moddable serial.c does not drive UART${port} on this IDF${build.stockUart2Branch ? "" : " (its `#if UART_NUM_MAX > 2` is " + build.stockUart2Branch + " here: UART_NUM_MAX=" + build.uartNumMax + " is an enum, not a macro, so the UART2 branch is compiled out)"}; the SOC_UART_HP_NUM fix (driver=moddablefix) does.`;
+  else if (m && f && ok(m) && ok(f)) summary = "both Moddable drivers reach the UART: the UART_NUM_MAX alias is not the (only) problem on this board";
+  else if (m && f && !ok(m) && !ok(f)) summary = ok(i) ? "neither Moddable build reaches UART" + port + " but the IDF driver does: the cause is not only the UART_NUM_MAX alias (compare the clk/reset/conf0 lines)" : "no driver reached the UART: check the pads / clock lines";
+  else summary = "partial run: " + out.join("; ");
+  return { summary, perDriver: out };
+}
+
 const errText = (e) => (e && e.message) ? String(e.message) : String(e);
 const int = (v, d) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : d; };
 const flt = (v, d) => { const n = parseFloat(v); return Number.isFinite(n) ? n : d; };
@@ -85,6 +144,7 @@ export function makeDiag(env) {
   const edgeBytes = new Uint8Array(16), edgeWords = new Uint32Array(edgeBytes.buffer);
   const pokeBytes = new Uint8Array(24), pokeWords = new Uint32Array(pokeBytes.buffer);
   const clockBytes = new Uint8Array(24), clockWords = new Uint32Array(clockBytes.buffer);
+  const snapBytes = new Uint8Array(144), snapWords = new Uint32Array(snapBytes.buffer);
   const GOT = 256, got = new Uint8Array(GOT), pattern = new Uint8Array(120), chunk8 = new Uint8Array(8).fill(0x55);
   const native = !!(env.UartDiag && env.UartDiag.native);
   let act = null;
@@ -248,6 +308,67 @@ export function makeDiag(env) {
     return env.openPort(o);
   }
 
+  // ---- /uartregs (v84): which UART does each driver write to? ----
+  const DRIVERS = ["moddable", "moddablefix", "idf"];
+  function uartregs(q) {
+    if (!native) return { error: "needs the ESP32 build" };
+    const g = guard(); if (g) return g;
+    const port = int(q.port, env.defaults.port), { tx, rx } = pins(q, port);
+    const baud = int(q.baud, env.defaults.baud);
+    const names = String(q.drivers || DRIVERS.join(",")).split(",").filter((n) => DRIVERS.indexOf(n) >= 0);
+    if (!names.length) return { error: "drivers= must list moddable, moddablefix and/or idf" };
+    const snap = (tag) => {
+      env.UartDiag.snap(tx, rx, snapBytes);
+      const d = decodeSnap(snapWords, tx, rx);
+      for (const l of snapLines(tag, d)) log(l);
+      return d;
+    };
+    const build = decodeBuild(env.UartDiag.build());
+    const info = { port, tx, rx, baud, drivers: names, build };
+    const a = begin("uartregs", info, () => env.closePort());
+    log(`diag uartregs start: uart${port} tx=GPIO${tx} rx=GPIO${rx} baud ${baud} drivers ${names.join(",")}; stock serial.c "#if UART_NUM_MAX > 2" = ${build.stockUart2Branch ? "TRUE" : "FALSE (UART2 branch compiled out)"} (UART_NUM_MAX enum=${build.uartNumMax}, SOC_UART_HP_NUM=${build.socUartHp}). Watch the FTDI: tio -m INLCRNL /dev/gcode-uart -b ${baud}`);
+    env.closePort();                       // nothing of ours may hold the port while the first snapshot is taken
+    const before = snap("before-open");
+    const phases = [];
+    const payload = new Uint8Array(40);
+    const txMsFor = (n) => Math.ceil(n * 10000 / baud);
+    const runPhase = (name) => {
+      env.closePort();
+      const ph = { driver: name };
+      phases.push(ph);
+      let p;
+      try { p = openFor({ ...q, port: String(port) }, { driver: name, baud, callbacks: q.cb === "1", rxPollMs: 0 }); }
+      catch (e) { ph.error = errText(e); log(`uartregs ${name}: OPEN FAILED ${ph.error}`); ph.afterWrite = [0, 0, 0]; return; }
+      snap(`${name} opened`);
+      const text = `UARTREGS ${name} 0123456789ABCDEF\n`;
+      const n = Math.min(text.length, payload.length);
+      for (let i = 0; i < n; i++) payload[i] = text.charCodeAt(i);
+      let accepted = false, werr = "";
+      try { accepted = !!p.writeRaw(payload.subarray(0, n)); } catch (e) { werr = errText(e); }
+      const dW = snap(`${name} after-write`);
+      ph.n = n; ph.accepted = accepted; ph.writeError = werr;
+      ph.afterWrite = dW.u.map((x) => x.txFifo);
+      const win = Math.min(40000, txMsFor(n) * 1000 + 600);
+      env.UartDiag.edges(port, tx, win, edgeBytes);
+      ph.edgesTxd = edgeWords[0]; ph.edgesPad = edgeWords[1]; ph.edgeWindowUs = win;
+      log(`uartregs ${name}: wrote ${n} B accepted=${accepted}${werr ? " error=" + werr : ""} -> txFifo u0=${ph.afterWrite[0]} u1=${ph.afterWrite[1]} u2=${ph.afterWrite[2]}; UART${port} TXD edges ${ph.edgesTxd}, pad${tx} edges ${ph.edgesPad} in ${win} us`);
+      later(a, txMsFor(n) + 40, () => {
+        const dD = snap(`${name} drained`);
+        ph.afterDrain = dD.u.map((x) => x.txFifo);
+        env.closePort();
+      });
+    };
+    const gap = Math.max(300, txMsFor(40) + 200);
+    names.forEach((name, i) => later(a, 30 + i * gap, () => runPhase(name)));
+    later(a, 30 + names.length * gap, () => {
+      const v = verdictUartRegs(build, port, phases);
+      log("diag uartregs verdict: " + v.summary);
+      for (const l of v.perDriver) log("diag uartregs   " + l);
+      finish(a, { port, tx, baud, build, phases: phases.map((x) => ({ driver: x.driver, error: x.error, accepted: x.accepted, afterWrite: x.afterWrite, afterDrain: x.afterDrain, edgesTxd: x.edgesTxd, edgesPad: x.edgesPad, where: x.where })), verdict: v });
+    });
+    return { ok: true, kind: "uartregs", ...info, expectMs: 30 + names.length * gap + 100, note: "result lands in /status diag.last and on the console; the port is closed afterwards" };
+  }
+
   // ---- /loopback ----
   function loopback(q) {
     const g = guard(); if (g) return g;
@@ -361,6 +482,7 @@ export function makeDiag(env) {
   const H = {
     square: handler("square", square), pinread: handler("pinread", pinread), loopback: handler("loopback", loopback),
     fifoprobe: handler("fifoprobe", fifoprobe), regs: handler("regs", regs), uartclk: handler("uartclk", uartclk),
+    uartregs: handler("uartregs", uartregs),
   };
   return {
     ...H, snapshotLine, stop: () => { try { return stop(); } catch (e) { return false; } },

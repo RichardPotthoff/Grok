@@ -2,6 +2,9 @@
  * esp32-stream: UART / pin diagnostics for the "no bytes on the wire" hunt (v78), and an alternative
  * transport on the ESP-IDF uart driver. ESP32 (classic, 3 UARTs) only. No xsID_* names are used, so no
  * entry in mc.xs.h is needed. All functions take plain numbers / typed arrays.
+ *
+ * v84: xs_uartdiag_snap (all three UARTs + DPORT clock/reset + the TX/RX pads in one call) and
+ * xs_uartdiag_build (what Moddable's `#if UART_NUM_MAX > 2` evaluates to against these IDF headers).
  */
 #include "xsPlatform.h"
 #include "xsmc.h"
@@ -11,6 +14,7 @@
 #include "esp_rom_gpio.h"
 #include "esp_timer.h"
 #include "soc/soc.h"
+#include "soc/soc_caps.h"
 #include "soc/uart_reg.h"
 #include "soc/gpio_reg.h"
 #include "soc/gpio_sig_map.h"
@@ -312,6 +316,78 @@ void xs_uartdiag_poke(xsMachine *the)
 	o[4] = samples;
 	o[5] = s & 0xFF;
 	putWords(out, o, 6);
+}
+
+/*
+	v84: one compact snapshot of everything that decides "which UART got my bytes, and is it clocked".
+	Per UART n = 0, 1, 2 (words 0..7 + 8n... laid out as 8 words each):
+	  [8n+0] UART_STATUS      rxfifo_cnt [7:0], rxd [15], txfifo_cnt [23:16], st_utx_out [27:24], txd [31]
+	  [8n+1] UART_INT_RAW
+	  [8n+2] UART_INT_ENA
+	  [8n+3] UART_CONF0
+	  [8n+4] UART_CONF1
+	  [8n+5] UART_CLKDIV
+	  [8n+6] UART_MEM_CONF
+	  [8n+7] UART_MEM_TX_STATUS  (tx FIFO read / write pointers)
+	then
+	  [24] DPORT_PERIP_CLK_EN   bit 2 UART0, bit 5 UART1, bit 23 UART2, bit 24 UART memory
+	  [25] DPORT_PERIP_RST_EN   same bits; 1 = held in reset
+	  [26] GPIO_FUNC<tx>_OUT_SEL_CFG   [27] IO_MUX of tx pin   [28] GPIO_FUNC<rx>_OUT_SEL_CFG   [29] IO_MUX of rx pin
+	  [30] GPIO_FUNCm_IN_SEL_CFG of U2RXD   [31] GPIO_ENABLE_REG   [32] GPIO_IN_REG (pad levels)
+	  [33] UART_MEM_RX_STATUS of UART2   [34] AHB FIFO address of UART2 (UART_FIFO_AHB_REG(2))
+	  [35] magic 0x534e4150 'SNAP'
+*/
+#define kSnapWords 36
+void xs_uartdiag_snap(xsMachine *the)
+{
+	int tx = getPin(the, 0);
+	int rx = getPin(the, 1);
+	uint8_t *out = getOut(the, 2, kSnapWords);
+	uint32_t o[kSnapWords];
+
+	for (int n = 0; n < 3; n++) {
+		o[8 * n + 0] = REG_READ(UART_STATUS_REG(n));
+		o[8 * n + 1] = REG_READ(UART_INT_RAW_REG(n));
+		o[8 * n + 2] = REG_READ(UART_INT_ENA_REG(n));
+		o[8 * n + 3] = REG_READ(UART_CONF0_REG(n));
+		o[8 * n + 4] = REG_READ(UART_CONF1_REG(n));
+		o[8 * n + 5] = REG_READ(UART_CLKDIV_REG(n));
+		o[8 * n + 6] = REG_READ(UART_MEM_CONF_REG(n));
+		o[8 * n + 7] = REG_READ(UART_MEM_TX_STATUS_REG(n));
+	}
+	o[24] = DPORT_REG_READ(DPORT_PERIP_CLK_EN_REG);
+	o[25] = DPORT_REG_READ(DPORT_PERIP_RST_EN_REG);
+	o[26] = REG_READ(GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * tx);
+	o[27] = REG_READ(GPIO_PIN_MUX_REG[tx]);
+	o[28] = REG_READ(GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * rx);
+	o[29] = REG_READ(GPIO_PIN_MUX_REG[rx]);
+	o[30] = REG_READ(GPIO_FUNC0_IN_SEL_CFG_REG + 4 * kRxSignal[2]);
+	o[31] = REG_READ(GPIO_ENABLE_REG);
+	o[32] = REG_READ(GPIO_IN_REG);
+	o[33] = REG_READ(UART_MEM_RX_STATUS_REG(2));
+	o[34] = UART_FIFO_AHB_REG(2);
+	o[35] = 0x534e4150;
+	putWords(out, o, kSnapWords);
+}
+
+/*
+	What Moddable's modules/embedded/io/serial/esp32/serial.c sees when it is compiled against these IDF
+	headers. Its test is `#if UART_NUM_MAX > 2` to pick UART2. In IDF 6.1 UART_NUM_MAX is an enum constant
+	(hal/uart_types.h), not a macro, so the preprocessor reads it as 0 and the UART2 branch is skipped:
+	serial.c then maps every non-zero port to UART1.
+	result bit 0   = (UART_NUM_MAX > 2) as the PREPROCESSOR sees it (1 = stock serial.c would pick UART2)
+	result [15:8]  = UART_NUM_MAX as a C enum value (3 on the ESP32)
+	result [23:16] = SOC_UART_HP_NUM (3 on the ESP32)
+*/
+void xs_uartdiag_build(xsMachine *the)
+{
+	int r = 0;
+#if UART_NUM_MAX > 2
+	r |= 1;
+#endif
+	r |= ((int)UART_NUM_MAX & 0xff) << 8;
+	r |= (SOC_UART_HP_NUM & 0xff) << 16;
+	xsmcSetInteger(xsResult, r);
 }
 
 void xs_uartdiag_idf_open(xsMachine *the)

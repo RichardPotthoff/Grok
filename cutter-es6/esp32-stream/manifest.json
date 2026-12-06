@@ -57,6 +57,7 @@
 		"es6/*",
 		"es6-cb/*",
 		"serial-io",
+		"serial-fixed",
 		"rx-drain",
 		"diag-tests",
 		"uartdiag",
@@ -69,7 +70,11 @@
 			"modules": {
 				"platform-exit": "./exit-device",
 				"uartdiag": "./uartdiag",
-				"*": "./uartdiag-native"
+				"serial-fixed": "./serial-fixed",
+				"*": [
+					"./uartdiag-native",
+					"./serial-fixed-native"
+				]
 			},
 			"include": [
 				"$(EMBEDDED)/io/digital",
@@ -92,6 +97,7 @@
 				],
 				"platform-exit": "./host/exit-lin",
 				"uartdiag": "./host/uartdiag-stub",
+				"serial-fixed": "./host/serial-fixed-stub",
 				"embedded:provider/builtin": "$(EMBEDDED)/provider/builtin/lin/provider",
 				"embedded:io/serial": "$(IO)/serial/lin/*",
 				"config/serial": "$(IO)/serial/config",

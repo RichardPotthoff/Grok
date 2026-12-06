@@ -9,6 +9,8 @@ export default class UartDiag {
   static edges() {}
   static clock() {}
   static poke() {}
+  static snap() { return false; }
+  static build() { return 0; }
   static idfOpen() { return -1; }
   static idfWrite() { return 0; }
   static idfRead() { return 0; }

@@ -25,6 +25,10 @@ export default class UartDiag {
   static clock(port, pulse, out) @ "xs_uartdiag_clock";
   /** write count x 0x55 into the TX FIFO by AHB (mode 0) or APB (mode 1) address and watch STATUS for usec; out = Uint8Array(24) */
   static poke(port, mode, count, usec, out) @ "xs_uartdiag_poke";
+  /** v84: all three UARTs + DPORT clock/reset + the tx/rx pads, 36 words (Uint8Array(144)); layout in uartdiag-native.c */
+  static snap(tx, rx, out) @ "xs_uartdiag_snap";
+  /** v84: what Moddable serial.c's `#if UART_NUM_MAX > 2` sees (bit 0), UART_NUM_MAX [15:8], SOC_UART_HP_NUM [23:16] */
+  static build() @ "xs_uartdiag_build";
   /** ESP-IDF uart driver (ring buffers + its own ISR) instead of the Moddable Serial; returns 0 or an esp_err_t */
   static idfOpen(port, tx, rx, baud) @ "xs_uartdiag_idf_open";
   /** non-blocking: returns bytes accepted (0..buffer.byteLength), 0 when the TX ring is full; never throws "output full" */

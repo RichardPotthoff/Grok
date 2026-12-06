@@ -269,7 +269,7 @@ function startUartTest(baud, q) {
   return { ok: true, baud, port: port.portNo, driver: port.driver, route: port.route };
 }
 
-// ---- hardware diagnostics (diag-tests.js): /square /pinread /loopback /fifoprobe /regs ----
+// ---- hardware diagnostics (diag-tests.js): /square /pinread /loopback /fifoprobe /regs /uartclk /uartregs ----
 const Digital = (typeof device !== "undefined" && device.io && device.io.Digital) || null;
 const diag = makeDiag({
   Timer, now: ms, log, Digital, UartDiag,
@@ -284,18 +284,18 @@ const PAGE = `<!doctype html><meta name=viewport content="width=device-width,ini
 <style>body{font:15px -apple-system,sans-serif;margin:1em}pre{background:#eee;padding:.6em;white-space:pre-wrap}button{font-size:1em;margin:.2em}fieldset{margin:.4em 0;padding:.2em .5em}</style>
 <h3>esp32-stream</h3><div><button onclick="go('/start?mode=paced')">start paced</button><button onclick="go('/start?mode=free')">start free</button><button onclick="go('/uarttest')">uart test</button><button onclick="go('/stop')">stop</button>
 <select id=b><option>115200<option>230400<option>460800<option>921600<option>9600</select>
-uart<select id=p><option>2<option>1</select><select id=d><option>moddable<option>idf</select><select id=r><option>iomux<option>matrix</select>
+uart<select id=p><option>2<option>1</select><select id=d><option>moddable<option>moddablefix<option>idf</select><select id=r><option>iomux<option>matrix</select>
 <label><input type=checkbox id=c>uartclk</label> <label><input type=checkbox id=t>txoe=0 (skip pad enable)</label></div>
 <fieldset><legend>pin / UART diagnostics (stop the stream first)</legend>
 <button onclick="go('/square?pin=17&hz=2')">square 17 @2Hz</button><button onclick="go('/square?pin=17&burst=1')">square 17 burst</button><button onclick="go('/square?pin=16&hz=2')">square 16 @2Hz</button><button onclick="go('/pinread?pin=16')">read pin 16</button><button onclick="go('/pinread?pin=17')">read pin 17</button><br>
-<button onclick="go('/loopback?internal=1')">loopback internal</button><button onclick="go('/loopback')">loopback 16-17 jumper</button><button onclick="go('/fifoprobe?baud=9600')">fifo probe 9600</button><button onclick="go('/regs')">registers</button><button onclick="go('/uartclk')">uartclk (clock on, reset off)</button></fieldset>
+<button onclick="go('/loopback?internal=1')">loopback internal</button><button onclick="go('/loopback')">loopback 16-17 jumper</button><button onclick="go('/fifoprobe?baud=9600')">fifo probe 9600</button><button onclick="go('/regs')">registers</button><button onclick="go('/uartclk')">uartclk (clock on, reset off)</button><button onclick="go('/uartregs')">uart regs (moddable, moddablefix, idf)</button></fieldset>
 <pre id=s>…</pre>
 <script>let bid='';function go(u){const o=u.split('?')[0],sep=()=>u.indexOf('?')>=0?'&':'?';
 if(['/start','/uarttest','/loopback'].indexOf(o)>=0)u+=sep()+'baud='+b.value;
-if(['/start','/uarttest','/loopback','/fifoprobe','/regs','/uartclk'].indexOf(o)>=0)u+=sep()+'port='+p.value+'&driver='+d.value+'&route='+r.value;
+if(['/start','/uarttest','/loopback','/fifoprobe','/regs','/uartclk','/uartregs'].indexOf(o)>=0)u+=sep()+'port='+p.value+'&driver='+d.value+'&route='+r.value;
 if(['/start','/uarttest','/loopback','/fifoprobe'].indexOf(o)>=0&&c.checked)u+=sep()+'uartclk=1';
 if(['/start','/uarttest','/loopback','/fifoprobe'].indexOf(o)>=0&&t.checked)u+=sep()+'txoe=0';
-if(['/square','/pinread','/loopback','/fifoprobe','/uartclk'].indexOf(o)>=0){if(!bid){s.textContent='waiting for /status (boot id)';return}u+=sep()+'boot='+bid}
+if(['/square','/pinread','/loopback','/fifoprobe','/uartclk','/uartregs'].indexOf(o)>=0){if(!bid){s.textContent='waiting for /status (boot id)';return}u+=sep()+'boot='+bid}
 fetch(u).then(r=>r.json()).then(show).catch(e=>{s.textContent='request failed: '+e})}
 function show(j){const t=j&&(j.bootId||(j.status&&j.status.bootId));if(t)bid=t;s.textContent=JSON.stringify(j,null,1)}setInterval(()=>fetch('/status').then(r=>r.json()).then(show).catch(()=>{}),1000)</script>`;
 function route(contentType, text) {
@@ -330,7 +330,7 @@ function startHttp() {
     log(`http: listening on port ${cfg.httpPort}, bootId ${bootId}`);
   } catch (e) { log(`http: ${e}`); }
 }
-const GUARDED = { "/square": 1, "/pinread": 1, "/loopback": 1, "/fifoprobe": 1, "/uartclk": 1 };
+const GUARDED = { "/square": 1, "/pinread": 1, "/loopback": 1, "/fifoprobe": 1, "/uartclk": 1, "/uartregs": 1 };
 function handleRoute(request) {
   const p = request.path;
   if (GUARDED[p]) {
@@ -351,7 +351,7 @@ function handleRoute(request) {
     const r = startUartTest(num(q.baud, cfg.baud), q);
     return json({ ...r, ...status() });
   }
-  if (p === "/square" || p === "/pinread" || p === "/loopback" || p === "/fifoprobe" || p === "/regs" || p === "/uartclk") {
+  if (p === "/square" || p === "/pinread" || p === "/loopback" || p === "/fifoprobe" || p === "/regs" || p === "/uartclk" || p === "/uartregs") {
     const q = query(request.query);
     const r = diag[p.slice(1)](q);
     return json({ ...r, status: status() });
@@ -403,14 +403,14 @@ function after() {
   log(`ready: heap ${JSON.stringify(sampleHeap())} peak ${JSON.stringify({ chunk: peak.chunk, slot: peak.slot, minFree: peak.minFree === Infinity ? -1 : peak.minFree })}`);
   if (cfg.mode === "paced" || cfg.mode === "free") startStream(cfg.mode, cfg.baud, cfg.inflight);
   else if (cfg.mode === "uarttest") startUartTest(cfg.baud);
-  else if (cfg.mode === "loopback" || cfg.mode === "loopback-internal" || cfg.mode === "fifoprobe" || cfg.mode === "regs" ||
+  else if (cfg.mode === "loopback" || cfg.mode === "loopback-internal" || cfg.mode === "fifoprobe" || cfg.mode === "regs" || cfg.mode === "uartregs" ||
     cfg.mode === "square" || cfg.mode === "square-burst" || cfg.mode === "pinread") {
     const m = cfg.mode;
     const r = m === "loopback-internal" ? diag.loopback({ internal: "1" }) : m === "square-burst" ? diag.square({ burst: "1" }) :
       m === "fifoprobe" ? diag.fifoprobe({ baud: "9600" }) : diag[m]({});
     log(`autostart ${m}: ${JSON.stringify(r)}`);
   }
-  else log("waiting for GET /start?mode=paced|free, /uarttest, /loopback, /square ... (or mcconfig ... autostart=paced|uarttest|loopback|loopback-internal|fifoprobe|regs|square|square-burst|pinread)");
+  else log("waiting for GET /start?mode=paced|free, /uarttest, /loopback, /square ... (or mcconfig ... autostart=paced|uarttest|loopback|loopback-internal|fifoprobe|regs|uartregs|square|square-burst|pinread)");
 }
 
 // ---- boot chain ----

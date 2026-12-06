@@ -49,6 +49,7 @@ comment line. Comment stripping is not implemented yet (it changes the bytes; ch
 | `wifi-local.js` | optional local credentials stub (`export default null`); see "Passwords and special characters" |
 | `serial-io.js` | ECMA-419 `embedded:io/serial` (UART2, GPIO16 RX / GPIO17 TX; `port`, `driver`, `route` options) for `es6-cb/uart-stream.js`; zero-copy cell writes; only `"output full"` is swallowed; receive is also polled every 5 ms |
 | `diag-tests.js` | `/square`, `/pinread`, `/loopback`, `/fifoprobe`, `/regs` (injectable, tested by `host/test-diag.js`) |
+| `serial-fixed.js`, `serial-fixed-native.c` | ESP32 only (`host/serial-fixed-stub.js` on Linux): temporary renamed copy of Moddable's serial driver with the UART2 branch fixed for IDF 6.1 (`driver=moddablefix`) |
 | `uartdiag.js`, `uartdiag-native.c` | ESP32 only: UART / GPIO-matrix register reads, internal loopback bit, edge counter, forced GPIO-matrix routing, and the ESP-IDF uart driver as an alternative transport; `host/uartdiag-stub.js` on the Linux host |
 | `manifest.json` | ESP32 + `x-cli-lin`; config defaults; heap sizes (see below) |
 | `exit-device.js`, `host/` | host build: `host.c` (glib main loop), `exit-lin.js`, `config-lin.js` (config from `ESP32_STREAM_*` env), `run-host.sh`, `test-wifi-session.js`, `test-uart-kick.js`, `test-diag.js` |
@@ -62,7 +63,7 @@ Config keys (`mcconfig … key=value`; defaults in `manifest.json`): `ssid`, `pa
 `free` | `uarttest` | `loopback` | `loopback-internal` | `fifoprobe` | `regs` | `square` | `square-burst` |
 `pinread` | empty), `baud` (115200), `inflight` (4), `sliceMs` (5), `ring` (2048), `hash` (1 = checksum while
 sending), `httpPort` (80), `txPin` (17), `rxPin` (16), `uartPort` (2; 1 puts UART1 on the same GPIO17 / GPIO16
-through the GPIO matrix), `uartDriver` (`moddable` | `idf`), `uartRoute` (`iomux` | `matrix`), `uartClk` (0, not the default to force), `uartTxOe` (1, default: enable the TX pad after open; 0 to leave it), `testBytes` (98304).
+through the GPIO matrix), `uartDriver` (`moddable` | `moddablefix` | `idf`), `uartRoute` (`iomux` | `matrix`), `uartClk` (0, not the default to force), `uartTxOe` (1, default: enable the TX pad after open; 0 to leave it), `testBytes` (98304).
 
 ## Wiring (FTDI TTL-232R-3V3 cable = G-code port)
 
@@ -309,7 +310,7 @@ put the result under `diag` in `/status`; the stream must be stopped first):
 | `/uarttest` | as before, plus `txFifo before->after` per write, `rxCallback` / `rxPolled`, and a register line every 5th write | – |
 
 Query options accepted by `/start`, `/uarttest`, `/loopback`, `/fifoprobe`, `/regs` (and the page selects):
-`port=1|2` (UART number; default config `uartPort`), `driver=moddable|idf`, `route=iomux|matrix`, `tx=`, `rx=`.
+`port=1|2` (UART number; default config `uartPort`), `driver=moddable|moddablefix|idf`, `route=iomux|matrix`, `tx=`, `rx=`.
 `port=1` uses UART1 on GPIO17 / GPIO16 through the GPIO matrix (UART1's own pins are the flash pins).
 `driver=idf` replaces the Moddable serial with the ESP-IDF uart driver (`uart_driver_install`, its own ring
 buffers and ISR, `uartdiag-native.c`); writes go to its 1 KB ring and are refused (`output full`) when they
@@ -527,6 +528,36 @@ The G-code itself uses LF line endings. A raw tio session on `/dev/gcode-uart` w
 tio -m INLCRNL /dev/gcode-uart -b 115200
 ```
 
+
+## v84: Moddable's serial driver on IDF 6.1 (port 2 is compiled to UART1)
+
+**Cause.** `modules/embedded/io/serial/esp32/serial.c` selects UART2 inside `#if UART_NUM_MAX > 2`. In IDF 6.1
+(and 5.4) `UART_NUM_MAX` is an enum constant, not a macro, so that test is always false: port 2 uses
+UART1's registers, TX FIFO, RX FIFO and interrupt source. `uart_param_config` and `uart_set_pin` still configure UART2, which is why `/regs`
+looked healthy while `txFifo` stayed 0 after every write. `driver=idf` and the v79 poke address UART2 explicitly, so they work.
+The fix is `SOC_UART_HP_NUM` (`soc/soc_caps.h`) instead of `UART_NUM_MAX` (`/workspace/out/moddable-serial-idf61.patch`).
+
+**`driver=moddablefix`** is a renamed copy of Moddable's driver with only that change, so one firmware holds both the stock and the fixed driver.
+Use it exactly like `driver=moddable` (`/uarttest?driver=moddablefix`, `/start?mode=paced&driver=moddablefix`, `mcconfig … uartDriver=moddablefix`).
+The default is still `moddable`.
+
+**`/uartregs`** (needs `&boot=<bootId>` like the other hardware diagnostics; also on the page as "uart regs")
+runs stock Moddable, `moddablefix` and `idf` on UART2 in one go (about 1.5 s) and prints, per driver, three compact lines at `before-open`,
+`<driver> opened`, `<driver> after-write` and `<driver> drained`:
+
+```
+uartregs moddable after-write: txFifo u0=0 u1=36 u2=0 | rxFifo ... | txState ... | clk u0=on u1=on u2=on memclk=on | reset u0=off u1=off u2=off (clkEn=0x... rstEn=0x...)
+uartregs moddable after-write: u2 conf0=... clkdiv=... (~115200 baud) memConf=... intRaw=[...] intEna=[...] txMem=... rxMem=... fifoAddr=0x6002e000
+uartregs moddable after-write: u1 conf0=... | pads: tx17 outSig=256 oenSel=0 gpioEn=1 func=4 lvl=1 | rx16 func=4 lvl=1 u2rxdIn=...
+uartregs moddable: wrote 36 B accepted=true -> txFifo u0=0 u1=36 u2=0; UART2 TXD edges 0, pad17 edges 0 in 3600 us
+diag uartregs verdict: CONFIRMED: stock Moddable serial.c does not drive UART2 ...
+```
+
+What the outcome means: stock `moddable` with bytes in `u1` (or nowhere) and no TXD edges, while `moddablefix` and `idf` show bytes in `u2`, TXD edges
+and text on the FTDI, confirms the alias. If `moddablefix` also fails and `idf` works, the cause is something else (compare the `clk`, `reset`,
+`conf0`, `clkdiv`, `memConf` lines of the two drivers).
+Options: `port=`, `baud=`, `drivers=moddable,moddablefix,idf` (subset), `cb=1` (open with onReadable / onWritable callbacks, i.e. the ISR path).
+Autostart: `mcconfig … autostart=uartregs`.
 ###  v83: free mode with driver=idf, "output full", and a tio disconnect
 
 `/start?mode=free&driver=idf` used to throw `Exception Error: output full` once the 1024-byte IDF
