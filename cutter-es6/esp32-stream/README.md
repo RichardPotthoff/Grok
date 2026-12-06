@@ -64,7 +64,7 @@ Config keys (`mcconfig … key=value`; defaults in `manifest.json`): `ssid`, `pa
 `free` | `uarttest` | `loopback` | `loopback-internal` | `fifoprobe` | `regs` | `square` | `square-burst` |
 `pinread` | empty), `baud` (115200), `inflight` (4), `sliceMs` (5), `ring` (2048), `hash` (1 = checksum while
 sending), `httpPort` (80), `txPin` (17), `rxPin` (16), `uartPort` (2; 1 puts UART1 on the same GPIO17 / GPIO16
-through the GPIO matrix), `uartDriver` (`moddable` | `moddablefix` | `idf`), `uartRoute` (`iomux` | `matrix`), `uartClk` (0, not the default to force), `uartTxOe` (1, default: enable the TX pad after open; 0 to leave it), `testBytes` (98304).
+through the GPIO matrix), `uartDriver` (`idf` default | `moddable` | `moddablefix`), `uartRoute` (`iomux` | `matrix`), `uartClk` (0, not the default to force), `uartTxOe` (1, default: enable the TX pad after open; 0 to leave it), `testBytes` (98304).
 
 ## Wiring (FTDI TTL-232R-3V3 cable = G-code port)
 
@@ -313,10 +313,13 @@ put the result under `diag` in `/status`; the stream must be stopped first):
 Query options accepted by `/start`, `/uarttest`, `/loopback`, `/fifoprobe`, `/regs` (and the page selects):
 `port=1|2` (UART number; default config `uartPort`), `driver=moddable|moddablefix|idf`, `route=iomux|matrix`, `tx=`, `rx=`.
 `port=1` uses UART1 on GPIO17 / GPIO16 through the GPIO matrix (UART1's own pins are the flash pins).
-`driver=idf` replaces the Moddable serial with the ESP-IDF uart driver (`uart_driver_install`, its own ring
+`driver=idf` (the default since v88) uses the ESP-IDF uart driver (`uart_driver_install`, its own ring
 buffers and ISR, `uartdiag-native.c`); writes go to its 1 KB ring and are refused (`output full`) when they
-do not fit, reads are polled. `route=matrix` forces the GPIO matrix (pad function GPIO, TX through
-`gpio_matrix_output`, RX through `gpio_matrix_input`) after the port is open. None of these is the default.
+do not fit, reads are polled. Stock `moddable` cannot transmit on UART2 under IDF 6.1/5.4 (`UART_NUM_MAX`
+is an enum, so port 2 aliases UART1; see v84); `idf` is the vendor-supported driver. `moddable` and
+`moddablefix` stay selectable with `driver=` / `uartDriver=`. `route=matrix` forces the GPIO matrix (pad
+function GPIO, TX through `gpio_matrix_output`, RX through `gpio_matrix_input`) after the port is open;
+`port=1` and `route=matrix` are not defaults.
 Receive polling (every 5 ms) is now always on, so paced mode no longer depends on the UART interrupt.
 
 **Test sequence for v78 (superseded by the v79 order at the end of this file, which also needs `&boot=<bootId>` on the URLs)**
@@ -540,7 +543,7 @@ The fix is `SOC_UART_HP_NUM` (`soc/soc_caps.h`) instead of `UART_NUM_MAX` (`/wor
 
 **`driver=moddablefix`** is a renamed copy of Moddable's driver with only that change, so one firmware holds both the stock and the fixed driver.
 Use it exactly like `driver=moddable` (`/uarttest?driver=moddablefix`, `/start?mode=paced&driver=moddablefix`, `mcconfig … uartDriver=moddablefix`).
-The default is still `moddable`.
+The default was still `moddable` until v88, which switched it to `idf`.
 
 **`/uartregs`** (needs `&boot=<bootId>` like the other hardware diagnostics; also on the page as "uart regs")
 runs stock Moddable, `moddablefix` and `idf` on UART2 in one go (about 1.5 s) and prints, per driver, three compact lines at `before-open`,
@@ -642,6 +645,14 @@ read / write pointers showed 2 bytes more than `rxfifo_cnt` (`#0 cnt12 rw764/650
 3. Stop / restart: `/start?mode=paced`, after ~10 s `/stop?boot=B` (acks in flight), `/start?mode=paced` again (same port): `rx flush at start: discarded N B` with N = the bytes of the in-flight acks.
 4. Missing-ack timeout on purpose: start the simulator with `python3 pi/printer_sim.py --drop-ack-at 35086 ...` (no ok for the last line; `--drop-ack-at 1000` drops one in the middle: the window shrinks to 3 and the stream still finishes). The run must end by itself 5 s after the last line: `state done`, `missingAcks 1`, `WARN missing acks: 1 (all 35086 lines sent, 35085 acked, ...)`, then `rx check` and the dump.
 
+## v88: default UART driver is idf
+
+Stock `moddable` cannot transmit on UART2 under IDF 6.1 (and 5.4): `UART_NUM_MAX` is an enum, so the
+`#if UART_NUM_MAX > 2` test in Moddable's `serial.c` is false and port 2 aliases UART1 (v84). `idf` is
+Espressif's uart driver, so it is now the default (`manifest.json` `uartDriver`, the fallback in `main.js`
+and `serial-io.js`, and the first choice on the status page). `moddable` and `moddablefix` stay selectable
+with `driver=` / `mcconfig … uartDriver=`. The pointer-based RX gate (v87) still applies only to the
+moddable variants; `idf` always reads (its ISR owns the FIFO). A `/start` with no `driver=` uses `idf`.
 ###  v83: free mode with driver=idf, "output full", and a tio disconnect
 
 `/start?mode=free&driver=idf` used to throw `Exception Error: output full` once the 1024-byte IDF

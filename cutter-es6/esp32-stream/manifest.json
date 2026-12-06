@@ -7,7 +7,7 @@
 	],
 	"config": {
 		"uartPort": "2",
-		"uartDriver": "moddable",
+		"uartDriver": "idf",
 		"uartRoute": "iomux",
 		"uartClk": "0",
 		"uartTxOe": "1",

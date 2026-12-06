@@ -21,9 +21,11 @@
  * v78: the receive side is also polled (rxPollMs, default 5 ms; serial.read() reads the FIFO directly), so
  * paced mode works even if the UART interrupt never reaches JS. Options for the "silent UART" hunt:
  *   port    0..2  (default 2: GPIO17 = TX, GPIO16 = RX; UART1 or UART0 go through the GPIO matrix)
- *   driver  "moddable" (default, ECMA-419 serial.c; on IDF 6.1 port 2 is UART1, see README v84) |
- *            "moddablefix" (same driver with the UART2 branch fixed, serial-fixed-native.c) |
- *            "idf" (ESP-IDF uart driver via uartdiag-native.c)
+ *   driver  "idf" (default, ESP-IDF uart driver via uartdiag-native.c; vendor-supported. Stock
+ *            moddable cannot transmit on UART2 under IDF 6.1/5.4: UART_NUM_MAX is an enum, so the
+ *            serial.c `#if UART_NUM_MAX > 2` test is false and port 2 aliases UART1 — see README v84) |
+ *            "moddable" (ECMA-419 serial.c, selectable) |
+ *            "moddablefix" (same driver with the UART2 branch fixed, serial-fixed-native.c)
  *   route   "iomux" (default, whatever uart_set_pin chose) | "matrix" (force the GPIO matrix after open)
  *   callbacks false = no onWritable / onReadable at all (no interrupt involved; polling only)
  *   uartclk 0 (default) | 1 = also force the UART bus + FIFO-memory clock on and the reset off, before and
@@ -74,7 +76,7 @@ export function openSerial(o) {
   let cells = null, scratch = new Uint8Array(Math.max(CELL, 128)), parts = [];
   const rx = new Uint8Array(64);
   const portNo = o.port ?? 2, tx = o.transmit ?? 17, rxPin = o.receive ?? 16;
-  const driver = lin ? "pty" : (o.driver || "moddable"), route = o.route || "iomux";
+  const driver = lin ? "pty" : (o.driver || "idf"), route = o.route || "iomux";
   const callbacks = o.callbacks !== false;
   const diag = { onWritable: 0, lastWritable: 0, writes: 0, refused: 0, writeErrors: 0, lastError: "", loggedError: false,
     rxCallback: 0, rxPolled: 0, rxNested: 0, rxLimitHits: 0, callbackErrors: 0,

@@ -139,7 +139,7 @@ function makeEnv(f = {}) {
   };
   const env = {
     Timer: clock.Timer, now: clock.now, log: (s) => log.push(s), Digital, UartDiag,
-    defaults: { baud: 115200, port: 2, tx: 17, rx: 16, driver: "moddable", route: "iomux" },
+    defaults: { baud: 115200, port: 2, tx: 17, rx: 16, driver: "idf", route: "iomux" },
     busy: () => null,
     openPort(o) {
       if (port) env.closePort();
@@ -241,6 +241,7 @@ function testLoopbackGood() {
     assert.equal(x.last.result.read, 64);
     assert.equal(x.last.result.match, true);
     assert.ok(/OK/.test(x.last.result.verdict), x.last.result.verdict);
+    assert.equal(x.e.env.lastOpen.driver, "idf", "default driver is idf when the URL has no driver=");
     assert.equal(x.e.state().port, null, "port released");
   }
   console.log("ok loopback good (internal and jumper)");

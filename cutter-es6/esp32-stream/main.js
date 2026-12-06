@@ -83,7 +83,7 @@ const cfg = {
   sliceMs: num(config.sliceMs, 5), ring: num(config.ring, 2048), hash: config.hash !== "0",
   httpPort: num(config.httpPort, 80), device: config.serialDevice || "",
   tx: num(config.txPin, 17), rx: num(config.rxPin, 16),
-  uartPort: num(config.uartPort, 2), uartDriver: config.uartDriver || "moddable", uartRoute: config.uartRoute || "iomux",
+  uartPort: num(config.uartPort, 2), uartDriver: config.uartDriver || "idf", uartRoute: config.uartRoute || "iomux",
   uartClk: num(config.uartClk, 0), uartTxOe: config.uartTxOe === "0" ? 0 : 1, uartRxFix: config.uartRxFix === "0" ? 0 : 1,
   ackTimeoutMs: num(config.ackTimeoutMs, 5000), stuckMs: num(config.stuckMs, 60000),
 };
@@ -340,7 +340,7 @@ const PAGE = `<!doctype html><meta name=viewport content="width=device-width,ini
 <style>body{font:15px -apple-system,sans-serif;margin:1em}pre{background:#eee;padding:.6em;white-space:pre-wrap}button{font-size:1em;margin:.2em}fieldset{margin:.4em 0;padding:.2em .5em}</style>
 <h3>esp32-stream</h3><div><button onclick="go('/start?mode=paced')">start paced</button><button onclick="go('/start?mode=free')">start free</button><button onclick="go('/uarttest')">uart test</button><button onclick="go('/stop')">stop</button>
 <select id=b><option>115200<option>230400<option>460800<option>921600<option>9600</select>
-uart<select id=p><option>2<option>1</select><select id=d><option>moddable<option>moddablefix<option>idf</select><select id=r><option>iomux<option>matrix</select>
+uart<select id=p><option>2<option>1</select><select id=d><option>idf<option>moddablefix<option>moddable</select><select id=r><option>iomux<option>matrix</select>
 <label><input type=checkbox id=c>uartclk</label> <label><input type=checkbox id=t>txoe=0 (skip pad enable)</label></div>
 <fieldset><legend>pin / UART diagnostics (stop the stream first)</legend>
 <button onclick="go('/square?pin=17&hz=2')">square 17 @2Hz</button><button onclick="go('/square?pin=17&burst=1')">square 17 burst</button><button onclick="go('/square?pin=16&hz=2')">square 16 @2Hz</button><button onclick="go('/pinread?pin=16')">read pin 16</button><button onclick="go('/pinread?pin=17')">read pin 17</button><br>
@@ -384,7 +384,7 @@ function startHttp() {
         catch (e) { log(`http ${request.path}: ${e}`); return json({ error: String(e && e.message ? e.message : e) }); }
       },
     });
-    log(`http: listening on port ${cfg.httpPort}, bootId ${bootId}`);
+    log(`http: listening on port ${cfg.httpPort}, bootId ${bootId}, uartDriver ${cfg.uartDriver}`);
   } catch (e) { log(`http: ${e}`); }
 }
 const GUARDED = { "/square": 1, "/pinread": 1, "/loopback": 1, "/fifoprobe": 1, "/uartclk": 1, "/uartregs": 1, "/rxtest": 1, "/reopen": 1 };

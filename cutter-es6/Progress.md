@@ -56,6 +56,14 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## Default UART driver is idf (v88)
+
+- Richard (t134u): stock `moddable` does not make sense when it cannot transmit on UART2; `idf` is the vendor-supported driver.
+- Default is now `idf` (`manifest.json` `uartDriver`, `main.js` / `serial-io.js` fallbacks, status-page select). `moddable` and `moddablefix` remain selectable with `driver=` / `uartDriver=`. The pointer-based RX gate stays the default only for the moddable variants (`rxfix=0` is still the count-gate diagnostic there); `idf` is unchanged (always read).
+- Why: stock Moddable `serial.c` uses `#if UART_NUM_MAX > 2`, but `UART_NUM_MAX` is an enum in IDF 6.1/5.4, so the test is false and port 2 aliases UART1 (v84). `idf` is Espressif's uart driver.
+- Console: `http: listening on port …, bootId …, uartDriver idf`. Host test: `test-diag.js` asserts a `/loopback` with no `driver=` opens `idf`.
+- SW `cutter-offline-v88-20261206`.
+
 ## RX gate by the pointers; leftover flush; ack timeout (v87)
 
 - Hardware (v86, same boot): `rxfix=1` paced full duck exact (`rx check MATCH 105258`). `rxfix=0` after a port close / reopen hung twice: all 35086 lines sent, acks stuck at 35085. Per read the read / write pointers showed 2 more bytes than `rxfifo_cnt`, so the count gate (read only `rxfifo_cnt` bytes) always left 2 bytes in the FIFO: the "k\n" of the last "ok\n". Nothing pushes them out once the sender waits for that ack, and the next run read them first.
