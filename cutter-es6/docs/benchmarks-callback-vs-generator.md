@@ -142,7 +142,7 @@ mostly the helix rebuilding its generator stack 52 times. The callback removes i
 For a full G-code file the formatter dominates, so the overall gain there is ~2x in allocation
 (50 → 23 MB) and ~1.35x in time on desktop XS.
 
-## 5. Known open issues (not fixed: they change the output)
+## 5. Known issues that change the output
 
 ### 5.1 `ceil(len/seg)` on lengths that are "exactly" 10 or 5 mm
 
@@ -155,15 +155,30 @@ arcs just above an integer, XS 18; 20 arcs differ between Node and XS → 35,329
 Tested locally: Node, instrumented xst and plain xst then produce byte-identical G-code
 (35,313 lines). Not applied.
 
-### 5.2 Helix prints one flat ring twice (52 passes instead of 51)
+### 5.2 Helix prints one flat ring twice (52 passes instead of 51) — fixed in v82
 
-`Helix.arcs` loops `for (let layer = 0; layer < this.H + this.hl; layer += this.hl)`. With H 10,
-hl 0.2 the accumulated `layer` is 9.999999999999996 at pass 50 and 10.199999999999996 at pass 51,
-which is still `< 10.2`, so passes 50 and 51 are both flat rings at z = H with full hl 0.2
-(the duck's top ring, ~231 mm, is extruded twice). **Proposed fix**: an integer pass count,
-`const passes = Math.round(this.H / this.hl) + 1; for (let k = 0; k < passes; k++) { const layer = k * this.hl; … }`
-(or compare against `this.H + 0.5 * this.hl`). Changes the G-code; not applied. `es6-cb/cutter-cb.js`
-reproduces the current behaviour on purpose.
+`Helix.arcs` used to loop `for (let layer = 0; layer < this.H + this.hl; layer += this.hl)`. With H 10,
+hl 0.2 the accumulated `layer` was 9.999999999999996 at pass 50 and 10.199999999999996 at pass 51,
+which is still `< 10.2`, so passes 50 and 51 were both flat rings at z = H with full hl 0.2
+(the duck's top ring, ~231 mm, was extruded twice). The inner `z = z1` was not the cause: `z` only
+tracks clamped height along a pass. A bound of `H + 0.5 * this.hl` happens to work for the duck
+but drops the finishing pass when H is not a multiple of hl (H = 10, hl = 0.3 needs 35 passes,
+last layer 10.2, which is not `< 10.15`). `Math.round(H / hl) + 1` has the same limitation.
+
+**Fix (v82):** integer `i` with `layer = i * hl`, and
+`nPasses = Math.ceil((H + hl) / hl - 1e-9)` (the count of i with `i * hl < H + hl`). Bead height
+uses unclamped z (`helixBeadHl`: `max(0, min(hl, H, zRaw, hl + (H - zRaw)))`) so the finishing
+pass tapers hl to 0 as the class comment always said; clamped z kept `H - (z - hl) ≥ hl` and
+cancelled the taper. `computeLength` is now `L * nPasses` (was `L * ceil(H / hl)`, 50 L for the
+duck vs 51 or 52 emitted passes). Same arithmetic in `es6-cb/cutter-cb.js` and `cutter-cursor.js`.
+Host tests: `es6-cb/test-helix.js` (exact multiple, non-multiple, H < hl, duck 51 passes, G-code
+Z finishes at 15.000).
+
+Duck G-code after the fix (one fewer pass): Node `6b7c6f19`, 35,084 lines, 1,117,699 B (was
+`21b25adc`, 35,329 lines, 1,125,017 B); plain xst `9bf68209`, 35,089 lines, 1,117,848 B (was
+`56d204ec`, 35,334 lines, 1,125,166 B). printer_sim `--expect` for a Linux-host XS stream is
+`9bf68209`. The ESP32 / instrumented-xst value was `2f230e05` (35,331 lines) and will change
+by the same removed pass; take the new value from `stream done` after flashing v82.
 
 ### 5.3 Minor
 
@@ -606,4 +621,10 @@ printer_sim replied `ok\n` four times). The ESP counted `acks=0` because v80 `dr
 the hardware `rxfifo_cnt`. With `uart_driver_install` the IDF ISR has already moved those bytes into its
 ring, so the count stays 0 and `uart_read_bytes` is never called. v81 does not apply that gate to
 `driver=idf`.
+
+### 10.11 Helix 52→51 passes (v82)
+
+See §5.2. The duck G-code lost one duplicated top ring (~231 mm). New reference checksums:
+Node `6b7c6f19` (35,084 lines, 1,117,699 B), plain xst `9bf68209` (35,089 lines, 1,117,848 B).
+The historical Node / xst / ESP32 checksums in the tables above are the pre-v82 files.
 

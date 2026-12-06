@@ -38,7 +38,7 @@ Duck, desktop XS: arcs 4.62 MB → 696 B and 12.4 → 4.7 ms per drain; full G-c
 and 151 → 112 ms. spokeCam: arcs 404 MB → 576 B, 673 → 45 ms. Drawbacks: push only (no
 pause/resume), a second code path that must follow changes in `../es6` (run
 `node bench-compare.js` after every change there), and only the listed block shapes.
-Everything — method, numbers, heap attribution, open issues — is in
+Everything — method, numbers, heap attribution, issues (the Helix 52-pass ring is fixed in v82; `ceil(len/seg)` is still open) — is in
 `../docs/benchmarks-callback-vs-generator.md`.
 
 Keep the bench scripts in this directory: xst does not collapse `..` in module paths, so a

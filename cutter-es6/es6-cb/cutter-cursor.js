@@ -19,6 +19,7 @@
  * DRAWBACK: a third copy of the spine/helix walk to keep in sync (with ../es6/brickwork.js and cutter-cb.js).
  */
 import { wrapAngle, offsetLength, stepArc, hlAt, seamPoseCb } from "./cutter-cb.js";
+import { helixPassCount, helixBeadHl } from "../es6/blocks.js";
 
 // phases
 const OP = 0, ROWS = 1, HELIX = 2, BEAD = 3, TRAVEL = 4, PIECE = 5, CUT = 6, BLADE = 7, DONE = 9;
@@ -28,7 +29,7 @@ export function cutterCursor(st) {
   return {
     st, ph: OP, k: -1, count: 0,
     i: 0,                                   // ROWS index
-    layer: 0, hi: 0, l: 0, z: 0,            // HELIX
+    pass: 0, hi: 0, l: 0,                   // HELIX (integer pass; layer = pass*hl)
     bi: 0, zNow: 0, b: null, sp: null, P: null, o: null,   // spine
     d: 0, Lo: 0, R: 0, Ro: 0, total: 0, hlFull: 0, m0: 0, m1: 0, m2: 0, i0: 0, f0: 0,
     u: 0, j: 0, guard: 0,                   // PIECE
@@ -108,7 +109,7 @@ export function cursorNext(c) {
           c.zNow = 0; c.bi = 0; c.ph = BEAD;
         } else {
           if (!(op.L > 0)) break;
-          c.layer = 0; c.hi = 0; c.l = 0; c.z = 0; c.ph = HELIX;
+          c.pass = 0; c.hi = 0; c.l = 0; c.ph = HELIX;
         }
         break;
       }
@@ -122,17 +123,21 @@ export function cursorNext(c) {
       case HELIX: {
         const op = st.ops[c.k], hx = op.hx, L = op.L, hs = op.hs, m = op.m;
         const H = hx.H, hl = hx.hl;
-        if (!(c.layer < H + hl)) { c.ph = OP; break; }
-        if (c.hi >= m) { c.layer += hl; c.hi = 0; c.l = 0; break; }
+        const nPasses = helixPassCount(H, hl);
+        if (!(c.pass < nPasses)) { c.ph = OP; break; }
+        if (c.hi >= m) { c.pass++; c.hi = 0; c.l = 0; break; }
         const ewb = hx.ew_bottom, ewt = hx.ew_top, extra = st.helixEx;
         const dzdl = hl / L;
         const i = c.hi;
         const len = hs[2 * i];
+        const layer = c.pass * hl;
+        const z0raw = layer + dzdl * c.l;
         c.l += len;
-        const z0 = c.z;
-        const z1 = Math.min(c.layer + dzdl * c.l, H);
-        const hl0 = Math.max(0, Math.min(hl, H, z0));
-        const hl1 = Math.max(0, Math.min(hl, H, z1, H - (z1 - hl)));
+        const z1raw = layer + dzdl * c.l;
+        const z0 = Math.min(z0raw, H);
+        const z1 = Math.min(z1raw, H);
+        const hl0 = helixBeadHl(z0raw, hl, H);
+        const hl1 = helixBeadHl(z1raw, hl, H);
         const w0 = ewb + (z0 / H) * (ewt - ewb);
         const w1 = ewb + (z1 / H) * (ewt - ewb);
         extra.width = (w0 + w1) / 2;
@@ -141,8 +146,7 @@ export function cursorNext(c) {
         extra.dhl = hl1 - hl0;
         extra.dz = z1 - z0;
         row[0] = len; row[1] = hs[2 * i + 1]; row[2] = extra;
-        c.z = z1;
-        c.hi = c.z > H + hl ? m : i + 1;   // the push version's `break` after this row
+        c.hi = i + 1;
         c.count++;
         return row;
       }

@@ -1202,7 +1202,7 @@ export class Helix extends Block {
   computeLength(ctx) {
     const L = this.outline.length(ctx);
     if (!(L > 0)) return 0;
-    return L * Math.ceil(this.H / this.hl);
+    return L * helixPassCount(this.H, this.hl);
   }
 
   *arcs(ctx = {}) {
@@ -1210,19 +1210,26 @@ export class Helix extends Block {
     const extra = {};
     const L = this.outline.length(ctx);
     if (!(L > 0)) return;
-    const dzdl = this.hl / L;
-    let z = 0;
-    for (let layer = 0; layer < this.H + this.hl; layer += this.hl) {
+    const H = this.H, hl = this.hl;
+    const dzdl = hl / L;
+    // Integer i, z0 = i*hl: avoids layer += hl float drift that let the duck
+    // (H=10, hl=0.2) run a 52nd duplicate ring at z=H. One finishing pass
+    // holds Z at H and tapers bead height to 0 (hl from unclamped z).
+    const nPasses = helixPassCount(H, hl);
+    for (let i = 0; i < nPasses; i++) {
+      const layer = i * hl;
       let l = 0;
       for (const arc of this.outline.arcs(ctx)) {
         const len = arc[0];
+        const z0raw = layer + dzdl * l;
         l += len;
-        const z0 = z;
-        const z1 = Math.min(layer + dzdl * l, this.H);
-        const hl0 = Math.max(0, Math.min(this.hl, this.H, z0));
-        const hl1 = Math.max(0, Math.min(this.hl, this.H, z1, this.H - (z1 - this.hl)));
-        const w0 = this.ew_bottom + (z0 / this.H) * (this.ew_top - this.ew_bottom);
-        const w1 = this.ew_bottom + (z1 / this.H) * (this.ew_top - this.ew_bottom);
+        const z1raw = layer + dzdl * l;
+        const z0 = Math.min(z0raw, H);
+        const z1 = Math.min(z1raw, H);
+        const hl0 = helixBeadHl(z0raw, hl, H);
+        const hl1 = helixBeadHl(z1raw, hl, H);
+        const w0 = this.ew_bottom + (z0 / H) * (this.ew_top - this.ew_bottom);
+        const w1 = this.ew_bottom + (z1 / H) * (this.ew_top - this.ew_bottom);
 
         extra.width = (w0 + w1) / 2;
         extra.dw = w1 - w0;
@@ -1234,11 +1241,27 @@ export class Helix extends Block {
         result[1] = arc[1];
         result[2] = extra;
         yield result;
-        z = z1;
-        if (z > this.H + this.hl) break;
       }
     }
   }
+}
+
+/** Number of helix passes: rising loops plus one finishing pass (i*hl < H+hl).
+ *  Float-safe: do not use `layer += hl` as the loop condition (that slipped a
+ *  52nd pass through `layer < H+hl` for H=10, hl=0.2). Math.round(H/hl)+1 is
+ *  only right when H is a near-exact multiple of hl. */
+export function helixPassCount(H, hl) {
+  if (!(hl > 0)) return 0;
+  return Math.ceil((H + hl) / hl - 1e-9);
+}
+
+/** Bead height at an *unclamped* helix z. Ramps 0→min(hl,H) from the bed,
+ *  then min(hl,H)→0 over the finishing pass (z in [H, H+hl]). Using clamped
+ *  z made H-(z-hl) always ≥ hl, so the top never tapered. */
+export function helixBeadHl(zRaw, hl, H) {
+  // hl + (H - zRaw), not H + hl - zRaw: 10 + 0.2 is not binary-exact, so
+  // at zRaw === H the top term would undershoot hl (0.1999… instead of 0.2).
+  return Math.max(0, Math.min(hl, H, zRaw, hl + (H - zRaw)));
 }
 
 function flipGradients(extra) {

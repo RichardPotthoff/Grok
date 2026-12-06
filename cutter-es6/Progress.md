@@ -1,6 +1,6 @@
 # Drawing REPL — progress
 
-Handoff for the next chat. Last updated 2026-12-05.
+Handoff for the next chat. Last updated 2026-12-06.
 
 **Goal:** arc-only turtle. Primitive is the circular arc. Live geometry is `[[s, Δθ], …]` plus a start pose. The document is a tree of **blocks** (stream operators); flatten only to draw, hit-test, or export. 3D-printing extrusion paths are the goal.
 
@@ -55,6 +55,14 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Examples is a read-only folder: opening an example uses the JS string constant and is not copied into localStorage. Stored `Examples/...` copies that still match the built-in text are dropped on load; edited copies are moved to `trash/Examples/...`. Edits can be kept with **Save copy** under a user path.
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
+
+## Helix finishing pass: 51 loops, not 52 (v82)
+
+- The duck's blade printed 52 helix passes; the last two were the same full-hl ring at z = H (~231 mm duplicated). The cause was `layer += hl` float drift against `layer < H + hl`, not the `z = z1` assignment (that only tracks clamped height along a pass).
+- The loop is now an integer pass count (`layer = i * hl`, `nPasses = Math.ceil((H + hl) / hl - 1e-9)`): rising loops plus one finishing pass that holds Z at H. A bound of `H + 0.5 * hl` is only safe when H is a multiple of hl (it would skip the finishing pass for H = 10, hl = 0.3). There is no inner-loop break (that would truncate the last ring).
+- Bead height uses unclamped z (`helixBeadHl`) so the finishing pass actually tapers hl to 0, including H < hl. `computeLength` is `L * nPasses`. Same arithmetic in `es6/blocks.js`, `es6-cb/cutter-cb.js`, and `es6-cb/cutter-cursor.js`. Host tests: `es6-cb/test-helix.js`.
+- Duck G-code: 51 helix passes, max Z 15.000. Node FNV-1a `6b7c6f19`, 35,084 lines, 1,117,699 B (was 52 passes, `21b25adc`, 35,329 lines, 1,125,017 B). Plain xst `9bf68209`, 35,089 lines, 1,117,848 B. Linux-host printer_sim `--expect 9bf68209`. The ESP32 / instrumented-xst value was `2f230e05` and will change; take it from `stream done` after flashing v82.
+- SW `cutter-offline-v82-20261206`.
 
 ## IDF driver RX: do not gate on the hardware FIFO (v81)
 

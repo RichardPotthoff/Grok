@@ -22,8 +22,10 @@ What it does after boot (console = the board's own USB port, `trace()` lines):
    `/status` (JSON), `/start?mode=paced|free&baud=115200&n=4`, `/uarttest?baud=115200`, `/stop`;
 5. streams when asked (`/start`, or at once with `autostart=paced|free` on the mcconfig command line),
    prints `progress: …` every 10 s (including `onWritable`, last count, writes, refused, writeErrors, acks)
-   and `stream done: {…}` at the end (including the FNV-1a 32 of all bytes sent, which must be `2f230e05`
-   on the ESP32, 35,331 lines; `56d204ec` on the Linux host). `GET /uarttest` (button on the page, or
+   and `stream done: {…}` at the end (including the FNV-1a 32 of all bytes sent). As of v82 that is
+   `9bf68209` on the Linux host (35,089 lines, 1,117,848 B); Node is `6b7c6f19` (35,084 lines, 1,117,699 B).
+   The ESP32 value was `2f230e05` (35,331 lines) through v81 and changes with this G-code — take it from
+   `stream done` after flashing v82. `GET /uarttest` (button on the page, or
    `autostart=uarttest`) writes `uart2 test N\n` once a second on UART2 and logs any bytes received on
    GPIO16 as text — jumper GPIO16 to GPIO17 for a loopback, or watch the FTDI in tio.
 
@@ -192,7 +194,9 @@ Then two Termius tabs (both inside `source $IDF_PATH/export.sh`, which has pyser
 
 ```sh
 # tab 1: the printer (start it first). Realistic paced print at 25 mm/s (~22 min for the duck):
-python3 pi/printer_sim.py --port /dev/gcode-uart --speed 25 --expect 2f230e05
+python3 pi/printer_sim.py --port /dev/gcode-uart --speed 25 --expect 9bf68209
+#   9bf68209 is the Linux-host XS / v82 duck file. After flashing the ESP32, replace this with the
+#   fnv from that board's `stream done` (it was 2f230e05 through v81; v82 changes the G-code).
 #   throughput test instead: --fast  (answers ok at once; also use it for mode=free)
 #   921600 baud: --baud 921600 here and /start?mode=free&baud=921600 on the ESP32
 
@@ -211,7 +215,7 @@ console will keep logging `wifi: attempt N` and, after the first failure, a scan
 `YourSSID` was visible. Open the web page only after an IP is printed.
 
 Host test (no hardware; Linux with socat + pyserial): `MODDABLE=… sh host/run-host.sh free` and
-`… paced` — both must end with `checksum MATCHES expected 56d204ec`. The retry state machine:
+`… paced` — both must end with `checksum MATCHES expected 9bf68209` (v82 host XS). The retry state machine:
 `node host/test-wifi-session.js`. UART kick (no `onWritable`, 128-byte FIFO, `write` throws
 `output full`): `node host/test-uart-kick.js` and `node ../es6-cb/bench-stream.js`.
 
@@ -268,7 +272,8 @@ second and logs any bytes received on GPIO16 as `uart rx: …`.
 
 Then `/stop` (or the Stop button), start `printer_sim.py` if you want a paced run, and tap **start paced**.
 The progress line should show `writes` and `lines` increasing, and the checksum at the end must be
-`2f230e05`.
+the v82 value for that engine (Linux host `9bf68209`; ESP32: the `stream done` fnv after flashing v82;
+it was `2f230e05` through v81).
 
 ### v77 hardware result: writes accepted, nothing on the wire (what v78 adds)
 
@@ -347,7 +352,7 @@ Receive polling (every 5 ms) is now always on, so paced mode no longer depends o
    `-> 1` lines: the FTDI TX -> GPIO16 path works. No edges: orange wire / pin / the FTDI TX LED does not
    light either (`tio` device).
 8. **uart test** again with whatever fixed it; the FTDI should show `uart2 test N`. Then `/stop`, start the
-   paced stream; the checksum must be `2f230e05`.
+   paced stream; the checksum must be the v82 value for that engine (Linux host `9bf68209`; ESP32 from `stream done`).
 
 **What this does and does not prove**: the register decode (`/regs`, and the `regs:` line in `/loopback`
 and `/fifoprobe`) is new, untested on hardware code (it was compiled for esp32/nodemcu on IDF 6.1 and the

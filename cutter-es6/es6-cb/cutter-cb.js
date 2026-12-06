@@ -22,7 +22,7 @@
  * - The duck cookie cutter's generator stream (2508 rows) allocates 4.62 MB
  *   per drain in XS:
  *     helix 3.34 MB: Helix.arcs re-walks Slice(Scale(Seq(duck))) once per
- *       pass, 52 passes, and the slice wraps at the blade seam, so each
+ *       pass, 51 passes, and the slice wraps at the blade seam, so each
  *       pass runs Slice._once twice. Every pass rebuilds ~16 generators
  *       (Slice, _once, Scale, Seq, Seq, 13 Arc), a Scale ctx spread, a
  *       _remember key string and 14 fresh row arrays + 14 destructuring
@@ -59,7 +59,7 @@
  * offset path is computed live, exactly like SpineBrickwork.arcs, with the
  * per-piece arrays/closures replaced by locals and a reused Float64Array.
  */
-import { walkCtx, pose3, composeInto } from "../es6/blocks.js";
+import { walkCtx, pose3, composeInto, helixPassCount, helixBeadHl } from "../es6/blocks.js";
 
 // Parts are recognised by Block.type, not instanceof: xst does not collapse ".." in
 // module paths, so ../es6 reached by two different relative paths can load twice.
@@ -273,8 +273,7 @@ export function spineArcsCb(sp, emit, st) {
 
 /**
  * Helix.arcs as a callback over the precomputed outline rows (op.hs). Same
- * arithmetic, including the `layer += hl` accumulation (which gives 52 passes
- * for H 10 / hl 0.2, see docs: open issue, not changed here).
+ * arithmetic as es6/blocks.js (integer pass count, bead height from unclamped z).
  */
 function helixArcsCb(op, emit, st) {
   const hx = op.hx, L = op.L;
@@ -283,16 +282,19 @@ function helixArcsCb(op, emit, st) {
   row[2] = extra;
   const H = hx.H, hl = hx.hl, ewb = hx.ew_bottom, ewt = hx.ew_top;
   const dzdl = hl / L;
-  let z = 0;
-  for (let layer = 0; layer < H + hl; layer += hl) {
+  const nPasses = helixPassCount(H, hl);
+  for (let p = 0; p < nPasses; p++) {
+    const layer = p * hl;
     let l = 0;
     for (let i = 0; i < m; i++) {
       const len = hs[2 * i];
+      const z0raw = layer + dzdl * l;
       l += len;
-      const z0 = z;
-      const z1 = Math.min(layer + dzdl * l, H);
-      const hl0 = Math.max(0, Math.min(hl, H, z0));
-      const hl1 = Math.max(0, Math.min(hl, H, z1, H - (z1 - hl)));
+      const z1raw = layer + dzdl * l;
+      const z0 = Math.min(z0raw, H);
+      const z1 = Math.min(z1raw, H);
+      const hl0 = helixBeadHl(z0raw, hl, H);
+      const hl1 = helixBeadHl(z1raw, hl, H);
       const w0 = ewb + (z0 / H) * (ewt - ewb);
       const w1 = ewb + (z1 / H) * (ewt - ewb);
       extra.width = (w0 + w1) / 2;
@@ -302,8 +304,6 @@ function helixArcsCb(op, emit, st) {
       extra.dz = z1 - z0;
       row[0] = len; row[1] = hs[2 * i + 1];
       if (put(emit, st, row)) return;
-      z = z1;
-      if (z > H + hl) break;
     }
   }
 }

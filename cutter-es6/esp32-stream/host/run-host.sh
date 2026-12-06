@@ -3,7 +3,7 @@
 # (socat) instead of UART2, printer_sim.py on the other end and the SDK's simulated Wi-Fi.
 #   MODDABLE=~/Projects/moddable sh host/run-host.sh [free|paced] [extra printer_sim.py args]
 # Needs: Moddable tools built for Linux, socat, python3 + pyserial. Prints the device log and the simulator
-# summary; the checksum must be the host XS value 56d204ec (35,334 lines, 1,125,166 bytes).
+# summary; the checksum must be the host XS value 9bf68209 (35,089 lines, 1,117,848 bytes, v82).
 set -e
 cd "$(dirname "$0")/.."
 MODE=${1:-free}; shift 2>/dev/null || true
@@ -13,7 +13,7 @@ T=$(mktemp -d)
 socat pty,raw,echo=0,link=$T/esp pty,raw,echo=0,link=$T/prn & SOCAT=$!
 sleep 1
 if [ "$MODE" = paced ]; then SIM="--buffer 4 --speed 20000"; else SIM="--fast"; fi   # paced: motion simulated, 20 m/s so the test takes seconds
-python3 pi/printer_sim.py --port $T/prn $SIM --idle 4 --out $T/received.gcode --expect 56d204ec "$@" > $T/sim.log 2>&1 & SIMPID=$!
+python3 pi/printer_sim.py --port $T/prn $SIM --idle 4 --out $T/received.gcode --expect 9bf68209 "$@" > $T/sim.log 2>&1 & SIMPID=$!
 sleep 0.5
 ESP32_STREAM_ssid="Moddable Guest" ESP32_STREAM_password=simulated ESP32_STREAM_httpPort=${HTTPPORT:-8080} \
 ESP32_STREAM_serialDevice=$T/esp ESP32_STREAM_exitWhenDone=1 ESP32_STREAM_autostart=$MODE \
