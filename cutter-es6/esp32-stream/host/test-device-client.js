@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+// v93 unit tests (Node; no browser): ../es6/device-client.js — addresses, requests and errors with a fake fetch,
+// the browser-side syntax check, device names, the Printer panel rows and the Device folder nodes.
+//   node host/test-device-client.js
+import assert from "node:assert/strict";
+import {
+  defaultBase, normBase, makeDevice, checkSyntax, deviceName, formatJobError, statusView, treeNodes, isDevicePath,
+} from "../../es6/device-client.js";
+
+let n = 0;
+const t = async (name, f) => { await f(); n++; console.log("ok  ", name); };
+const json = (status, body) => ({ ok: status < 300, status, headers: new Map([["content-type", "application/json"]]), json: async () => body, text: async () => JSON.stringify(body) });
+const text = (status, body) => ({ ok: status < 300, status, headers: new Map([["content-type", "text/javascript"]]), json: async () => JSON.parse(body), text: async () => body });
+
+await t("addresses", () => {
+  assert.equal(defaultBase({ protocol: "http:", pathname: "/app/", origin: "http://10.0.0.39" }), "http://10.0.0.39");
+  assert.equal(defaultBase({ protocol: "http:", pathname: "/app", origin: "http://10.0.0.39" }), "http://10.0.0.39");
+  assert.equal(defaultBase({ protocol: "http:", pathname: "/cutter-drawing.html", origin: "http://localhost:8000" }), "");
+  assert.equal(defaultBase({ protocol: "file:", pathname: "/app/" }), "");
+  assert.equal(normBase(" 10.0.0.39/ "), "http://10.0.0.39");
+  assert.equal(normBase("http://10.0.0.39:8080"), "http://10.0.0.39:8080");
+  assert.equal(normBase(""), "");
+  assert.ok(isDevicePath("Device/x") && isDevicePath("Device") && !isDevicePath("Devices/x"));
+});
+await t("requests: methods, URLs, headers, bodies", async () => {
+  const calls = [];
+  const fetch = async (url, o) => {
+    calls.push([o.method, url, o.headers && o.headers["content-type"], o.body]);
+    if (url.endsWith("/scripts")) return json(200, { ok: true, scripts: [{ name: "lib/duck", size: 3 }] });
+    if (o.method === "GET" && url.includes("/scripts/")) return text(200, "abc");
+    return json(200, { ok: true, name: "lib/duck", size: 3 });
+  };
+  const d = makeDevice({ fetch, base: "10.0.0.39" });
+  assert.deepEqual((await d.list()).scripts, [{ name: "lib/duck", size: 3 }]);
+  assert.equal(await d.read("lib/duck"), "abc");
+  await d.save("lib/duck", "abc");
+  await d.remove("lib/duck");
+  await d.job({ script: "x" });
+  assert.deepEqual(calls, [
+    ["GET", "http://10.0.0.39/scripts", undefined, undefined],
+    ["GET", "http://10.0.0.39/scripts/lib%2Fduck.js", undefined, undefined],
+    ["PUT", "http://10.0.0.39/scripts/lib%2Fduck.js", "text/javascript", "abc"],
+    ["DELETE", "http://10.0.0.39/scripts/lib%2Fduck.js", undefined, undefined],
+    ["POST", "http://10.0.0.39/job", "application/json", '{"script":"x"}'],
+  ]);
+});
+await t("errors: unreachable, timeout, HTTP, job error body, mixed content, no address", async () => {
+  await assert.rejects(makeDevice({ fetch: async () => { throw new TypeError("Load failed"); }, base: "10.0.0.39" }).status(), (e) => e.unreachable && /unreachable/.test(e.message));
+  const slow = (url, o) => new Promise((_, rej) => o.signal.addEventListener("abort", () => { const e = new Error("aborted"); e.name = "AbortError"; rej(e); }));
+  await assert.rejects(makeDevice({ fetch: slow, base: "x", timeoutMs: 20 }).list(), (e) => e.unreachable && /timeout/.test(e.message));
+  await assert.rejects(makeDevice({ fetch: async () => json(409, { ok: false, error: "a stream is running; GET /stop first" }), base: "x" }).save("a", "b"),
+    (e) => e.status === 409 && /stream is running/.test(e.message));
+  const err = { phase: "runtime", name: "TypeError", message: "boom", line: 4 };
+  await assert.rejects(makeDevice({ fetch: async () => json(400, { ok: false, error: err, log: ["1"] }), base: "x" }).job({}),
+    (e) => e.status === 400 && e.body.log[0] === "1" && e.message === "runtime error line 4: boom");
+  await assert.rejects(makeDevice({ fetch: async () => json(200, {}), base: "10.0.0.39", pageProtocol: "https:" }).status(), /mixed content/);
+  await assert.rejects(makeDevice({ fetch: async () => json(200, {}), base: "" }).status(), /no printer address/);
+});
+await t("checkSyntax", () => {
+  assert.equal(checkSyntax("const a = await load('x');\nstream(a, printer());"), null);
+  const e = checkSyntax("const a = 1;\nconst b = ;\n");
+  assert.ok(e && e.message);
+  assert.equal(checkSyntax("null.x"), null);  // runtime, not syntax
+});
+await t("deviceName / formatJobError", () => {
+  assert.equal(deviceName("my parts/duck v2"), "my parts/duck v2");
+  assert.equal(deviceName("Device/lib/duck.js"), "lib/duck");
+  assert.equal(deviceName("a:b/../c"), "a_b/_/c");
+  assert.equal(formatJobError({ phase: "library", script: "duck", message: "x" }), "library error in device script duck: x");
+  assert.equal(formatJobError({ phase: "syntax", message: "missing expression" }), "syntax error: missing expression");
+});
+await t("statusView rows", () => {
+  const rows = statusView({
+    state: "running", mode: "paced", inflight: 4, lines: 1200, bytes: 40960, z: 0.6, acks: 1196, elapsedMs: 12000, linesPerSec: 100, fnv: "abcd0123",
+    job: { loaded: { name: "duck", expect: { lines: 2400 } }, streaming: { name: "duck" }, last: { ok: true, name: "duck", ms: 812, cursor: "cutter-cb", mem: { peakExtra: 40960 } } },
+    wifi: { state: "up", ssid: "net", ip: "10.0.0.39" }, memdiag: { free: 70000, largest: 50000, minFree: 60000 },
+  });
+  const m = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  assert.equal(m.state, "running (paced, 4 in flight)");
+  assert.equal(m.printing, "duck");
+  assert.equal(m.progress, "1,200 lines · 40.0 KB · z 0.6 mm · 50.0%");
+  assert.equal(m.checksum, "abcd0123");
+  assert.equal(m.wifi, "up net 10.0.0.39");
+  assert.match(m.heap, /^68\.4 KB free/);
+  assert.equal(m["last job"], "duck ✓ 812 ms · cutter-cb · compile +40.0 KB");
+  const bad = statusView({ state: "idle", job: { last: { ok: false, name: "x", error: { phase: "syntax", message: "m" } } }, wifi: { state: "up" }, memdiag: { free: 20000 } });
+  assert.ok(bad.find((r) => r.key === "last job").warn);
+  assert.ok(bad.find((r) => r.key === "heap").warn);
+  assert.deepEqual(statusView(null), []);
+});
+await t("treeNodes", () => {
+  assert.deepEqual(treeNodes(null, "unreachable"), [
+    { id: "Device", parent: "", label: "Device", kind: "branch" },
+    { id: "dev:!", parent: "Device", label: "unreachable", kind: "leaf" },
+  ]);
+  const nodes = treeNodes([{ name: "lib/duck" }, { name: "lib/star" }, { name: "top" }]);
+  assert.deepEqual(nodes.map((x) => x.id), ["Device", "Device/lib", "dev:lib/duck", "dev:lib/star", "dev:top"]);
+  assert.equal(nodes[2].parent, "Device/lib");
+  assert.equal(treeNodes([]).at(-1).id, "dev:!");
+});
+console.log(`device-client: all ${n} tests passed`);

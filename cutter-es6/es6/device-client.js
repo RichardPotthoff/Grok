@@ -1,0 +1,178 @@
+/**
+ * v93: the app's side of the esp32-stream board (esp32-stream/README.md "v92"): its flash script store (/scripts),
+ * print jobs (POST /job) and /status. No DOM here (tested by esp32-stream/host/test-device-client.js with a fake fetch).
+ *
+ *   defaultBase(location)        the board's own origin when the app was served from it (http://10.0.0.39/app/), else ""
+ *   normBase("10.0.0.39")        "http://10.0.0.39"
+ *   makeDevice({fetch, base})    {status, list, read, save, remove, job, stop}; rejects with a DeviceError
+ *                                 (.unreachable for network errors / timeouts, .status and .body for HTTP errors)
+ *   checkSyntax(src)             null, or {message, line?} (line only where the engine reports one: Safari, Firefox)
+ *   deviceName(path)             a device-store name for an app script path ("my parts/duck v2" ok, "a:b" -> "a_b")
+ *   formatJobError(error)        one line for the log
+ *   statusView(status)           rows [{key, value, warn?}] for the Printer panel
+ *   treeNodes(list, state)       file-tree nodes for the read-only Device folder
+ */
+export const DEVICE_KEY = "cutter.device";
+export const JOB_KEY = "cutter.jobSettings";
+export const DEVICE_DIR = "Device";
+
+export function isDevicePath(name) {
+  const n = String(name || "").replace(/\\/g, "/");
+  return n === DEVICE_DIR || n.startsWith(DEVICE_DIR + "/");
+}
+export function defaultBase(loc) {
+  if (!loc || !/^https?:$/.test(loc.protocol || "")) return "";
+  return /^\/app(\/|$)/.test(loc.pathname || "") ? loc.origin : "";
+}
+export function normBase(s) {
+  let b = String(s || "").trim();
+  if (!b) return "";
+  if (!/^https?:\x2f\x2f/i.test(b)) b = "http:" + "//" + b;   // \x2f: the bundler's comment stripper cuts at a slash pair
+  return b.replace(/\/+$/, "");
+}
+
+export class DeviceError extends Error {
+  constructor(message, extra) {
+    super(message);
+    this.name = "DeviceError";
+    Object.assign(this, extra);
+  }
+}
+
+export function makeDevice({ fetch, base, timeoutMs = 6000, pageProtocol = "" }) {
+  const b = normBase(base);
+  async function req(method, path, { body, type, timeout = timeoutMs } = {}) {
+    if (!b) throw new DeviceError("no printer address (Printer panel → Address)", { unreachable: true });
+    if (pageProtocol === "https:" && b.startsWith("http:"))
+      throw new DeviceError("an https page cannot reach " + b + " (mixed content): open the app from " + b + "/app/", { unreachable: true });
+    const ctl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), timeout) : null;
+    let r;
+    try {
+      r = await fetch(b + path, {
+        method,
+        body,
+        headers: type ? { "content-type": type } : undefined,
+        cache: "no-store",
+        signal: ctl ? ctl.signal : undefined,
+      });
+    } catch (e) {
+      throw new DeviceError(b + " unreachable" + (e && e.name === "AbortError" ? " (timeout)" : ""), { unreachable: true, cause: e });
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    const ct = (r.headers && r.headers.get && r.headers.get("content-type")) || "";
+    const data = /json/.test(ct) ? await r.json().catch(() => null) : await r.text();
+    if (!r.ok) {
+      const msg = data && typeof data === "object" && data.error
+        ? (typeof data.error === "string" ? data.error : formatJobError(data.error))
+        : "HTTP " + r.status;
+      throw new DeviceError(msg, { status: r.status, body: data });
+    }
+    return data;
+  }
+  const enc = (name) => "/scripts/" + encodeURIComponent(name) + ".js";
+  return {
+    base: b,
+    status: () => req("GET", "/status", { timeout: 4000 }),
+    list: () => req("GET", "/scripts"),
+    read: (name) => req("GET", enc(name)),
+    save: (name, text) => req("PUT", enc(name), { body: text, type: "text/javascript" }),
+    remove: (name) => req("DELETE", enc(name)),
+    /** resolves with the job reply ({ok: true, ...}); a script error rejects with .body = {ok: false, error, log} */
+    job: (job) => req("POST", "/job", { body: JSON.stringify(job), type: "application/json", timeout: 60000 }),
+    stop: () => req("GET", "/stop"),
+  };
+}
+
+let syntaxOffset;
+function lineOf(e) {
+  const l = e && (e.line ?? e.lineNumber);
+  return typeof l === "number" ? l : undefined;
+}
+const wrap = (src) => '"use strict";\nreturn (async () => {\n' + src + "\n})();\n";
+export function checkSyntax(src) {
+  if (syntaxOffset === undefined) {
+    try { new Function(wrap("\n\n);")); } catch (e) { const l = lineOf(e); syntaxOffset = l === undefined ? null : l - 3; }
+  }
+  try {
+    new Function(wrap(String(src)));
+    return null;
+  } catch (e) {
+    if (!(e instanceof SyntaxError)) return null;
+    const l = lineOf(e);
+    return { message: e.message, line: l !== undefined && syntaxOffset !== null ? l - syntaxOffset : undefined };
+  }
+}
+
+export function deviceName(path) {
+  const parts = String(path || "").replace(/\\/g, "/").replace(/\.js$/i, "").split("/")
+    .map((p) => p.replace(/[^A-Za-z0-9 _.\-]/g, "_").trim().replace(/^\.+$/, "_"))
+    .filter(Boolean);
+  if (parts[0] === DEVICE_DIR) parts.shift();
+  return parts.join("/").slice(0, 64);
+}
+
+export function formatJobError(err) {
+  if (!err) return "";
+  if (typeof err === "string") return err;
+  const where = err.phase === "library" && err.script ? " in device script " + err.script : "";
+  const line = err.line ? " line " + err.line : "";
+  return (err.phase || "error") + " error" + where + line + ": " + (err.message || "");
+}
+
+const kb = (n) => (typeof n === "number" && n >= 0 ? (n / 1024).toFixed(1) + " KB" : "–");
+export function statusView(s) {
+  if (!s || typeof s !== "object") return [];
+  const rows = [];
+  const add = (key, value, warn) => rows.push(warn ? { key, value: String(value), warn: true } : { key, value: String(value) });
+  const job = s.job || {};
+  const running = s.state === "running";
+  add("state", s.state + (s.mode && s.state !== "idle" ? " (" + s.mode + (s.inflight ? ", " + s.inflight + " in flight" : "") + ")" : ""), s.state === "stopped");
+  const name = running || s.state === "done" || s.state === "stopped" ? job.streaming && job.streaming.name : job.loaded && job.loaded.name;
+  if (name) add(running ? "printing" : s.state === "idle" ? "loaded" : "job", name);
+  if (job.compiling) add("compiling", job.compiling);
+  if (s.state !== "idle") {
+    const expect = job.loaded && job.loaded.expect;
+    const pct = expect && expect.lines ? " · " + Math.min(100, (100 * s.lines) / expect.lines).toFixed(1) + "%" : "";
+    add("progress", (s.lines || 0).toLocaleString("en-US") + " lines · " + kb(s.bytes) + " · z " + (s.z ?? "–") + " mm" + pct);
+    add("acks", (s.acks || 0).toLocaleString("en-US") + (s.missingAcks ? " (" + s.missingAcks + " missing)" : ""), !!s.missingAcks);
+    if (s.elapsedMs) add("time", (s.elapsedMs / 1000).toFixed(0) + " s · " + (s.linesPerSec || 0) + " lines/s");
+    if (s.fnv) add("checksum", s.fnv);
+  }
+  const w = s.wifi || {};
+  add("wifi", (w.state || "?") + (w.ssid ? " " + w.ssid : "") + (w.ip ? " " + w.ip : "") + (w.rssi ? " " + w.rssi + " dBm" : ""), w.state && w.state !== "up");
+  const m = s.memdiag || {};
+  if (m.free >= 0) add("heap", kb(m.free) + " free · largest " + kb(m.largest) + " · min " + kb(m.minFree), m.free < 32768);
+  else if (s.heap) add("heap", "xs chunk " + kb(s.heap.chunk) + " · slot " + kb(s.heap.slot));
+  const last = job.last;
+  if (last) {
+    if (last.ok) add("last job", last.name + " ✓ " + last.ms + " ms" + (last.cursor ? " · " + last.cursor : "") + (last.mem && last.mem.peakExtra >= 0 ? " · compile +" + kb(last.mem.peakExtra) : ""));
+    else add("last job", last.name + ": " + formatJobError(last.error), true);
+  }
+  if (s.warning) add("warning", s.warning, true);
+  if (s.writeErrors) add("uart", s.writeErrors + " write errors: " + (s.lastWriteError || ""), true);
+  return rows;
+}
+
+/** nodes for the anyui Tree: the Device branch, its sub-folders, and leaves "dev:<name>" (or one "dev:!" hint leaf) */
+export function treeNodes(list, state) {
+  const nodes = [{ id: DEVICE_DIR, parent: "", label: DEVICE_DIR, kind: "branch" }];
+  if (!list) {
+    nodes.push({ id: "dev:!", parent: DEVICE_DIR, label: state || "tap to connect", kind: "leaf" });
+    return nodes;
+  }
+  const seen = new Set();
+  for (const e of list) {
+    const parts = e.name.split("/");
+    let parent = DEVICE_DIR;
+    for (let k = 0; k < parts.length - 1; k++) {
+      const id = DEVICE_DIR + "/" + parts.slice(0, k + 1).join("/");
+      if (!seen.has(id)) { seen.add(id); nodes.push({ id, parent, label: parts[k], kind: "branch" }); }
+      parent = id;
+    }
+    nodes.push({ id: "dev:" + e.name, parent, label: parts[parts.length - 1], kind: "leaf" });
+  }
+  if (!list.length) nodes.push({ id: "dev:!", parent: DEVICE_DIR, label: "(empty: Save to device)", kind: "leaf" });
+  return nodes;
+}

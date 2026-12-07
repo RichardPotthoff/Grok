@@ -1,7 +1,7 @@
 /* Offline cache for the ESM cutter. Relative URLs so this works
    on GitHub Pages (/Grok/cutter-es6/) and on the Grok preview.
    Bump VERSION whenever app sources change so waiting clients can update. */
-const VERSION = "cutter-offline-v92-20261207";
+const VERSION = "cutter-offline-v93-20261207";
 const PRECACHE = [
   "./standalone.html",
   "./drawing.html",
@@ -33,6 +33,7 @@ const PRECACHE = [
   "./es6/drawing-ui-cls.js",
   "./es6/ZipEngine.js",
   "./es6/clipboard.js",
+  "./es6/device-client.js",
   "./anyui/collapsible.js",
   "./anyui/collapsible-cls.js",
   "./anyui/collapsible.css",

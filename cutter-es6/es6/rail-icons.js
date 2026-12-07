@@ -111,6 +111,11 @@ export function preview3dIcon() {
   );
 }
 
+/** Gantry with a nozzle over the bed — printer (v93). */
+export function printerIcon() {
+  return seq(turn(90), seg(7), turn(-90), seg(4), turn(-90), seg(3), turn(180), seg(3), turn(-90), seg(4), turn(-90), seg(7), turn(-90), seg(8));
+}
+
 /** Left-pointing chevron. */
 export function chevronLeft() {
   return seq(turn(140), seg(5), turn(-100), seg(5));
@@ -152,6 +157,7 @@ export const RAIL = {
   objects: iconSvg(objectsIcon(), { width: 1.2 }),
   preview: iconSvg(previewIcon(), { width: 1.2 }),
   preview3d: iconSvg(preview3dIcon(), { width: 1.2 }),
+  printer: iconSvg(printerIcon(), { width: 1.2 }),
   hideLeft: iconSvg(chevronLeft(), { width: 1.6 }),
   hideRight: iconSvg(chevronRight(), { width: 1.6 }),
 };

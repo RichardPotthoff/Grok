@@ -177,7 +177,7 @@ function genTest(label, bytes, done) {
 const results = {};
 
 // ---- streaming ----
-let port = null, stream = null, ring = null, last = null, lastLog = 0, startHeap = null, streamEnd = null, streamJob = null;
+let port = null, stream = null, ring = null, last = null, lastLog = 0, startHeap = null, streamEnd = null, streamJob = null, lastStats = null;
 let portKey = "";
 /** o: {baud, port, transmit, receive, driver, route, callbacks?, rxPollMs?}; reopened when anything changes */
 function openPortFor(o) {
@@ -269,7 +269,7 @@ function startStream(mode, baud, inflight, q) {
   return { ok: true };
 }
 function status() {
-  const s = stream ? stream.stats() : { state: "idle" };
+  const s = stream ? stream.stats() : lastStats || { state: "idle" };
   const d = port ? port.diag : {};
   const h = sampleHeap();
   const ended = !!streamEnd && stream && stream.state !== RUNNING;     // v87: frozen when the stream ends
@@ -429,7 +429,7 @@ const runner = makeJobRunner({ DrawingRepl, printerDefaults, store, log, now: ms
 const streamBusy = () => (stream && stream.state === RUNNING ? "a stream is running; GET /stop first" : null);
 function jobStatus() {
   return {
-    loaded: loaded ? { name: loaded.name, id: loaded.id, via: loaded.via, cursor: loaded.jc.kind } : { name: "builtin duck", cursor: "cutter-cb" },
+    loaded: loaded ? { name: loaded.name, id: loaded.id, via: loaded.via, cursor: loaded.jc.kind, expect: loaded.expect } : { name: "builtin duck", cursor: "cutter-cb", expect: { lines: 35089 } },
     compiling, last: lastJob, streaming: streamJob,
   };
 }
@@ -460,6 +460,11 @@ async function postJob(body) {
   compiling = name;
   loaded = null;
   releaseBuiltin();                    // the duck's cutter-cb state is ~30 KB; rebuilt on demand
+  // v93: the finished stream still holds the previous job (ring -> cursor -> state) and the port holds the stream:
+  // keep its numbers for /status, close the port (frees the UART driver buffers too; /start reopens it)
+  if (stream) lastStats = stream.stats();
+  closePort();
+  stream = ring = null;
   Debug.gc();
   const before = MemDiag.info();
   // compiling allocates the parser's tables from the system heap; XS aborts (reboots) if that runs out
@@ -486,7 +491,8 @@ async function postJob(body) {
     log(`job ${id} "${name}": ${r.error.phase} error: ${r.error.message}${r.error.line ? " (line " + r.error.line + ")" : ""}`);
     return { status: 400, body: { ...lastJob, log: r.log } };
   }
-  loaded = { id, name, source: "job", via: r.via, printer: r.printer, jc };
+  const expect = req.expect && req.expect.lines > 0 ? { lines: Number(req.expect.lines) } : undefined;   // v93: for a progress %
+  loaded = { id, name, source: "job", via: r.via, printer: r.printer, jc, expect };
   log(`job ${id} "${name}": compiled in ${r.ms} ms via ${r.via}, ${jc.kind} cursor, peak +${peakExtra} B`);
   let started;
   if (req.start !== false) {

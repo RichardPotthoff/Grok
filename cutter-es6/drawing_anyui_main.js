@@ -28,6 +28,20 @@ import { LogWidget, ObjectsWidget, ScriptWidget, StageWidget, Preview3dWidget } 
 import { RAIL } from "./es6/rail-icons.js";
 import { Zip } from "./es6/ZipEngine.js";
 import { copyText, pasteText } from "./es6/clipboard.js";
+import {
+  DEVICE_KEY,
+  JOB_KEY,
+  DEVICE_DIR,
+  isDevicePath,
+  defaultBase,
+  normBase,
+  makeDevice,
+  checkSyntax,
+  deviceName,
+  formatJobError,
+  statusView,
+  treeNodes,
+} from "./es6/device-client.js";
 
 const fill = {
   display: "flex",
@@ -52,6 +66,29 @@ const hiddenScripts = new Set();
 // Opened built-in example (not stored). null when a user script is active.
 let examplePath = null;
 let exampleDirty = false;
+let exampleOriginal = ""; // the text it was opened with (built-in example or the device copy)
+
+// v93: the esp32-stream board (es6/device-client.js): Device folder, Save to device, Send job, Printer panel
+const lsGet = (k) => {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+};
+const lsSet = (k, v) => {
+  try {
+    localStorage.setItem(k, v);
+  } catch {
+    /* private mode */
+  }
+};
+let deviceBase = normBase(lsGet(DEVICE_KEY) || defaultBase(typeof location !== "undefined" ? location : null));
+let device = makeDevice({ fetch: (...a) => fetch(...a), base: deviceBase, pageProtocol: location.protocol });
+let deviceList = null; // [{name, size}] once listed
+let deviceState = deviceBase ? "tap to connect" : "set the address: Printer panel";
+let lastStatus = null;
+const isReadOnlyPath = (n) => isExamplesPath(n) || isDevicePath(n);
 
 const editors = scripts.map(
   (s, i) =>
@@ -122,6 +159,12 @@ const btnEmptyTrash = new Button({ description: "Empty trash" });
 const btnSaveCopy = new Button({ description: "Save copy" });
 const btnDone = new Button({ description: "Done" });
 const btnHideOutput = new Button({ description: "Output" });
+const btnToDevice = new Button({ description: "To device" });
+const btnSendJob = new Button({ description: "Send job" });
+const btnDevAddr = new Button({ description: "Address" });
+const btnDevStop = new Button({ description: "Stop" });
+const btnDevScripts = new Button({ description: "Refresh" });
+const btnDevDelete = new Button({ description: "Delete" });
 
 const btnFiles = new Button({ description: "Files", icon: RAIL.files });
 const btnHideLeft = new Button({ description: "Hide left", icon: RAIL.hideLeft });
@@ -132,6 +175,7 @@ const btn3dClear = new Button({ description: "Clear" });
 const btn3dUpload = new Button({ description: "G-code" });
 const btnObjects = new Button({ description: "Objects", icon: RAIL.objects });
 const btnLog = new Button({ description: "Log", icon: RAIL.log });
+const btnPrinter = new Button({ description: "Printer", icon: RAIL.printer });
 const btnHideRight = new Button({ description: "Hide right", icon: RAIL.hideRight });
 
 const scriptNameLabel = new Html({ value: `<span class="panel-label">script</span>` });
@@ -271,6 +315,29 @@ const logPanel = new VBox({
   layout: { ...fill },
 });
 
+const printerView = new Html({ value: "" });
+const printerPanel = new VBox({
+  gap: "0px",
+  children: [
+    new HBox({
+      gap: "6px",
+      wrap: true,
+      children: [new Html({ value: `<span class="panel-label">Printer</span>` }), btnDevAddr, btnDevStop],
+      layout: {
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: "6px",
+        width: "100%",
+        flex: "0 0 auto",
+        padding: "4px 6px",
+      },
+    }),
+    printerView,
+  ],
+  layout: { ...fill, overflow: "auto" },
+});
+
 const fileTree = new Tree({
   id: "script-tree",
   mode: "folder",
@@ -283,7 +350,7 @@ const fileTree = new Tree({
 const filesHead = new HBox({
   wrap: true,
   gap: "4px",
-  children: [btnNew, btnPaste, btnRename, btnEmptyTrash, btnZipDown, btnZipUp, btnSpoke, btnStar, btnSlice, btnPrint, ...(appDownloadUrl ? [btnAppDownload] : [])],
+  children: [btnNew, btnPaste, btnRename, btnEmptyTrash, btnZipDown, btnZipUp, btnSpoke, btnStar, btnSlice, btnPrint, btnDevScripts, btnDevDelete, ...(appDownloadUrl ? [btnAppDownload] : [])],
   layout: {
     display: "flex",
     flexWrap: "wrap",
@@ -361,7 +428,7 @@ const leftSidebar = new HBox({
 
 const rightIcons = new VBox({
   gap: "0px",
-  children: [btnPreview, btn3d, btnObjects, btnLog, btnHideRight],
+  children: [btnPreview, btn3d, btnObjects, btnLog, btnPrinter, btnHideRight],
   layout: {
     display: "flex",
     flexDirection: "column",
@@ -482,6 +549,8 @@ function refreshFilesList() {
       kind: "leaf",
     });
   }
+  // read-only Device/ (v93): the board's flash scripts
+  for (const n of treeNodes(deviceList, deviceState)) if (!seen.has(n.id)) nodes.push(n);
   fileTree.set("nodes", nodes);
   fileTree.save_changes();
 }
@@ -492,8 +561,8 @@ function renameScript(idx) {
   if (!next) return;
   const name = next.trim().replace(/^\/+|\/+$/g, "");
   if (!name || name === cur) return;
-  if (isExamplesPath(name)) {
-    repl.note("Examples is read-only");
+  if (isReadOnlyPath(name)) {
+    repl.note("Examples and Device are read-only");
     publishLog();
     return;
   }
@@ -508,7 +577,7 @@ function renameScript(idx) {
 }
 
 function renameFolder(dir) {
-  if (dir === "Examples" || dir.startsWith("Examples/")) {
+  if (isReadOnlyPath(dir)) {
     repl.note("Examples is read-only");
     publishLog();
     return;
@@ -517,7 +586,7 @@ function renameFolder(dir) {
   if (!next) return;
   const to = next.trim().replace(/^\/+|\/+$/g, "");
   if (!to || to === dir) return;
-  if (isExamplesPath(to)) {
+  if (isReadOnlyPath(to)) {
     repl.note("Examples is read-only");
     publishLog();
     return;
@@ -640,13 +709,13 @@ function openLeaveExampleDialog() {
 
 function saveExampleCopy() {
   if (!examplePath) return false;
-  const suggested = examplePath.replace(/^Examples\x2f/, "") /* not \// : the bundler's comment stripper cuts the line there */ || "script";
+  const suggested = examplePath.replace(/^(Examples|Device)\x2f/, "") /* not \// : the bundler's comment stripper cuts the line there */ || "script";
   const next = prompt("Examples is read-only. Save a copy as:", suggested);
   if (!next) return false;
   const name = next.trim().replace(/^\/+|\/+$/g, "");
   if (!name) return false;
-  if (isExamplesPath(name)) {
-    repl.note("Examples is read-only — pick a path outside Examples/");
+  if (isReadOnlyPath(name)) {
+    repl.note("Examples and Device are read-only — pick a path outside them");
     publishLog();
     return false;
   }
@@ -685,17 +754,17 @@ async function confirmLeaveExample() {
   return true;
 }
 
-function openExample(path) {
-  const text = EXAMPLES[path];
-  if (!text) return;
+function openExample(path, text = EXAMPLES[path]) {
+  if (typeof text !== "string") return;
   examplePath = path;
   exampleDirty = false;
+  exampleOriginal = text;
   exampleEditor.set("name", path);
   exampleEditor.set("value", text);
   exampleEditor.save_changes();
   scriptContainer.set("children", [exampleEditor]);
   scriptContainer.save_changes();
-  scriptNameLabel.set("value", `<span class="panel-label">${path} (example)</span>`);
+  scriptNameLabel.set("value", `<span class="panel-label">${path} (${isDevicePath(path) ? "on the device" : "example"})</span>`);
   scriptNameLabel.save_changes();
   updateEditorHead();
   updateHideOutputButton();
@@ -703,13 +772,15 @@ function openExample(path) {
   leftView = "editor";
   applyLayout();
   refreshFilesList();
-  repl.note("opened " + path + " (read-only folder — Save copy to keep edits)");
+  repl.note("opened " + path + " (read-only folder — Save copy to keep edits" + (isDevicePath(path) ? ", To device to replace it" : "") + ")");
   publishLog();
 }
 
 function updateEditorHead() {
   const kids = [btnDone, btnRun, btnHideOutput, btnCopy];
   if (examplePath) kids.push(btnSaveCopy);
+  kids.push(btnToDevice, btnSendJob);
+  if (isDevicePath(examplePath)) kids.push(btnDevDelete);
   kids.push(scriptNameLabel);
   editorHead.set("children", kids);
   editorHead.save_changes();
@@ -786,6 +857,7 @@ function applyLayout() {
     if (rightViews.has("3d")) panels.push(preview3dPanel);
     if (rightViews.has("objects")) panels.push(objectsPanel);
     if (rightViews.has("log")) panels.push(logPanel);
+    if (rightViews.has("printer")) panels.push(printerPanel);
     rightContent.set("children", panels);
     rightContent.save_changes();
   }
@@ -797,6 +869,9 @@ function applyLayout() {
   btnObjects.save_changes();
   btnLog.set("button_style", rightOpen && rightViews.has("log") ? "primary" : "");
   btnLog.save_changes();
+  btnPrinter.set("button_style", rightOpen && rightViews.has("printer") ? "primary" : "");
+  btnPrinter.save_changes();
+  schedulePoll(0);
 
   if (stage.fit) requestAnimationFrame(() => stage.fit());
 }
@@ -842,8 +917,8 @@ async function runScript() {
 }
 
 function addScript(name, text) {
-  if (isExamplesPath(name)) {
-    name = String(name).replace(/^Examples\/?/, "") || "script";
+  if (isReadOnlyPath(name)) {
+    name = String(name).replace(/^(Examples|Device)\/?/, "") || "script";
   }
   persist();
   const s = newScript(name, text);
@@ -1006,7 +1081,7 @@ function uploadScripts() {
         let path = root ? entry.name.slice(root.length) : entry.name;
         path = path.replace(/\.js$/i, "").replace(/^\/+|\/+$/g, "");
         if (!path) continue;
-        if (isExamplesPath(path)) path = path.replace(/^Examples\/?/, "") || "script";
+        if (isReadOnlyPath(path)) path = path.replace(/^(Examples|Device)\/?/, "") || "script";
         const idx = scripts.findIndex((s, i) => scriptName(i) === path);
         if (idx >= 0) {
           editors[idx].set("value", entry.text);
@@ -1040,8 +1115,8 @@ function uploadScripts() {
 }
 btnNew.onClick(async () => {
   const cwd = fileTree.get("cwd") || "";
-  if (isExamplesPath(cwd)) {
-    repl.note("Examples is read-only");
+  if (isReadOnlyPath(cwd)) {
+    repl.note("Examples and Device are read-only");
     publishLog();
     return;
   }
@@ -1051,8 +1126,8 @@ btnNew.onClick(async () => {
 });
 btnPaste.onClick(async () => {
   const cwd = fileTree.get("cwd") || "";
-  if (isExamplesPath(cwd)) {
-    repl.note("Examples is read-only");
+  if (isReadOnlyPath(cwd)) {
+    repl.note("Examples and Device are read-only");
     publishLog();
     return;
   }
@@ -1119,8 +1194,8 @@ btnRename.onClick(() => {
   }
   const sel = fileTree.get("selected") || "";
   const cwd = fileTree.get("cwd") || "";
-  if (sel.startsWith("ex:") || isExamplesPath(sel) || isExamplesPath(cwd)) {
-    repl.note("Examples is read-only");
+  if (sel.startsWith("ex:") || sel.startsWith("dev:") || isReadOnlyPath(sel) || isReadOnlyPath(cwd)) {
+    repl.note("Examples and Device are read-only");
     publishLog();
     return;
   }
@@ -1224,6 +1299,23 @@ fileTree.on("msg:custom", (msg) => {
   if (msg.event === "activate" && String(msg.id).startsWith("s:")) {
     const idx = scripts.findIndex((s) => "s:" + s.id === msg.id);
     if (idx >= 0) openEditor(idx);
+  }
+  if (msg.event === "activate" && String(msg.id).startsWith("dev:")) {
+    const name = String(msg.id).slice(4);
+    if (name === "!") {
+      refreshDevice(true);
+      return;
+    }
+    confirmLeaveExample().then(async (ok) => {
+      if (!ok) return;
+      try {
+        const text = await device.read(name);
+        openExample(DEVICE_DIR + "/" + name, String(text));
+      } catch (err) {
+        repl.note("err device " + err.message);
+        publishLog();
+      }
+    });
   }
   if (msg.event === "activate" && String(msg.id).startsWith("ex:")) {
     const path = String(msg.id).slice(3);
@@ -1369,6 +1461,7 @@ btn3dClear.onClick(() => {
 });
 btnObjects.onClick(() => toggleRight("objects"));
 btnLog.onClick(() => toggleRight("log"));
+btnPrinter.onClick(() => toggleRight("printer"));
 btnHideRight.onClick(() => {
   rightOpen = false;
   applyLayout();
@@ -1395,8 +1488,7 @@ editors.forEach((ed, i) => {
 bindScriptEditor(exampleEditor);
 exampleEditor.on("change:value", () => {
   if (!examplePath) return;
-  const builtin = EXAMPLES[examplePath] || "";
-  exampleDirty = (exampleEditor.get("value") || "") !== builtin;
+  exampleDirty = (exampleEditor.get("value") || "") !== exampleOriginal;
 });
 
 function openForm(title, fields) {
@@ -1451,7 +1543,239 @@ function openForm(title, fields) {
   });
 }
 
+// ---- v93: the esp32-stream board ----
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+async function refreshDevice(noisy = false) {
+  if (!deviceBase) {
+    deviceList = null;
+    deviceState = "set the address: Printer panel";
+  } else {
+    try {
+      const r = await device.list();
+      deviceList = r.scripts || [];
+      deviceState = "";
+      if (noisy) repl.note("device " + deviceBase + ": " + deviceList.length + " scripts (" + Math.round((r.used || 0) / 1024) + " of " + Math.round((r.total || 0) / 1024) + " KB used)");
+    } catch (err) {
+      deviceList = null;
+      deviceState = err.unreachable ? "unreachable — tap to retry" : "error: " + err.message;
+      if (noisy) repl.note("err device " + err.message);
+    }
+  }
+  refreshFilesList();
+  if (noisy) publishLog();
+}
+
+function renderPrinter(err) {
+  const head = deviceBase
+    ? `<div class="printer-addr">${esc(deviceBase)}${err ? "" : lastStatus ? " · bootId " + esc(lastStatus.bootId || "") : ""}</div>`
+    : `<div class="printer-addr">No address set. Tap <b>Address</b> (e.g. 10.0.0.39).</div>`;
+  let body = "";
+  if (err) body = `<div class="printer-warn">${esc(err)} — retrying every 5 s</div>`;
+  if (lastStatus) {
+    const rows = statusView(lastStatus)
+      .map((r) => `<tr${r.warn ? ' class="printer-warn"' : ""}><th>${esc(r.key)}</th><td>${esc(r.value)}</td></tr>`)
+      .join("");
+    body += `<table class="printer-table"${err ? ' style="opacity:.5"' : ""}>${rows}</table>`;
+  }
+  printerView.set("value", `<div class="printer-view">${head}${body}</div>`);
+  printerView.save_changes();
+}
+
+let pollTimer = null;
+let pollBusy = false;
+const printerVisible = () => rightOpen && rightViews.has("printer");
+function schedulePoll(ms) {
+  if (pollTimer) clearTimeout(pollTimer);
+  pollTimer = null;
+  if (!printerVisible()) return;
+  pollTimer = setTimeout(pollStatus, ms);
+}
+async function pollStatus() {
+  pollTimer = null;
+  if (!printerVisible() || pollBusy) return;
+  if (!deviceBase) {
+    renderPrinter("");
+    return;
+  }
+  if (typeof document !== "undefined" && document.hidden) {
+    schedulePoll(2000);
+    return;
+  }
+  pollBusy = true;
+  let next = 5000;
+  try {
+    lastStatus = await device.status();
+    renderPrinter("");
+    next = lastStatus.state === "running" || (lastStatus.job && lastStatus.job.compiling) ? 1000 : 3000;
+    if (deviceList === null) refreshDevice();
+  } catch (err) {
+    renderPrinter(err.message);
+  } finally {
+    pollBusy = false;
+  }
+  schedulePoll(next);
+}
+
+function setDeviceBase(b) {
+  deviceBase = normBase(b);
+  lsSet(DEVICE_KEY, deviceBase);
+  device = makeDevice({ fetch: (...a) => fetch(...a), base: deviceBase, pageProtocol: location.protocol });
+  lastStatus = null;
+  deviceList = null;
+  refreshDevice(true);
+  renderPrinter("");
+  schedulePoll(0);
+}
+btnDevAddr.onClick(() => {
+  const next = prompt("Printer (esp32-stream) address, e.g. 10.0.0.39 — empty to forget", deviceBase.replace(/^http:\x2f\x2f/, ""));
+  if (next === null) return;
+  setDeviceBase(next);
+});
+btnDevStop.onClick(async () => {
+  if (!deviceBase) return;
+  if (!(await openConfirm("Stop print", "Stop the stream on " + deviceBase + "? The printer keeps the last commands it received.", "Stop"))) return;
+  try {
+    lastStatus = await device.stop();
+    repl.note("device: stopped");
+  } catch (err) {
+    repl.note("err device " + err.message);
+  }
+  renderPrinter("");
+  publishLog();
+});
+btnDevScripts.onClick(() => refreshDevice(true));
+btnDevDelete.onClick(async () => {
+  const sel = fileTree.get("selected") || "";
+  const open = isDevicePath(examplePath) ? examplePath.slice(DEVICE_DIR.length + 1) : "";
+  if (!open && (!sel.startsWith("dev:") || sel === "dev:!")) {
+    repl.note("open or select a script in Device/ first");
+    publishLog();
+    return;
+  }
+  const name = open || sel.slice(4);
+  if (!(await openConfirm("Delete from device", "Delete " + name + ".js from the board's flash?", "Delete"))) return;
+  try {
+    await device.remove(name);
+    repl.note("device: deleted " + name);
+    if (open) {
+      clearExampleState();
+      showFiles();
+    }
+  } catch (err) {
+    repl.note("err device " + err.message);
+  }
+  await refreshDevice();
+  publishLog();
+});
+
+function currentScript() {
+  persist();
+  if (examplePath) return { path: examplePath, text: exampleEditor.get("value") || "" };
+  return { path: scriptName(active), text: editorText(active) };
+}
+function ensureAddress() {
+  if (deviceBase) return true;
+  const next = prompt("Printer (esp32-stream) address, e.g. 10.0.0.39");
+  if (!next) return false;
+  setDeviceBase(next);
+  return !!deviceBase;
+}
+function noteSyntax(err) {
+  repl.note("err syntax" + (err.line ? " line " + err.line : "") + ": " + err.message + " (not sent)");
+}
+btnToDevice.onClick(async () => {
+  if (!ensureAddress()) return;
+  const { path, text } = currentScript();
+  const bad = checkSyntax(text);
+  if (bad) {
+    noteSyntax(bad);
+    publishLog();
+    return;
+  }
+  const asked = prompt("Save on the device as (name.js; load(\"name/…\") in a job runs it)", deviceName(path));
+  if (!asked) return;
+  const name = deviceName(asked);
+  if (!name) return;
+  if (deviceList && deviceList.some((e) => e.name === name) && !(await openConfirm("Replace", name + ".js exists on the device. Replace it?", "Replace"))) return;
+  try {
+    const r = await device.save(name, text);
+    repl.note("device: saved " + r.name + ".js (" + r.size + " B; flash " + Math.round(r.used / 1024) + " of " + Math.round(r.total / 1024) + " KB used)");
+  } catch (err) {
+    repl.note("err device save: " + err.message);
+  }
+  await refreshDevice();
+  publishLog();
+});
+
+function jobSettings() {
+  try {
+    return { temp: 200, bed: 60, filament: 1.75, nozzle: 0.4, mode: "paced", baud: 115200, ...JSON.parse(lsGet(JOB_KEY) || "{}") };
+  } catch {
+    return { temp: 200, bed: 60, filament: 1.75, nozzle: 0.4, mode: "paced", baud: 115200 };
+  }
+}
+btnSendJob.onClick(async () => {
+  if (!ensureAddress()) return;
+  const { path, text } = currentScript();
+  const bad = checkSyntax(text);
+  if (bad) {
+    noteSyntax(bad);
+    publishLog();
+    return;
+  }
+  const cur = jobSettings();
+  const asked = await openForm("Print on " + deviceBase.replace(/^http:\x2f\x2f/, ""), [
+    { key: "temp", label: "Nozzle °C", value: cur.temp },
+    { key: "bed", label: "Bed °C", value: cur.bed },
+    { key: "filament", label: "Filament mm", value: cur.filament },
+    { key: "nozzle", label: "Nozzle mm", value: cur.nozzle },
+    { key: "mode", label: "Mode (paced / free)", value: cur.mode },
+    { key: "baud", label: "Baud", value: cur.baud },
+    { key: "start", label: "Start now (1 = yes, 0 = load only)", value: 1 },
+  ]);
+  if (!asked) return;
+  const { start, mode, baud, ...printer } = asked;
+  lsSet(JOB_KEY, JSON.stringify({ ...printer, mode, baud }));
+  for (const k of Object.keys(printer)) if (typeof printer[k] !== "number") delete printer[k];
+  const job = { name: path, script: text, printer, start: Number(start) !== 0, mode: mode === "free" ? "free" : "paced", baud: Number(baud) || 115200 };
+  repl.note("device: sending job " + path + " (" + text.length + " chars) …");
+  publishLog();
+  rightOpen = true;
+  rightViews.add("printer");
+  rightViews.add("log");
+  applyLayout();
+  try {
+    const r = await device.job(job);
+    for (const line of r.log || []) repl.note("  device: " + line);
+    repl.note("device: job " + r.id + " compiled in " + r.ms + " ms (" + r.cursor + ")" + (r.started ? (r.started.error ? ", not started: " + r.started.error : ", printing " + job.mode) : ", loaded (GET /start to print)"));
+  } catch (err) {
+    const body = err.body || {};
+    for (const line of body.log || []) repl.note("  device: " + line);
+    repl.note("err device job: " + (body.error ? formatJobError(body.error) : err.message));
+  }
+  publishLog();
+  schedulePoll(0);
+});
+
 const mount = document.getElementById("app");
+
+// load("name/x") with no app script "name": run the device's copy (as a job on the board would)
+async function importFromDevice(key) {
+  if (!deviceBase || !deviceList) return false;
+  let best = null;
+  for (const e of deviceList) if ((key === e.name || key.startsWith(e.name + "/")) && (!best || e.name.length > best.length)) best = e.name;
+  if (!best) return false;
+  try {
+    const text = await device.read(best);
+    await repl.run(String(text), { scriptId: "device:" + best, scriptName: best, quiet: true });
+    repl.note("ran device script " + best + " for " + key);
+    return true;
+  } catch (err) {
+    repl.note("err device script " + best + ": " + (err.message || String(err)));
+    return false;
+  }
+}
 
 async function boot() {
   await root.create_view({ el: mount });
@@ -1477,7 +1801,7 @@ async function boot() {
       const owned = [...repl.owners.entries()].find(([k]) => k === key || k.endsWith("/" + key));
       if (owned) idx = scripts.findIndex((s) => s.id === owned[1]);
     }
-    if (idx < 0) return false;
+    if (idx < 0) return importFromDevice(key);
     const ok = await runOne(idx, { quiet: true });
     publishObjects();
     publishLog();
@@ -1501,6 +1825,7 @@ async function boot() {
     publishLog();
   }
   if (scripts.length) openEditor(active);
+  if (deviceBase) refreshDevice();
   requestAnimationFrame(() => requestAnimationFrame(() => stage.fit()));
 }
 

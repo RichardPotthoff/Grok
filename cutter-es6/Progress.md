@@ -56,6 +56,14 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## Device folder, Send job, Printer panel in the app (v93)
+
+- `es6/device-client.js` (no DOM): board address (`/app/` origin, or set in the panel; localStorage `cutter.device`), `/scripts` + `/job` + `/status` client with unreachable / timeout / HTTP / mixed-content errors, browser syntax pre-check (line on Safari / Firefox), status rows, Device folder nodes.
+- App: read-only **Device/** folder (open a device copy like an example; Save copy, To device, Delete), **To device** and **Send job** (printer settings form, kept in localStorage) in the editor bar, **Printer** panel on the right rail (polls `/status` 1 s printing / 3 s idle / 5 s unreachable, only while visible; Stop). `load()` in the app falls back to the device's copy (same longest-prefix rule as the board).
+- Board: optional `expect.lines` (progress %); a compile first releases the finished stream and closes the UART port (host: 2nd job peak +162 KB → +78 KB).
+- Tests: `node esp32-stream/host/test-device-client.js`; `sh esp32-stream/host/test-app-browser.sh` (headless Chrome, same-origin `/app/` and cross-origin `localhost:8000` → host build; job printed, checksum 9bf68209 in the panel; no `sw.js` request).
+- SW `cutter-offline-v93-20261207` (precaches `es6/device-client.js`).
+
 ## Print jobs from script text; scripts in flash (v92)
 
 - `POST /job` (JSON: `script` + optional `printer` settings, `start`, `mode`, `baud`, `inflight`) compiles the script **on the ESP32** with `new Function` through the app's own `DrawingRepl` (device subclass `esp32-stream/job-runner.js`) and streams the picked block over the existing UART path (`cutter-cb` cursor when possible, else `block.arcs()`; `es6-cb/gcode-ring.js` gained an `opts.next` row source). Refused (409) while a stream runs or another job compiles. Errors come back as `{phase: syntax|runtime|library|result|request, message, line?}` and stay in `/status` `job.last`.
@@ -64,7 +72,7 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Feasibility numbers: parser **+88.6 KB** flash (probe); v92 firmware 1,919,728 B, 49% of the app partition free. Host compile peak +78–99 KB (64-bit malloc counts; device ≈ half, to be measured: each job reply has `mem.before/after/peakExtra` from IDF `heap_caps`, `esp32-stream/memdiag*.{js,c}`). `jobMinFree` (32 KB) guards against an out-of-memory reboot. XS non-debug builds have no line numbers (syntax message only).
 - Tests: `node esp32-stream/host/test-job.js` (store, runner: the spine example → duck 6b7c6f19, library imports, errors; CORS; body route), `sh esp32-stream/host/test-job-http.sh` (real host HTTP server: store + jobs + CORS + a paced stream of a library-based job, 9bf68209). Pi: `sh esp32-stream/pi/job-smoke.sh 10.0.0.39 [--print]`.
 - The single-file bundle no longer registers a service worker (only `drawing_anyui.html`, which loads `drawing_anyui_main.js` by URL, does): no more `/sw.js` 404 under Pythonista's `http.server`. SW `cutter-offline-v92-20261207`.
-- App side (Device folder, Save to device / Send job, Printer status panel): v93.
+- App side (Device folder, To device / Send job, Printer panel): v93.
 
 ## The Drawing app served from the ESP32 (v91)
 

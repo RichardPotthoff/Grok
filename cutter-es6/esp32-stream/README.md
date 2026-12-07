@@ -51,6 +51,7 @@ comment line. Comment stripping is not implemented yet (it changes the bytes; ch
 | `script-store.js`, `fs-file.js` | v92: `/scripts`: names, streaming upload to `<file>.tmp` + rename, limits; `fs-file.js` = the Moddable `file` module (LittleFS in the `storage` partition, a directory on the host) |
 | `http-body.js` | v92: request bodies for the Moddable HTTP server (`onReadable` pieces), JSON / text replies, CORS allow-list |
 | `memdiag.js`, `memdiag-native.c` | v92: IDF heap numbers (free, largest block, low-water mark in a window); `host/memdiag-lin.js` + malloc counters in `host.c` on Linux |
+| `../es6/device-client.js` | v93: the app's client for the board (`/scripts`, `/job`, `/status`), Printer panel rows, Device folder nodes (tested by `host/test-device-client.js`; the app end to end by `host/test-app-browser.sh`) |
 | `partitions.csv` | v92: 3.56 MB app + 384 KB LittleFS `storage` (4 MB flash) |
 | `tools/build-app.py` | v91: builds the single-file app (`es6_iife_drawing_anyui.py` + inlined CSS/icons), gzips it, writes `appdata/` (git-ignored) that `manifest.json` `data` embeds as flash resources |
 | `gc-delta.js` | accumulate the `-i` GC counter, which the instruments dump resets every second |
@@ -1034,6 +1035,74 @@ curl -H content-type:application/json -d '{"script":"stream(await load(\"myparts
   * the device checksum 9bf68209 and 35,089 lines, then DELETE and a job that now fails.
 * The existing tests all pass unchanged: `run-host.sh free|paced` (9bf68209), `test-app-http.sh`, `test-app-route.js`, and
   the other `host/test-*.js`. `es6-cb/bench-compare.js` gives 6b7c6f19 under Node and 9bf68209 under xst.
+
+## v93: the app's Device folder, Send job, and the Printer panel
+
+The app half of GB-10, on top of v92. The board side is unchanged except for two things:
+* optional `expect: {lines}` in a job, for a progress %;
+* the finished stream and the UART port are released before a compile (see "Memory" below).
+
+### In the app (`drawing_anyui_main.js`, `es6/device-client.js`)
+
+* **Printer address.** When the app is opened from the board (`http://10.0.0.39/app/`), the address is the board itself.
+  Elsewhere, tap **Printer** on the right rail, then **Address** (for example `10.0.0.39`). The address is kept in
+  localStorage (`cutter.device`); clear the field to forget it.
+* **Device/** is a read-only folder next to **Examples/**: it lists `GET /scripts`.
+  * Tap a script to open the device copy, like an example. **Save copy** keeps an edited copy in the app; **To device**
+    replaces the copy on the board; **Delete** removes it from flash after a confirmation.
+  * New scripts, Paste, Rename and zip upload are refused inside Device/.
+  * **Refresh** in the file toolbar re-reads the list. A "tap to retry" leaf is shown while the board is unreachable.
+* **To device** (in the editor bar) saves the open script on the board. The name is asked and defaults to its app path
+  (unsupported characters become `_`); replacing an existing script needs a confirmation. The browser checks the syntax first.
+* **Send job** (in the editor bar):
+  1. checks the syntax in the browser (Safari and Firefox also give the line). A broken script is not sent.
+  2. asks for the printer settings: nozzle °C, bed °C, filament, nozzle diameter, mode `paced` / `free`, baud, and
+     start now / load only. They are kept in localStorage (`cutter.jobSettings`).
+  3. posts the job and opens the Printer and Log panels. The board's `print()` lines are relayed to the Log as `device: …`.
+     A device error shows phase, line if any, and message: `err device job: library error in device script duck line 3: …`.
+  * The settings become the defaults of `printer()` in the script; values the script sets itself win.
+* **Printer panel** (right rail, new printer icon). It polls `/status` only while the panel is visible and the page is
+  not hidden: every 1 s while printing or compiling, 3 s when idle, 5 s when unreachable (the last numbers are then shown dimmed).
+  * It shows: state and mode, the job printing / loaded, progress (lines · KB · z, and % when the job is known), acks
+    (and missing acks), time and lines/s, checksum, Wi-Fi, the system heap (free / largest / low-water mark; red below 32 KB),
+    the last job (✓ ms, cursor, compile heap) or its error, warnings and UART write errors.
+  * **Stop** asks for confirmation, then sends `GET /stop`.
+* **load() in the app** finds app scripts first. If none matches, the app runs the device's copy, the same longest-prefix
+  rule as on the board. So a job script that uses `load("duck/outline")` also runs in the app before you send it.
+* **Service worker:** none in the single-file bundle (v92). `sw.js` is `cutter-offline-v93-20261207` and precaches
+  `es6/device-client.js`.
+
+### Cross-origin use (downloaded copy on Pythonista's http.server)
+
+`http://localhost:8000/cutter-drawing.html` → **Printer** → **Address** `10.0.0.39`. The board allows `http://localhost:*` and
+`http://127.0.0.1:*` (v92 CORS), so list / read / save / delete / job / status all work. That is tested with Chrome below.
+Safari on iPad should behave the same way (not testable here).
+An https copy (GitHub Pages) cannot reach the board: the Printer panel says "an https page cannot reach http://… (mixed
+content): open the app from http://…/app/".
+
+### Memory
+
+Before a compile, the board now closes the UART port and drops the finished stream. They held the previous job's cursor
+state and the UART driver buffers. `/start` reopens the port, and `/status` keeps the last stream's numbers. On the host
+this brought the second job's compile peak from +162 KB back to +78 KB.
+
+### Tests
+
+* `node host/test-device-client.js` (no browser): addresses, request URLs / methods / headers, unreachable / timeout / HTTP / job
+  errors, mixed content, the syntax check, device names, Printer panel rows, Device folder nodes.
+* `MODDABLE=… sh host/test-app-browser.sh`: headless Chrome against the Linux host build. Not needed on the Pi; it needs Chrome.
+  1. First, same origin: the app from `/app/`.
+     * Printer panel: state and Wi-Fi.
+     * Device/ lists `duck` (uploaded with curl); opening it shows the device copy read-only with Delete.
+     * `+ Script` is refused inside Device/. A new script with a syntax error is caught in the browser and not sent.
+     * **Run** locally imports `duck/outline` from the device.
+     * **Send job** (form) → compiled on the device, printing paced; the device log is relayed.
+     * The panel shows progress, then done with checksum 9bf68209.
+     * **To device** saves `lib2.js`.
+  2. Then the same run from `http://localhost:8000/cutter-drawing.html`, cross-origin with the address set in the panel.
+  3. Finally, it checks that the bundle never requests `sw.js`.
+* The v92 tests pass unchanged: `test-job.js`, `test-job-http.sh`, `run-host.sh free|paced` (9bf68209), `test-app-http.sh`,
+  `test-app-route.js` (the bundle builds, is self-contained, and all inline scripts parse), and the other `host/test-*.js`.
 ###  v83: free mode with driver=idf, "output full", and a tio disconnect
 
 `/start?mode=free&driver=idf` used to throw `Exception Error: output full` once the 1024-byte IDF

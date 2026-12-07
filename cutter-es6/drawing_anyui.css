@@ -141,3 +141,11 @@ html, body, #app {
 .anyui-dropdown-container select {
   max-width: 100%;
 }
+
+/* v93: Printer panel (es6/device-client.js statusView) */
+.printer-view { padding: 6px 8px; font-size: 13px; line-height: 1.35; }
+.printer-addr { color: #6b6457; margin-bottom: 6px; word-break: break-all; }
+.printer-table { border-collapse: collapse; width: 100%; }
+.printer-table th { text-align: left; font-weight: 600; padding: 2px 8px 2px 0; vertical-align: top; white-space: nowrap; color: #4a4438; }
+.printer-table td { padding: 2px 0; word-break: break-word; font-variant-numeric: tabular-nums; }
+.printer-warn, .printer-warn td, .printer-warn th { color: #a3361f; }
