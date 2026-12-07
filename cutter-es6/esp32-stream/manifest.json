@@ -23,7 +23,8 @@
 		"rxPin": "16",
 		"wifiPreDisconnect": "0",
 		"wifiLog": "0",
-		"wifiAttemptMs": "0"
+		"wifiAttemptMs": "0",
+		"wifiRetryMs": "0"
 	},
 	"modules": {
 		"*": [

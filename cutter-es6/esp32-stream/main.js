@@ -86,7 +86,7 @@ const cfg = {
   tx: num(config.txPin, 17), rx: num(config.rxPin, 16),
   uartPort: num(config.uartPort, 2), uartDriver: config.uartDriver || "idf", uartRoute: config.uartRoute || "iomux",
   uartClk: num(config.uartClk, 0), uartTxOe: config.uartTxOe === "0" ? 0 : 1, uartRxFix: config.uartRxFix === "0" ? 0 : 1,
-  wifiPreDisconnect: config.wifiPreDisconnect === "1" ? 1 : 0, wifiLog: config.wifiLog === "1" ? 1 : 0, wifiAttemptMs: num(config.wifiAttemptMs, 0),
+  wifiPreDisconnect: config.wifiPreDisconnect === "1" ? 1 : 0, wifiLog: config.wifiLog === "1" ? 1 : 0, wifiAttemptMs: num(config.wifiAttemptMs, 0), wifiRetryMs: num(config.wifiRetryMs, 0),
   ackTimeoutMs: num(config.ackTimeoutMs, 5000), stuckMs: num(config.stuckMs, 60000),
 };
 // Changes on every boot. Diagnostic URLs must carry &boot=<this id> (the page reads it from /status): a browser
@@ -417,6 +417,7 @@ function handleRoute(request) {
       preDisconnect: q.preDisconnect === "1" ? 1 : 0,
       idfLog: q.idfLog === "1" ? 1 : cfg.wifiLog,
       attemptTimeoutMs: q.attemptTimeout !== undefined ? num(q.attemptTimeout, 0) : cfg.wifiAttemptMs,
+      retryMs: q.retryMs !== undefined ? num(q.retryMs, 0) : cfg.wifiRetryMs,
     });
     return json({ ...r, ...status() });
   }
@@ -495,6 +496,7 @@ function wifiOpts(extra) {
     preDisconnect: extra.preDisconnect !== undefined ? extra.preDisconnect : cfg.wifiPreDisconnect,
     idfLog: extra.idfLog !== undefined ? extra.idfLog : cfg.wifiLog,
     attemptTimeoutMs: extra.attemptTimeoutMs !== undefined ? extra.attemptTimeoutMs : cfg.wifiAttemptMs,
+    retryMs: extra.retryMs !== undefined ? extra.retryMs : cfg.wifiRetryMs,
     onUp: onFirstIp, onReup: onLaterIp, onDown: () => {}, onTimeout: after,
   };
 }
@@ -512,7 +514,7 @@ function cycleWiFi(extra) {
   wifiInfo.firstAttemptAssociated = undefined;
   wifiHandle = beginWiFi(extra);
   log("wifi: cycle" + (extra && extra.preDisconnect ? " (pre-disconnect)" : ""));
-  return { ok: true, preDisconnect: !!(extra && extra.preDisconnect), idfLog: !!(extra && extra.idfLog), attemptTimeoutMs: (extra && extra.attemptTimeoutMs) || 0 };
+  return { ok: true, preDisconnect: !!(extra && extra.preDisconnect), idfLog: !!(extra && extra.idfLog), attemptTimeoutMs: (extra && extra.attemptTimeoutMs) || 0, retryMs: extra && extra.retryMs !== undefined ? extra.retryMs : cfg.wifiRetryMs };
 }
 
 // ---- boot chain ----

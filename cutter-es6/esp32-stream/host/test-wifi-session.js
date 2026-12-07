@@ -172,16 +172,25 @@ function setup(extra = {}) {
   return { clock, timer, logs, ev, info, session, wifi, advance };
 }
 
+
 function testRetryBackoffAndScan() {
   const { wifi, ev, logs, info, advance } = setup();
   assert.equal(wifi.connectCalls.length, 1);
   assert.deepEqual(wifi.connectCalls[0], { SSID: "xfinity-475D", password: "secret-password" });
   assert.ok(!("secure" in wifi.connectCalls[0]));
   wifi.fail();
-  assert.equal(wifi.scanCalls, 1);
+  // first failure: no scan, no hint, retry immediately (wifiRetryMs default 0)
+  assert.equal(wifi.scanCalls, 0, "first fail must not scan");
+  assert.ok(!logs.some((s) => s.includes("hint:")), "first fail must not print the hint");
+  assert.ok(logs.some((s) => s.includes("retry in 0 ms")), logs.join("\n"));
+  assert.equal(wifi.connectCalls.length, 2);
   assert.equal(ev.timeout, 0);
   assert.equal(ev.up, 0);
-  // scan complete: SSID visible
+  assert.ok(!logs.join("\n").includes("secret-password"), "password must not appear in the log");
+  // second failure: scan + reworded hint, then existing backoff (1 s)
+  wifi.fail();
+  assert.equal(wifi.scanCalls, 1);
+  assert.equal(wifi.connectCalls.length, 2);
   wifi.deliverScan([
     { SSID: "other", channel: 1, RSSI: -80, security: "wpa2_psk" },
     { SSID: "xfinity-475D", channel: 6, RSSI: -62, security: "wpa2_psk" },
@@ -189,62 +198,63 @@ function testRetryBackoffAndScan() {
   ]);
   const scanLog = logs.find((s) => s.startsWith("wifi: scan found"));
   assert.ok(scanLog, logs.join("\n"));
-  assert.ok(scanLog.includes('ch=6') && scanLog.includes('rssi=-62') && scanLog.includes('security=wpa2_psk'));
+  assert.ok(scanLog.includes("ch=6") && scanLog.includes("rssi=-62") && scanLog.includes("security=wpa2_psk"));
   assert.ok(scanLog.includes("2 other network(s)"));
-  assert.ok(logs.some((s) => s.includes("hint:") && s.includes("5 GHz") && s.includes("WPA3") && s.includes("mcconfig")));
-  assert.ok(!logs.join("\n").includes("secret-password"), "password must not appear in the log");
+  const hint = logs.find((s) => s.includes("hint:"));
+  assert.ok(hint, logs.join("\n"));
+  assert.ok(hint.includes("normal") && hint.includes("reset") && hint.includes("password is fine"), hint);
+  assert.ok(hint.includes("later attempt also failed"));
+  assert.ok(hint.includes("5 GHz") && hint.includes("WPA3") && hint.includes("mcconfig"));
+  assert.ok(!logs.join("\n").includes("secret-password"));
   assert.equal(info.scan.found, true);
-  // first retry after 1 s
-  assert.equal(wifi.connectCalls.length, 1);
-  advance(999);
-  assert.equal(wifi.connectCalls.length, 1);
-  advance(1);
   assert.equal(wifi.connectCalls.length, 2);
+  advance(999);
+  assert.equal(wifi.connectCalls.length, 2);
+  advance(1);
+  assert.equal(wifi.connectCalls.length, 3);
   wifi.fail();
   assert.equal(wifi.scanCalls, 1); // only once
   advance(2000);
-  assert.equal(wifi.connectCalls.length, 3);
-  wifi.fail();
-  advance(4000);
   assert.equal(wifi.connectCalls.length, 4);
   wifi.fail();
-  advance(8000);
+  advance(4000);
   assert.equal(wifi.connectCalls.length, 5);
   wifi.fail();
-  advance(10000);
+  advance(8000);
   assert.equal(wifi.connectCalls.length, 6);
   wifi.fail();
   advance(10000);
   assert.equal(wifi.connectCalls.length, 7);
-  console.log("ok retry backoff, one scan, no password in logs");
+  wifi.fail();
+  advance(10000);
+  assert.equal(wifi.connectCalls.length, 8);
+  console.log("ok first-fail fast retry, scan on second fail, backoff, no password in logs");
 }
+
 
 function testTimeoutThenLateIp() {
   const { wifi, ev, info, logs, advance } = setup();
   wifi.fail();
+  assert.equal(wifi.connectCalls.length, 2, "first fail retries immediately");
+  assert.equal(wifi.scanCalls, 0);
+  wifi.fail();
+  assert.equal(wifi.scanCalls, 1, "second fail starts the scan");
   wifi.deliverScan([]);
   const miss = logs.find((s) => s.startsWith("wifi: scan did not find"));
   assert.ok(miss && miss.includes("0 other network(s)"));
-  advance(1000); // retry 2
+  advance(1000); // retry 3 (first backoff)
   wifi.fail();
   advance(2000);
   wifi.fail();
   advance(4000);
   wifi.fail();
-  // 0 + 1+2+4 = 7s of backoffs after first fail; plus whatever before. readyMs is 20s from start.
-  advance(13000); // total 20000 from t0? first connect at 0, fail immediate, scan immediate in mock, retry timers...
-  // t=0 connect, fail, scan complete, retry scheduled 1s
-  // We already advanced 1+2+4=7s after first scan, plus 13s = 20s. timeout should fire.
+  // after scan: 1+2+4 = 7 s of backoffs; plus 13 s = 20 s from t0 (fails and scan are immediate)
+  advance(13000);
   assert.equal(ev.timeout, 1);
   assert.equal(ev.up, 0);
-  // still retries after timeout
   const n = wifi.connectCalls.length;
-  assert.ok(n >= 4);
-  // a later retry succeeds
-  if (wifi.connection !== 300) {
-    // may be in waiting; advance until a connect is in flight
-    advance(10000);
-  }
+  assert.ok(n >= 5);
+  if (wifi.connection !== 300) advance(10000);
   assert.equal(wifi.connection, 300);
   wifi.succeed("10.0.0.5");
   assert.equal(ev.up, 1);
@@ -257,13 +267,16 @@ function testTimeoutThenLateIp() {
   console.log("ok 20 s timeout then late IP starts the server once");
 }
 
+
 function testDropAndReconnect() {
-  const { wifi, ev, advance } = setup();
+  const { wifi, ev } = setup();
   wifi.succeed();
   assert.equal(ev.up, 1);
+  const n = wifi.connectCalls.length;
   wifi.drop();
   assert.equal(ev.down, 1);
-  advance(1000);
+  assert.equal(wifi.scanCalls, 0, "first drop after up retries immediately, no scan");
+  assert.equal(wifi.connectCalls.length, n + 1);
   wifi.succeed("192.168.1.11");
   assert.equal(ev.up, 1);
   assert.equal(ev.reup, 1);
@@ -314,11 +327,11 @@ function testReasonNames() {
   console.log("ok reason names");
 }
 
+
 function testAssociateThenAuthFailThenUp() {
   const diag = new MockWifiDiag();
-  const { wifi, ev, logs, info, advance } = setup({ WifiDiag: diag });
+  const { wifi, ev, logs, info } = setup({ WifiDiag: diag });
   assert.equal(diag.installed, 1);
-  // first attempt: associated, then AUTH_FAIL (the "stale association / auth timeout" path)
   wifi.associate();
   assert.ok(logs.some((s) => s.includes("associated at") && s.includes("attempt 1")), logs.join("\n"));
   assert.equal(info.attemptsLog[0].associated, true);
@@ -329,10 +342,11 @@ function testAssociateThenAuthFailThenUp() {
   assert.equal(info.firstAttemptAssociated, true);
   assert.equal(info.attemptsLog[0].fail.reason, 202);
   assert.equal(info.attemptsLog[0].fail.name, "AUTH_FAIL");
-  assert.ok(!logs.join("\n").includes("secret-password"));
-  wifi.deliverScan([{ SSID: "xfinity-475D", channel: 1, RSSI: -52, security: "wpa2_psk" }]);
-  advance(1000);
+  assert.equal(wifi.scanCalls, 0, "AUTH_FAIL on attempt 1 must not scan");
+  assert.ok(!logs.some((s) => s.includes("hint:")));
   assert.equal(wifi.connectCalls.length, 2);
+  assert.ok(logs.some((s) => s.includes("retry in 0 ms")));
+  assert.ok(!logs.join("\n").includes("secret-password"));
   wifi.associate();
   wifi.succeed("10.0.0.39");
   assert.equal(ev.up, 1);
@@ -343,7 +357,7 @@ function testAssociateThenAuthFailThenUp() {
   assert.equal(info.firstAttemptAssociated, true);
   assert.ok(info.events.some((e) => e.event === "disconnect" && e.reason === 202));
   assert.ok(info.events.some((e) => e.event === "gotIP" && e.ip === "10.0.0.39"));
-  console.log("ok associate then AUTH_FAIL then gotIP on attempt 2");
+  console.log("ok associate then AUTH_FAIL then gotIP on attempt 2 (no scan)");
 }
 
 function testFailNeverAssociated() {
@@ -372,6 +386,7 @@ function testPreDisconnectAndIdfLog() {
   console.log("ok preDisconnect and idfLog knobs");
 }
 
+
 function testAttemptTimeout() {
   const { wifi, ev, logs, advance } = setup({ attemptTimeoutMs: 8000 });
   assert.equal(wifi.connectCalls.length, 1);
@@ -380,12 +395,24 @@ function testAttemptTimeout() {
   advance(1);
   assert.equal(wifi.disconnectCalls, 1);
   assert.ok(logs.some((s) => s.includes("timed out after 8000 ms")), logs.join("\n"));
-  wifi.deliverScan([{ SSID: "xfinity-475D", channel: 1, RSSI: -52, security: "wpa2_psk" }]);
-  advance(1000);
+  assert.equal(wifi.scanCalls, 0, "first timeout retries immediately, no scan");
   assert.equal(wifi.connectCalls.length, 2);
   wifi.succeed("10.0.0.39");
   assert.equal(ev.up, 1);
-  console.log("ok attemptTimeout disconnects and retries");
+  console.log("ok attemptTimeout disconnects and retries immediately");
+}
+
+function testRetryMsKnob() {
+  const { wifi, logs, advance } = setup({ retryMs: 50 });
+  wifi.fail();
+  assert.equal(wifi.scanCalls, 0);
+  assert.equal(wifi.connectCalls.length, 1);
+  assert.ok(logs.some((s) => s.includes("retry in 50 ms")));
+  advance(49);
+  assert.equal(wifi.connectCalls.length, 1);
+  advance(1);
+  assert.equal(wifi.connectCalls.length, 2);
+  console.log("ok wifiRetryMs knob delays only the first retry");
 }
 
 testGcDelta();
@@ -399,4 +426,5 @@ testAssociateThenAuthFailThenUp();
 testFailNeverAssociated();
 testPreDisconnectAndIdfLog();
 testAttemptTimeout();
+testRetryMsKnob();
 console.log("all wifi-session / gc-delta tests passed");

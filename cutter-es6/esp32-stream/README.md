@@ -64,7 +64,7 @@ Config keys (`mcconfig … key=value`; defaults in `manifest.json`): `ssid`, `pa
 `free` | `uarttest` | `loopback` | `loopback-internal` | `fifoprobe` | `regs` | `square` | `square-burst` |
 `pinread` | empty), `baud` (115200), `inflight` (4), `sliceMs` (5), `ring` (2048), `hash` (1 = checksum while
 sending), `httpPort` (80), `txPin` (17), `rxPin` (16), `uartPort` (2; 1 puts UART1 on the same GPIO17 / GPIO16
-through the GPIO matrix), `uartDriver` (`idf` default | `moddable` | `moddablefix`), `uartRoute` (`iomux` | `matrix`), `uartClk` (0, not the default to force), `uartTxOe` (1, default: enable the TX pad after open; 0 to leave it), `testBytes` (98304), `wifiPreDisconnect` (0; 1 = `disconnect()` before the first `connect()`, a v89 experiment), `wifiLog` (0; 1 = IDF `wifi` log at INFO), `wifiAttemptMs` (0; a per-attempt timeout in ms, then disconnect and retry).
+through the GPIO matrix), `uartDriver` (`idf` default | `moddable` | `moddablefix`), `uartRoute` (`iomux` | `matrix`), `uartClk` (0, not the default to force), `uartTxOe` (1, default: enable the TX pad after open; 0 to leave it), `testBytes` (98304), `wifiPreDisconnect` (0; 1 = `disconnect()` before the first `connect()`, a v89 experiment), `wifiLog` (0; 1 = IDF `wifi` log at INFO), `wifiAttemptMs` (0; a per-attempt timeout in ms, then disconnect and retry), `wifiRetryMs` (0; delay before the first retry only, then 1, 2, 4, … s backoff).
 
 ## Wiring (FTDI TTL-232R-3V3 cable = G-code port)
 
@@ -213,8 +213,9 @@ page refreshes `/status` every second (state, lines, bytes, lines/s, Z, max loop
 Plain `http://`; no password on the page; anyone on the LAN can start / stop it.
 
 If Wi-Fi does not come up in 20 s, the board still prints `ready:` and you can stream over UART2. The
-console will keep logging `wifi: attempt N` and, after the first failure, a scan line saying whether
-`YourSSID` was visible. Open the web page only after an IP is printed.
+console will keep logging `wifi: attempt N`. A first-attempt `AUTH_FAIL` then a successful join is
+normal after a reset (the router dropping a stale station entry); the diagnostic scan and hint run
+only if a later attempt also fails. Open the web page only after an IP is printed.
 
 Host test (no hardware; Linux with socat + pyserial): `MODDABLE=… sh host/run-host.sh free` and
 `… paced` — both must end with `checksum MATCHES expected 9bf68209` (v82 host XS). The retry state machine:
@@ -718,6 +719,37 @@ is "never joined", not an IP issue.
   Needs `&boot=` like the other diagnostics. This closes the current station session and starts a new one.
 
 No change to the default retry behaviour otherwise. Credentials stay on the mcconfig command line.
+
+## v90: first AUTH_FAIL retries immediately (no scan)
+
+**Hardware (v89, boot `7d07a32a`, after an RTS hard reset).** Attempt 1 at 90 ms, `disconnect 202 AUTH_FAIL
+at 2681 ms (attempt 1, associated no)`, then a diagnostic scan (ended ~5112 ms) plus the old
+wrong-password hint, a 1000 ms retry delay, attempt 2 at 6119 ms, associated at 8572 ms, IP at
+connect 10003 ms. The router rejected the first 802.11 auth (a stale station entry for our MAC after
+reset). The password is fine, and DHCP is not involved. About 3.4 s of that 10 s was our own
+overhead (scan + 1 s delay).
+
+**Now.** After a failure on attempt 1 (any reason), retry immediately (`wifiRetryMs`, default 0) with
+no scan and no hint. A 0 ms delay is safe: `onChanged` already runs after the IDF disconnect handler
+has returned, so no extra tick is required. The diagnostic scan and the hint run only if attempt 2
+(or a later attempt) also fails. The hint now says that a single AUTH_FAIL (or AUTH_EXPIRE /
+ASSOC_FAIL) on the first attempt then a successful join is normal — the router often rejects 802.11
+auth for a MAC it still thinks is associated after a reset — and that the password is not the first
+suspect. Later retries still use 1, 2, 4, … s backoff (`wifiRetryMs` only affects the first retry).
+
+Expected console after a reset (times from the v89 run, with the 3.4 s overhead removed: first
+AUTH_FAIL still takes ~2.6 s, the second join ~3.9 s, total around 6–7 s):
+
+```
+wifi: attempt 1 at 90 ms
+wifi: disconnect 202 AUTH_FAIL at 2681 ms (attempt 1, associated no)
+wifi: retry in 0 ms (attempt 1, 2681 ms elapsed)
+wifi: attempt 2 at 2681 ms
+wifi: associated at ~5100 ms (attempt 2)
+wifi: IP address 10.0.0.39  (attempt 2, connect ~6500 ms)
+```
+
+`mcconfig … wifiRetryMs=50` if you want a short first-retry delay instead of 0.
 ###  v83: free mode with driver=idf, "output full", and a tio disconnect
 
 `/start?mode=free&driver=idf` used to throw `Exception Error: output full` once the 1024-byte IDF

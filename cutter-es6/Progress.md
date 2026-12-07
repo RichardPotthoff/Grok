@@ -56,6 +56,12 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## First AUTH_FAIL retries immediately (v90)
+
+- Hardware (v89, boot `7d07a32a`, RTS hard reset): attempt 1 `disconnect 202 AUTH_FAIL at 2681 ms (associated no)`, then our scan + 1 s delay (~3.4 s overhead), attempt 2 associated, IP at 10003 ms. Diagnosis: the router rejected the first 802.11 auth (stale station entry after reset). Password fine, DHCP not involved.
+- After a failure on attempt 1 (any reason), retry immediately (`wifiRetryMs`, default 0; 0 is safe — `onChanged` already runs after the IDF disconnect handler). No scan and no hint on that first retry. Scan + hint only if attempt 2 (or later) also fails. Hint reworded: a single AUTH_FAIL then success is normal after a reset, not a wrong password. Later retries still use 1, 2, 4, … s backoff. Expected connect ~6–7 s.
+- SW `cutter-offline-v90-20261206`.
+
 ## Wi-Fi disconnect reason codes (v89)
 
 - Every boot takes two join attempts (`attempts 2`, `connectMs` ~10002, same IP, scan finds the SSID). More likely a stale association timing out the first auth/assoc than a DHCP refusal.

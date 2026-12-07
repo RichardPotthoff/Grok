@@ -8,15 +8,24 @@
  * returns the reason code; without it, events are still logged from onChanged
  * with reason "unknown".
  *
- * Backoff: 1, 2, 4, … s, capped at 10 s, retrying forever. After readyMs (20 s)
- * without an IP, onTimeout() runs once so the boot chain can continue; retries
- * keep going in the background. onUp() is the first IP, onReup() a later one.
+ * v90: the first failure (any reason, typically 202 AUTH_FAIL after a reset) retries
+ * immediately (retryMs, default 0) with no scan and no hint. Hardware (boot 7d07a32a):
+ * the Xfinity AP rejects the first 802.11 auth for a MAC it still thinks is associated;
+ * the password is fine and DHCP is not involved. The diagnostic scan and hint run only
+ * if a later attempt also fails. After that first retry, backoff is 1, 2, 4, … s, capped
+ * at 10 s, forever. After readyMs (20 s) without an IP, onTimeout() runs once so the
+ * boot chain can continue; retries keep going. onUp() is the first IP, onReup() a later one.
+ *
+ * A 0 ms first retry is safe: JS onChanged is delivered after the IDF STA_DISCONNECTED
+ * handler has returned, so esp_wifi_connect() is not re-entered from the event callback.
+ * No extra tick is required.
  *
  * Timer, now, WiFi, log and optional WifiDiag are injected so the state machine
  * can be tested under Node with a mock radio (host/test-wifi-session.js).
  *
- * Experiment knobs (all off by default; not a fix):
- *   preDisconnect     call wifi.disconnect() before the first connect()
+ * Knobs:
+ *   retryMs           delay before the first retry (default 0); later retries use backoff
+ *   preDisconnect     call wifi.disconnect() before the first connect() (v89 experiment)
  *   attemptTimeoutMs  if still not up after this many ms, disconnect and retry
  *   idfLog            WifiDiag.setLog(3) so IDF `wifi:state: …` lines appear
  */
@@ -76,6 +85,7 @@ export function startWiFi(options) {
   const preDisconnect = !!options.preDisconnect;
   const attemptTimeoutMs = options.attemptTimeoutMs | 0;
   const idfLog = !!options.idfLog;
+  const retryMs = options.retryMs === undefined || options.retryMs === null ? 0 : Math.max(0, options.retryMs | 0);
   const info = options.info || { state: "off" };
   const callbacks = {
     onUp: options.onUp,
@@ -94,6 +104,7 @@ export function startWiFi(options) {
   const t0 = now();
   let attempt = 0, delay = BACKOFF0, phase = "idle";
   let hadIp = false, upOnce = false, timeoutOnce = false, scanned = false;
+  let failStreak = 0, firstRetryDone = false;
   let retryTimer = null, readyTimer = null, attemptTimer = null, wifi = null;
   let everCalledConnect = false, sawConnecting = false, associatedThis = false;
   let didPreDisconnect = false;
@@ -185,12 +196,24 @@ export function startWiFi(options) {
   function scheduleRetry() {
     if (retryTimer) return;
     phase = "waiting";
-    const wait = delay;
-    delay = nextBackoff(delay);
+    let wait;
+    if (!firstRetryDone) {
+      firstRetryDone = true;
+      wait = retryMs;
+    } else {
+      wait = delay;
+      delay = nextBackoff(delay);
+    }
     const a = rec();
     a.retryMs = wait;
     log("wifi: retry in " + wait + " ms (attempt " + attempt + ", " + elapsed() + " ms elapsed)");
     pushEvent({ event: "retry", ms: elapsed(), attempt: attempt, delayMs: wait });
+    // wait 0: call connect() now. Safe because onChanged already runs after the IDF
+    // disconnect handler has returned (no extra tick needed).
+    if (wait <= 0) {
+      tryConnect();
+      return;
+    }
     retryTimer = Timer.set(function () {
       retryTimer = null;
       tryConnect();
@@ -217,7 +240,7 @@ export function startWiFi(options) {
             log("wifi: scan did not find \"" + ssid + "\" (" + others + " other network(s) visible)");
             setInfo({ scan: { found: false, others: others } });
           }
-          log("wifi: hint: typical causes are a wrong password, a 5 GHz-only SSID (this ESP32 is 2.4 GHz only), WPA3-only security, or special characters in the password mangled by the mcconfig command line (see README)");
+          log("wifi: hint: one AUTH_FAIL (or AUTH_EXPIRE / ASSOC_FAIL) on the first attempt then a successful join is normal — the router often rejects 802.11 auth for a MAC it still thinks is associated after a reset, and the password is fine. This scan runs only because a later attempt also failed. Typical causes then are a wrong password, a 5 GHz-only SSID (this ESP32 is 2.4 GHz only), WPA3-only security, or special characters in the password mangled by the mcconfig command line (see README)");
           scheduleRetry();
         },
       });
@@ -240,6 +263,8 @@ export function startWiFi(options) {
     log("wifi: IP address " + ip + "  (attempt " + attempt + ", connect " + connectMs + " ms)");
     pushEvent({ event: "gotIP", ms: connectMs, attempt: attempt, ip: ip });
     delay = BACKOFF0;
+    failStreak = 0;
+    firstRetryDone = false;
     if (!upOnce) {
       upOnce = true;
       if (callbacks.onUp) callbacks.onUp(info);
@@ -302,7 +327,9 @@ export function startWiFi(options) {
       phase = "down";
       sawConnecting = false;
       if (wasUp && callbacks.onDown) callbacks.onDown(info);
-      if (!scanned) scanThenRetry();
+      failStreak++;
+      if (failStreak === 1) scheduleRetry();
+      else if (!scanned) scanThenRetry();
       else scheduleRetry();
     }
   }
