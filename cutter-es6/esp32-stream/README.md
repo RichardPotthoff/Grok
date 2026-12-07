@@ -64,7 +64,7 @@ Config keys (`mcconfig … key=value`; defaults in `manifest.json`): `ssid`, `pa
 `free` | `uarttest` | `loopback` | `loopback-internal` | `fifoprobe` | `regs` | `square` | `square-burst` |
 `pinread` | empty), `baud` (115200), `inflight` (4), `sliceMs` (5), `ring` (2048), `hash` (1 = checksum while
 sending), `httpPort` (80), `txPin` (17), `rxPin` (16), `uartPort` (2; 1 puts UART1 on the same GPIO17 / GPIO16
-through the GPIO matrix), `uartDriver` (`idf` default | `moddable` | `moddablefix`), `uartRoute` (`iomux` | `matrix`), `uartClk` (0, not the default to force), `uartTxOe` (1, default: enable the TX pad after open; 0 to leave it), `testBytes` (98304).
+through the GPIO matrix), `uartDriver` (`idf` default | `moddable` | `moddablefix`), `uartRoute` (`iomux` | `matrix`), `uartClk` (0, not the default to force), `uartTxOe` (1, default: enable the TX pad after open; 0 to leave it), `testBytes` (98304), `wifiPreDisconnect` (0; 1 = `disconnect()` before the first `connect()`, a v89 experiment), `wifiLog` (0; 1 = IDF `wifi` log at INFO), `wifiAttemptMs` (0; a per-attempt timeout in ms, then disconnect and retry).
 
 ## Wiring (FTDI TTL-232R-3V3 cable = G-code port)
 
@@ -653,6 +653,71 @@ Espressif's uart driver, so it is now the default (`manifest.json` `uartDriver`,
 and `serial-io.js`, and the first choice on the status page). `moddable` and `moddablefix` stay selectable
 with `driver=` / `mcconfig … uartDriver=`. The pointer-based RX gate (v87) still applies only to the
 moddable variants; `idf` always reads (its ISR owns the FIFO). A `/start` with no `driver=` uses `idf`.
+
+## v89: Wi-Fi disconnect reason codes (why two attempts?)
+
+Every boot on Richard's Xfinity AP has taken two join attempts (`wifi.attempts 2`, `connectMs` about 10002,
+same IP `10.0.0.39`, scan found the SSID on channel 1 at rssi -52). That is more likely a stale association
+making the first auth/assoc time out than a DHCP refusal (an IP problem would show up after association,
+not as a second `connect()`).
+
+**What Moddable exposes.** `embedded:network/interface/wifi` (`wifi-esp32.c`) delivers only
+`onChanged("connection")` / `onChanged("address")`. `connection` is 200 (down), 300 (connecting), 400
+(associated, no IP yet) or 500 (got IP). The IDF reason code is not passed. The older `wifi` module's
+`onNotify("disconnect", reason)` is only `0` or `-1` (password-ish handshake failure); it never forwards
+`wifi_event_sta_disconnected_t.reason`.
+
+**What we added (no SDK patch).** `wifidiag-native.c` registers a *second* IDF event handler (allowed;
+Moddable's handler is left alone) and records `STA_CONNECTED`, `STA_DISCONNECTED` (with the reason) and
+`GOT_IP`. `wifi-session.js` logs one line per event and puts `wifi.attemptsLog` / `wifi.events` /
+`wifi.firstAttemptAssociated` on `/status`.
+
+Example console lines (times are ms from the start of the session):
+
+```
+wifi: attempt 1 at 12 ms
+wifi: associated at 812 ms (attempt 1)
+wifi: disconnect 202 AUTH_FAIL at 2812 ms (attempt 1, associated yes)
+wifi: retry in 1000 ms (attempt 1, 2812 ms elapsed)
+wifi: attempt 2 at 3814 ms
+wifi: associated at 4120 ms (attempt 2)
+wifi: IP address 10.0.0.39  (attempt 2, connect 4500 ms)
+```
+
+If the first attempt never associates: `wifi: disconnect 201 NO_AP_FOUND at 2012 ms (attempt 1, associated no)`
+and `/status` has `firstAttemptAssociated: false`.
+
+**What the reason codes mean** (IDF `wifi_err_reason_t`; 4 is named `DISASSOC_DUE_TO_INACTIVITY` in IDF 6.1
+and `ASSOC_EXPIRE` in older headers — we log `ASSOC_EXPIRE`):
+
+| code | name | likely meaning |
+| --- | --- | --- |
+| 2 | AUTH_EXPIRE | AP dropped / refused authentication; a leftover station entry on the router is a common cause |
+| 4 | ASSOC_EXPIRE | AP disassociated the station for inactivity (or a stale association) |
+| 15 | 4WAY_HANDSHAKE_TIMEOUT | 4-way handshake timed out (password, AP busy, or stale PTK) |
+| 200 | BEACON_TIMEOUT | lost beacons — weak signal or the AP went away (less likely at rssi -52) |
+| 201 | NO_AP_FOUND | the AP was not seen (wrong SSID, 5 GHz-only, out of range) — unlikely if the scan finds it |
+| 202 | AUTH_FAIL | AP rejected authentication |
+| 203 | ASSOC_FAIL | authenticated but association was rejected (table full, or stale) |
+| 204 | HANDSHAKE_TIMEOUT | handshake timed out (similar to 15) |
+
+`firstAttemptAssociated: yes` plus a reason in the 2 / 4 / 202 / 203 group, before any IP, is a
+link/auth problem (router-side stale association is in this bucket). `associated yes` and then a long
+sit at `connection=400` with no disconnect would look like DHCP. `associated no` plus 201 / 202 / 203
+is "never joined", not an IP issue.
+
+**Experiment knobs** (all off by default; they are not a fix):
+
+- `mcconfig … wifiPreDisconnect=1` — call `wifi.disconnect()` before the first `connect()`, in case the
+  radio still looks associated to the AP from a previous boot.
+- `mcconfig … wifiLog=1` — `esp_log_level_set("wifi", INFO)` so IDF lines like `wifi:state: auth -> init (0x…)`
+  also appear (only if that log level was compiled in).
+- `mcconfig … wifiAttemptMs=8000` — if an attempt is still not up after 8000 ms, disconnect and retry.
+- After boot, without reflashing: `wget -qO- 'http://10.0.0.39/wificycle?preDisconnect=1&boot=<bootId>'`
+  (page button "wifi cycle (pre-disconnect)"). `idfLog=1` and `attemptTimeout=` are accepted on that URL too.
+  Needs `&boot=` like the other diagnostics. This closes the current station session and starts a new one.
+
+No change to the default retry behaviour otherwise. Credentials stay on the mcconfig command line.
 ###  v83: free mode with driver=idf, "output full", and a tio disconnect
 
 `/start?mode=free&driver=idf` used to throw `Exception Error: output full` once the 1024-byte IDF

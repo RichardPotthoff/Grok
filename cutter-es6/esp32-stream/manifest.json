@@ -20,7 +20,10 @@
 		"hash": "1",
 		"httpPort": "80",
 		"txPin": "17",
-		"rxPin": "16"
+		"rxPin": "16",
+		"wifiPreDisconnect": "0",
+		"wifiLog": "0",
+		"wifiAttemptMs": "0"
 	},
 	"modules": {
 		"*": [
@@ -62,6 +65,7 @@
 		"rx-drain",
 		"diag-tests",
 		"uartdiag",
+		"wifidiag",
 		"wifi-session",
 		"gc-delta",
 		"wifi-local"
@@ -71,10 +75,12 @@
 			"modules": {
 				"platform-exit": "./exit-device",
 				"uartdiag": "./uartdiag",
+				"wifidiag": "./wifidiag",
 				"serial-fixed": "./serial-fixed",
 				"*": [
 					"./uartdiag-native",
-					"./serial-fixed-native"
+					"./serial-fixed-native",
+					"./wifidiag-native"
 				]
 			},
 			"include": [
@@ -98,6 +104,7 @@
 				],
 				"platform-exit": "./host/exit-lin",
 				"uartdiag": "./host/uartdiag-stub",
+				"wifidiag": "./host/wifidiag-stub",
 				"serial-fixed": "./host/serial-fixed-stub",
 				"embedded:provider/builtin": "$(EMBEDDED)/provider/builtin/lin/provider",
 				"embedded:io/serial": "$(IO)/serial/lin/*",

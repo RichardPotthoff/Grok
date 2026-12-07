@@ -56,6 +56,14 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## Wi-Fi disconnect reason codes (v89)
+
+- Every boot takes two join attempts (`attempts 2`, `connectMs` ~10002, same IP, scan finds the SSID). More likely a stale association timing out the first auth/assoc than a DHCP refusal.
+- Moddable's ECMA-419 Wi-Fi only delivers `onChanged("connection"|"address")`; the reason code does not reach JS. The older `wifi` `onNotify` second argument is only 0 or -1. No SDK patch: `wifidiag-native.c` registers a second IDF event handler and records STA_CONNECTED, STA_DISCONNECTED (with `reason`) and GOT_IP.
+- Console: one line per event (`associated`, `disconnect 202 AUTH_FAIL … associated yes|no`, retry delay). `/status` gains `wifi.attemptsLog`, `wifi.events`, `wifi.firstAttemptAssociated`.
+- Experiment knobs, off by default: `wifiPreDisconnect=1`, `wifiLog=1` (IDF wifi INFO), `wifiAttemptMs=` (per-attempt timeout), and `/wificycle?preDisconnect=1&boot=`.
+- SW `cutter-offline-v89-20261206`.
+
 ## Default UART driver is idf (v88)
 
 - Richard (t134u): stock `moddable` does not make sense when it cannot transmit on UART2; `idf` is the vendor-supported driver.

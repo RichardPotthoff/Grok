@@ -2,7 +2,7 @@
 // Unit tests for wifi-session.js and gc-delta.js (Node; no Moddable).
 //   node host/test-wifi-session.js
 import assert from "node:assert/strict";
-import { startWiFi, nextBackoff, BACKOFF0, BACKOFF_CAP, READY_MS } from "../wifi-session.js";
+import { startWiFi, nextBackoff, wifiReasonName, BACKOFF0, BACKOFF_CAP, READY_MS, EVT_ASSOCIATED, EVT_DISCONNECT, EVT_GOTIP } from "../wifi-session.js";
 import { newGcState, accumulateGc } from "../gc-delta.js";
 
 function testGcDelta() {
@@ -111,11 +111,43 @@ class MockWiFi {
     for (const r of records) s.onFound(r);
     s.onComplete();
   }
+  associate() {
+    this._connecting = false;
+    this.connection = 400;
+    this._onChanged.call(this, "connection");
+  }
+  disconnect() {
+    this.disconnectCalls = (this.disconnectCalls || 0) + 1;
+    if (this.connection === 200 && !this._connecting) return;
+    this._connecting = false;
+    this.connection = 200;
+    this.address = undefined;
+    this.SSID = undefined;
+    this._onChanged.call(this, "connection");
+  }
   close() { this.closed = true; }
 }
 MockWiFi.instances = [];
 
-function setup() {
+class MockWifiDiag {
+  constructor() { this.pending = []; this.installed = 0; this.logLevel = 0; this.native = true; }
+  install() { this.installed++; }
+  setLog(level) { this.logLevel = level; }
+  push(kind, reason, tMs) { this.pending.push({ kind, reason, tMs: tMs || 0 }); }
+  take(out) {
+    const n = Math.min(this.pending.length, 16);
+    const w = new Uint32Array(out.buffer, out.byteOffset, 1 + 16 * 3);
+    w[0] = n;
+    for (let i = 0; i < n; i++) {
+      w[1 + i * 3] = this.pending[i].kind;
+      w[2 + i * 3] = this.pending[i].reason;
+      w[3 + i * 3] = this.pending[i].tMs;
+    }
+    this.pending = [];
+  }
+}
+
+function setup(extra = {}) {
   MockWiFi.instances = [];
   const clock = { now: 0 };
   const timer = new MockTimer(clock);
@@ -130,6 +162,7 @@ function setup() {
     onReup: () => ev.reup++,
     onDown: () => ev.down++,
     onTimeout: () => ev.timeout++,
+    ...extra,
   });
   const wifi = MockWiFi.instances[0];
   function advance(ms) {
@@ -267,10 +300,103 @@ function testNoSsid() {
   console.log("ok no ssid");
 }
 
+function testReasonNames() {
+  assert.equal(wifiReasonName(2), "AUTH_EXPIRE");
+  assert.equal(wifiReasonName(4), "ASSOC_EXPIRE");
+  assert.equal(wifiReasonName(15), "4WAY_HANDSHAKE_TIMEOUT");
+  assert.equal(wifiReasonName(200), "BEACON_TIMEOUT");
+  assert.equal(wifiReasonName(201), "NO_AP_FOUND");
+  assert.equal(wifiReasonName(202), "AUTH_FAIL");
+  assert.equal(wifiReasonName(203), "ASSOC_FAIL");
+  assert.equal(wifiReasonName(204), "HANDSHAKE_TIMEOUT");
+  assert.equal(wifiReasonName(undefined), "unknown");
+  assert.equal(wifiReasonName(99), "REASON_99");
+  console.log("ok reason names");
+}
+
+function testAssociateThenAuthFailThenUp() {
+  const diag = new MockWifiDiag();
+  const { wifi, ev, logs, info, advance } = setup({ WifiDiag: diag });
+  assert.equal(diag.installed, 1);
+  // first attempt: associated, then AUTH_FAIL (the "stale association / auth timeout" path)
+  wifi.associate();
+  assert.ok(logs.some((s) => s.includes("associated at") && s.includes("attempt 1")), logs.join("\n"));
+  assert.equal(info.attemptsLog[0].associated, true);
+  diag.push(EVT_DISCONNECT, 202, 50);
+  wifi.fail();
+  const d1 = logs.find((s) => s.startsWith("wifi: disconnect"));
+  assert.ok(d1 && d1.includes("202 AUTH_FAIL") && d1.includes("associated yes"), logs.join("\n"));
+  assert.equal(info.firstAttemptAssociated, true);
+  assert.equal(info.attemptsLog[0].fail.reason, 202);
+  assert.equal(info.attemptsLog[0].fail.name, "AUTH_FAIL");
+  assert.ok(!logs.join("\n").includes("secret-password"));
+  wifi.deliverScan([{ SSID: "xfinity-475D", channel: 1, RSSI: -52, security: "wpa2_psk" }]);
+  advance(1000);
+  assert.equal(wifi.connectCalls.length, 2);
+  wifi.associate();
+  wifi.succeed("10.0.0.39");
+  assert.equal(ev.up, 1);
+  assert.equal(info.state, "up");
+  assert.equal(info.ip, "10.0.0.39");
+  assert.equal(info.attempts, 2);
+  assert.equal(info.attemptsLog[1].ip, "10.0.0.39");
+  assert.equal(info.firstAttemptAssociated, true);
+  assert.ok(info.events.some((e) => e.event === "disconnect" && e.reason === 202));
+  assert.ok(info.events.some((e) => e.event === "gotIP" && e.ip === "10.0.0.39"));
+  console.log("ok associate then AUTH_FAIL then gotIP on attempt 2");
+}
+
+function testFailNeverAssociated() {
+  const { wifi, logs, info } = setup();
+  wifi.fail();
+  const d1 = logs.find((s) => s.startsWith("wifi: disconnect"));
+  assert.ok(d1 && d1.includes("unknown") && d1.includes("associated no"), logs.join("\n"));
+  assert.equal(info.firstAttemptAssociated, false);
+  assert.equal(info.attemptsLog[0].associated, false);
+  console.log("ok disconnect without association");
+}
+
+function testPreDisconnectAndIdfLog() {
+  const diag = new MockWifiDiag();
+  const { wifi, logs, ev } = setup({ WifiDiag: diag, preDisconnect: true, idfLog: true });
+  assert.equal(diag.logLevel, 3);
+  assert.ok(logs.some((s) => s.includes("pre-disconnect before first connect")));
+  assert.ok(logs.some((s) => s.includes("idf wifi log level INFO")));
+  assert.equal(wifi.disconnectCalls, 1);
+  assert.equal(wifi.connectCalls.length, 1, "first connect still happens");
+  assert.equal(ev.down, 0, "pre-disconnect must not count as a failed attempt");
+  assert.equal(wifi.connectCalls.length, 1);
+  wifi.succeed("10.0.0.39");
+  assert.equal(ev.up, 1);
+  assert.ok(!logs.join("\n").includes("secret-password"));
+  console.log("ok preDisconnect and idfLog knobs");
+}
+
+function testAttemptTimeout() {
+  const { wifi, ev, logs, advance } = setup({ attemptTimeoutMs: 8000 });
+  assert.equal(wifi.connectCalls.length, 1);
+  advance(7999);
+  assert.equal(wifi.disconnectCalls || 0, 0);
+  advance(1);
+  assert.equal(wifi.disconnectCalls, 1);
+  assert.ok(logs.some((s) => s.includes("timed out after 8000 ms")), logs.join("\n"));
+  wifi.deliverScan([{ SSID: "xfinity-475D", channel: 1, RSSI: -52, security: "wpa2_psk" }]);
+  advance(1000);
+  assert.equal(wifi.connectCalls.length, 2);
+  wifi.succeed("10.0.0.39");
+  assert.equal(ev.up, 1);
+  console.log("ok attemptTimeout disconnects and retries");
+}
+
 testGcDelta();
+testReasonNames();
 testRetryBackoffAndScan();
 testTimeoutThenLateIp();
 testDropAndReconnect();
 testIgnoreAlreadyConnectingAndPropertyFilter();
 testNoSsid();
+testAssociateThenAuthFailThenUp();
+testFailNeverAssociated();
+testPreDisconnectAndIdfLog();
+testAttemptTimeout();
 console.log("all wifi-session / gc-delta tests passed");

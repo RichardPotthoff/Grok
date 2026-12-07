@@ -37,6 +37,7 @@ import { openSerial } from "serial-io";
 import UartDiag from "uartdiag";
 import { makeDiag } from "diag-tests";
 import { startWiFi } from "wifi-session";
+import WifiDiag from "wifidiag";
 import { newGcState, accumulateGc } from "gc-delta";
 import wifiLocal from "wifi-local";
 
@@ -85,6 +86,7 @@ const cfg = {
   tx: num(config.txPin, 17), rx: num(config.rxPin, 16),
   uartPort: num(config.uartPort, 2), uartDriver: config.uartDriver || "idf", uartRoute: config.uartRoute || "iomux",
   uartClk: num(config.uartClk, 0), uartTxOe: config.uartTxOe === "0" ? 0 : 1, uartRxFix: config.uartRxFix === "0" ? 0 : 1,
+  wifiPreDisconnect: config.wifiPreDisconnect === "1" ? 1 : 0, wifiLog: config.wifiLog === "1" ? 1 : 0, wifiAttemptMs: num(config.wifiAttemptMs, 0),
   ackTimeoutMs: num(config.ackTimeoutMs, 5000), stuckMs: num(config.stuckMs, 60000),
 };
 // Changes on every boot. Diagnostic URLs must carry &boot=<this id> (the page reads it from /status): a browser
@@ -344,7 +346,8 @@ uart<select id=p><option>2<option>1</select><select id=d><option>idf<option>modd
 <label><input type=checkbox id=c>uartclk</label> <label><input type=checkbox id=t>txoe=0 (skip pad enable)</label></div>
 <fieldset><legend>pin / UART diagnostics (stop the stream first)</legend>
 <button onclick="go('/square?pin=17&hz=2')">square 17 @2Hz</button><button onclick="go('/square?pin=17&burst=1')">square 17 burst</button><button onclick="go('/square?pin=16&hz=2')">square 16 @2Hz</button><button onclick="go('/pinread?pin=16')">read pin 16</button><button onclick="go('/pinread?pin=17')">read pin 17</button><br>
-<button onclick="go('/loopback?internal=1')">loopback internal</button><button onclick="go('/loopback')">loopback 16-17 jumper</button><button onclick="go('/fifoprobe?baud=9600')">fifo probe 9600</button><button onclick="go('/regs')">registers</button><button onclick="go('/uartclk')">uartclk (clock on, reset off)</button><button onclick="go('/uartregs')">uart regs (moddable, moddablefix, idf)</button><button onclick="go('/rxtest')">rx test (Pi sends 200 lines)</button><label><input type=checkbox id=x>rxfix=0</label></fieldset>
+<button onclick="go('/loopback?internal=1')">loopback internal</button><button onclick="go('/loopback')">loopback 16-17 jumper</button><button onclick="go('/fifoprobe?baud=9600')">fifo probe 9600</button><button onclick="go('/regs')">registers</button><button onclick="go('/uartclk')">uartclk (clock on, reset off)</button><button onclick="go('/uartregs')">uart regs (moddable, moddablefix, idf)</button><button onclick="go('/rxtest')">rx test (Pi sends 200 lines)</button><label><input type=checkbox id=x>rxfix=0</label>
+<button onclick="go('/wificycle?preDisconnect=1')">wifi cycle (pre-disconnect)</button></fieldset>
 <pre id=s>…</pre>
 <script>let bid='';function go(u){const o=u.split('?')[0],sep=()=>u.indexOf('?')>=0?'&':'?';
 if(['/start','/uarttest','/loopback'].indexOf(o)>=0)u+=sep()+'baud='+b.value;
@@ -352,7 +355,7 @@ if(['/start','/uarttest','/loopback','/fifoprobe','/regs','/uartclk','/uartregs'
 if(['/start','/uarttest','/loopback','/fifoprobe'].indexOf(o)>=0&&c.checked)u+=sep()+'uartclk=1';
 if(['/start','/uarttest','/loopback','/fifoprobe'].indexOf(o)>=0&&t.checked)u+=sep()+'txoe=0';
 if(['/start','/uarttest','/rxtest'].indexOf(o)>=0&&x.checked)u+=sep()+'rxfix=0';
-if(['/square','/pinread','/loopback','/fifoprobe','/uartclk','/uartregs','/rxtest'].indexOf(o)>=0){if(!bid){s.textContent='waiting for /status (boot id)';return}u+=sep()+'boot='+bid}
+if(['/square','/pinread','/loopback','/fifoprobe','/uartclk','/uartregs','/rxtest','/wificycle'].indexOf(o)>=0){if(!bid){s.textContent='waiting for /status (boot id)';return}u+=sep()+'boot='+bid}
 fetch(u).then(r=>r.json()).then(show).catch(e=>{s.textContent='request failed: '+e})}
 function show(j){const t=j&&(j.bootId||(j.status&&j.status.bootId));if(t)bid=t;s.textContent=JSON.stringify(j,null,1)}setInterval(()=>fetch('/status').then(r=>r.json()).then(show).catch(()=>{}),1000)</script>`;
 function route(contentType, text) {
@@ -387,7 +390,7 @@ function startHttp() {
     log(`http: listening on port ${cfg.httpPort}, bootId ${bootId}, uartDriver ${cfg.uartDriver}`);
   } catch (e) { log(`http: ${e}`); }
 }
-const GUARDED = { "/square": 1, "/pinread": 1, "/loopback": 1, "/fifoprobe": 1, "/uartclk": 1, "/uartregs": 1, "/rxtest": 1, "/reopen": 1 };
+const GUARDED = { "/square": 1, "/pinread": 1, "/loopback": 1, "/fifoprobe": 1, "/uartclk": 1, "/uartregs": 1, "/rxtest": 1, "/reopen": 1, "/wificycle": 1 };
 function handleRoute(request) {
   const p = request.path;
   if (GUARDED[p]) {
@@ -406,6 +409,15 @@ function handleRoute(request) {
   if (p === "/reopen") {
     const q = query(request.query);
     const r = reopenPort(num(q.baud, cfg.baud), Math.max(1, Math.min(10, num(q.n, 1))), q);
+    return json({ ...r, ...status() });
+  }
+  if (p === "/wificycle") {
+    const q = query(request.query);
+    const r = cycleWiFi({
+      preDisconnect: q.preDisconnect === "1" ? 1 : 0,
+      idfLog: q.idfLog === "1" ? 1 : cfg.wifiLog,
+      attemptTimeoutMs: q.attemptTimeout !== undefined ? num(q.attemptTimeout, 0) : cfg.wifiAttemptMs,
+    });
     return json({ ...r, ...status() });
   }
   if (p === "/uarttest") {
@@ -475,19 +487,39 @@ function after() {
   else log("waiting for GET /start?mode=paced|free, /uarttest, /loopback, /square ... (or mcconfig ... autostart=paced|uarttest|loopback|loopback-internal|fifoprobe|regs|uartregs|rxtest|square|square-burst|pinread)");
 }
 
+function wifiOpts(extra) {
+  extra = extra || {};
+  return {
+    WiFi, Timer, now: ms, log, WifiDiag,
+    ssid: wifiSsid, password: wifiPassword, info: wifiInfo,
+    preDisconnect: extra.preDisconnect !== undefined ? extra.preDisconnect : cfg.wifiPreDisconnect,
+    idfLog: extra.idfLog !== undefined ? extra.idfLog : cfg.wifiLog,
+    attemptTimeoutMs: extra.attemptTimeoutMs !== undefined ? extra.attemptTimeoutMs : cfg.wifiAttemptMs,
+    onUp: onFirstIp, onReup: onLaterIp, onDown: () => {}, onTimeout: after,
+  };
+}
+function beginWiFi(extra) {
+  return startWiFi(wifiOpts(extra));
+}
+function cycleWiFi(extra) {
+  if (wifiHandle && wifiHandle.close) wifiHandle.close();
+  wifiInfo.state = wifiSsid ? "connecting" : "off";
+  wifiInfo.attemptsLog = [];
+  wifiInfo.events = [];
+  wifiInfo.attempts = 0;
+  wifiInfo.ip = undefined;
+  wifiInfo.connectMs = undefined;
+  wifiInfo.firstAttemptAssociated = undefined;
+  wifiHandle = beginWiFi(extra);
+  log("wifi: cycle" + (extra && extra.preDisconnect ? " (pre-disconnect)" : ""));
+  return { ok: true, preDisconnect: !!(extra && extra.preDisconnect), idfLog: !!(extra && extra.idfLog), attemptTimeoutMs: (extra && extra.attemptTimeoutMs) || 0 };
+}
+
 // ---- boot chain ----
 const TESTBYTES = num(config.testBytes, 96 * 1024);
 Timer.set(guard(() => {
   gcTest("no-wifi");
   genTest("no-wifi", TESTBYTES, () => {
-    wifiHandle = startWiFi({
-      WiFi, Timer, now: ms, log,
-      ssid: wifiSsid, password: wifiPassword,
-      info: wifiInfo,
-      onUp: onFirstIp,
-      onReup: onLaterIp,
-      onDown: () => {},
-      onTimeout: after,
-    });
+    wifiHandle = beginWiFi({});
   });
 }), 100);
