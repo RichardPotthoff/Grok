@@ -10,13 +10,14 @@ MODE=${1:-free}; shift 2>/dev/null || true
 export PATH="$MODDABLE/build/bin/lin/release:$PATH"
 mcconfig -i -m -p x-cli-lin -t build > /tmp/esp32-stream-build.log 2>&1 || { cat /tmp/esp32-stream-build.log; exit 1; }
 T=$(mktemp -d)
+mkdir -p $T/scripts                                     # v92: the flash script store
 socat pty,raw,echo=0,link=$T/esp pty,raw,echo=0,link=$T/prn & SOCAT=$!
 sleep 1
 if [ "$MODE" = paced ]; then SIM="--buffer 4 --speed 20000"; else SIM="--fast"; fi   # paced: motion simulated, 20 m/s so the test takes seconds
 python3 pi/printer_sim.py --port $T/prn $SIM --idle 4 --out $T/received.gcode --expect 9bf68209 "$@" > $T/sim.log 2>&1 & SIMPID=$!
 sleep 0.5
 ESP32_STREAM_ssid="Moddable Guest" ESP32_STREAM_password=simulated ESP32_STREAM_httpPort=${HTTPPORT:-8080} \
-ESP32_STREAM_serialDevice=$T/esp ESP32_STREAM_exitWhenDone=1 ESP32_STREAM_autostart=$MODE \
+ESP32_STREAM_serialDevice=$T/esp ESP32_STREAM_scriptRoot=$T/scripts/ ESP32_STREAM_exitWhenDone=1 ESP32_STREAM_autostart=$MODE \
   "$MODDABLE/build/bin/lin/instrument/esp32-stream" | grep -v '^instruments'
 wait $SIMPID || true
 cat $T/sim.log

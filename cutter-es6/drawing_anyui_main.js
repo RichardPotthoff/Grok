@@ -1510,7 +1510,10 @@ boot().catch((err) => {
 });
 
 // Service workers need a secure context (https / localhost): on the ESP32's http://10.0.0.x/app/ there is none.
-if ("serviceWorker" in navigator && location.protocol !== "file:" && window.isSecureContext !== false) {
+// v92: only the multi-file app (drawing_anyui.html loads this file by URL) has a sw.js next to it; the single-file
+// bundle (ESP32 /app/, "Download app", Pythonista http.server) inlines this code and must not register one.
+const loadedFromFile = !!document.querySelector('script[src*="drawing_anyui_main"]');
+if (loadedFromFile && "serviceWorker" in navigator && location.protocol !== "file:" && window.isSecureContext !== false) {
   try {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
   } catch {

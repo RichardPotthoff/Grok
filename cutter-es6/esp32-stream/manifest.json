@@ -24,7 +24,11 @@
 		"wifiPreDisconnect": "0",
 		"wifiLog": "0",
 		"wifiAttemptMs": "0",
-		"wifiRetryMs": "0"
+		"wifiRetryMs": "0",
+		"scriptRoot": "/",
+		"corsOrigins": "",
+		"maxJob": "24576",
+		"jobMinFree": "32768"
 	},
 	"modules": {
 		"*": [
@@ -34,7 +38,12 @@
 			"./diag-tests",
 			"./wifi-session",
 			"./gc-delta",
-			"./app-route"
+			"./app-route",
+			"./job-runner",
+			"./job-cursor",
+			"./script-store",
+			"./fs-file",
+			"./http-body"
 		],
 		"wifi-local": "./wifi-local",
 		"es6/*": [
@@ -47,7 +56,12 @@
 			"../es6/biarc",
 			"../es6/place",
 			"../es6/brickwork",
-			"../es6/gcode"
+			"../es6/gcode",
+			"../es6/drawing-repl",
+			"../es6/spoke-mesh",
+			"../es6/site",
+			"../es6/ata",
+			"../es6/intersect"
 		],
 		"es6-cb/*": [
 			"../es6-cb/cutter-cb",
@@ -71,7 +85,13 @@
 		"wifi-session",
 		"gc-delta",
 		"app-route",
-		"wifi-local"
+		"wifi-local",
+		"job-runner",
+		"job-cursor",
+		"script-store",
+		"fs-file",
+		"http-body",
+		"memdiag"
 	],
 	"data": {
 		"*": [
@@ -90,15 +110,21 @@
 				"*": [
 					"./uartdiag-native",
 					"./serial-fixed-native",
-					"./wifidiag-native"
-				]
+					"./wifidiag-native",
+					"./memdiag-native"
+				],
+				"memdiag": "./memdiag"
 			},
 			"include": [
 				"$(EMBEDDED)/io/digital",
 				"$(EMBEDDED)/io/serial",
 				"$(EMBEDDED)/network/interface/wifi",
-				"$(EMBEDDED)/io/socket"
-			]
+				"$(EMBEDDED)/io/socket",
+				"$(MODULES)/files/file/manifest_littlefs.json"
+			],
+			"build": {
+				"PARTITIONS_FILE": "./partitions.csv"
+			}
 		},
 		"x-cli-lin": {
 			"modules": {
@@ -110,7 +136,8 @@
 					"$(MODULES)/base/time/lin/*",
 					"$(MODULES)/base/timer/timer",
 					"$(MODULES)/base/timer/lin/*",
-					"$(MODULES)/base/timer/modTimer"
+					"$(MODULES)/base/timer/modTimer",
+					"$(MODULES)/files/file/lin/*"
 				],
 				"platform-exit": "./host/exit-lin",
 				"uartdiag": "./host/uartdiag-stub",
@@ -124,7 +151,9 @@
 				"embedded:io/socket/udp": "$(EMBEDDED)/io/socket/lin/udp",
 				"embedded:io/socket/listener": "$(EMBEDDED)/io/socket/lin/listener",
 				"config/socket": "$(EMBEDDED)/io/socket/config",
-				"mc/config": "./host/config-lin"
+				"mc/config": "./host/config-lin",
+				"memdiag": "./host/memdiag-lin",
+				"file": "$(MODULES)/files/file/file"
 			},
 			"preload": [
 				"time",
@@ -136,7 +165,8 @@
 				"embedded:io/socket/tcp",
 				"embedded:io/socket/udp",
 				"embedded:io/socket/listener",
-				"config/socket"
+				"config/socket",
+				"file"
 			]
 		},
 		"...": {

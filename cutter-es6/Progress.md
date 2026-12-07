@@ -56,6 +56,16 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## Print jobs from script text; scripts in flash (v92)
+
+- `POST /job` (JSON: `script` + optional `printer` settings, `start`, `mode`, `baud`, `inflight`) compiles the script **on the ESP32** with `new Function` through the app's own `DrawingRepl` (device subclass `esp32-stream/job-runner.js`) and streams the picked block over the existing UART path (`cutter-cb` cursor when possible, else `block.arcs()`; `es6-cb/gcode-ring.js` gained an `opts.next` row source). Refused (409) while a stream runs or another job compiles. Errors come back as `{phase: syntax|runtime|library|result|request, message, line?}` and stay in `/status` `job.last`.
+- Flash script store: `GET /scripts`, `GET/PUT/DELETE /scripts/<name>.js` on LittleFS in a new 384 KB `storage` partition (`esp32-stream/partitions.csv`; app partition 3,648 KB). Uploads stream to `<file>.tmp` and are renamed when complete; writes are refused while streaming. A job's `load("lib/x")` runs the saved `lib` script (longest prefix) once, quietly.
+- CORS for an offline copy on `http://localhost:*` / `127.0.0.1` (+ `corsOrigins` config), OPTIONS preflight incl. private-network; other origins 403. `POST /job` requires `application/json`.
+- Feasibility numbers: parser **+88.6 KB** flash (probe); v92 firmware 1,919,728 B, 49% of the app partition free. Host compile peak +78–99 KB (64-bit malloc counts; device ≈ half, to be measured: each job reply has `mem.before/after/peakExtra` from IDF `heap_caps`, `esp32-stream/memdiag*.{js,c}`). `jobMinFree` (32 KB) guards against an out-of-memory reboot. XS non-debug builds have no line numbers (syntax message only).
+- Tests: `node esp32-stream/host/test-job.js` (store, runner: the spine example → duck 6b7c6f19, library imports, errors; CORS; body route), `sh esp32-stream/host/test-job-http.sh` (real host HTTP server: store + jobs + CORS + a paced stream of a library-based job, 9bf68209). Pi: `sh esp32-stream/pi/job-smoke.sh 10.0.0.39 [--print]`.
+- The single-file bundle no longer registers a service worker (only `drawing_anyui.html`, which loads `drawing_anyui_main.js` by URL, does): no more `/sw.js` 404 under Pythonista's `http.server`. SW `cutter-offline-v92-20261207`.
+- App side (Device folder, Save to device / Send job, Printer status panel): v93.
+
 ## The Drawing app served from the ESP32 (v91)
 
 - `esp32-stream` serves the single-file IIFE page from flash at `http://<board>/app/` (gzip; 243 KB raw / 71 KB gzip), `/app/download` = raw copy with `content-disposition: attachment; filename="cutter-drawing.html"`. Built before mcconfig by `python3 esp32-stream/tools/build-app.py` (git-ignored `esp32-stream/appdata/`, manifest `data` resources, zero-copy chunked). Refused (503) while a G-code stream runs. Details, sizes, flash headroom, iOS notes and the Step 2 storage plan: `esp32-stream/README.md` "v91".

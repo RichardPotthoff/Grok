@@ -1,0 +1,9 @@
+# esp32-stream v92: 4 MB ESP-WROOM-32. The app partition shrinks from mcconfig's default (0x3F0000) to 3.56 MB
+# (the v92 firmware is ~1.9 MB) to make a 384 KB LittleFS "storage" partition for /scripts (default: 64 KB, which
+# holds only ~13 scripts because LittleFS gives every file its own 4 KB block). Flashing this table re-formats the
+# storage partition on first boot (LittleFS mounts fail on the old contents and the file module formats it).
+# Name,   Type, SubType, Offset,   Size, Flags
+nvs,      data, nvs,     0x9000,   0x006000,
+phy_init, data, phy,     0xf000,   0x001000,
+factory,  app,  factory, 0x10000,  0x390000,
+storage,  data, spiffs,  0x3A0000, 0x060000,

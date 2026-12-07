@@ -32,8 +32,9 @@ function textBytes(s) { const a = []; utf8(s, (b) => a.push(b)); a.push(10); ret
 /**
  * @param {object} printer printerDefaults() overrides
  * @param {object} cursor cutterCursor(st)
- * @param {{ring?: number, lines?: number, now?: () => number}} [opts] ring bytes (multiple of 32, >= 512);
- *        lines: size of the line-end table (power of two, default 256); now: clock for produce(deadline)
+ * @param {{ring?: number, lines?: number, now?: () => number, next?: (cursor: object) => any[] | null}} [opts] ring bytes (multiple of 32, >= 512);
+ *        lines: size of the line-end table (power of two, default 256); now: clock for produce(deadline);
+ *        next: row source (default cursorNext; v92: a generator-backed cursor for any Block, see esp32-stream/job-cursor.js)
  */
 export function gcodeRing(printer, cursor, opts) {
   const R = (opts && opts.ring) || 2048;
@@ -41,6 +42,7 @@ export function gcodeRing(printer, cursor, opts) {
   const LN = (opts && opts.lines) || 256, LM = LN - 1;
   if (LN & LM) throw new RangeError("gcodeRing: lines must be a power of two");
   const now = (opts && opts.now) || Date.now;
+  const next = (opts && opts.next) || cursorNext;
   const buf = new Uint8Array(R + MAXLINE);
   const ends = new Float64Array(LN);           // ends[i & LM] = total bytes after line i
   let w = 0, W = 0, Rd = 0, lw = 0, lsent = 0; // write index, bytes produced / consumed, lines produced / fully consumed
@@ -91,7 +93,7 @@ export function gcodeRing(printer, cursor, opts) {
             if (!S.rowRun(roomOrTime)) return why;
             rowActive = false;
           }
-          const r = cursorNext(cursor);
+          const r = next(cursor);
           if (r === null) { phase = FTR; tb = textBytes(endText(S.p)); tp = 0; continue; }
           S.rowStart(r[0], r[1], r[2]);
           rowActive = true;

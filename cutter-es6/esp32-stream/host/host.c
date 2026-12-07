@@ -13,6 +13,54 @@
 #include <glib.h>
 
 static GMainLoop *gLoop;
+
+/* v92: malloc accounting for memdiag (host/memdiag-lin.js). glibc's __libc_* are the real allocators;
+   sizes are malloc_usable_size(). Counters are atomic (glib may allocate on other threads). */
+#include <malloc.h>
+extern void *__libc_malloc(size_t);
+extern void *__libc_calloc(size_t, size_t);
+extern void *__libc_realloc(void *, size_t);
+extern void __libc_free(void *);
+static long gHeapInUse = 0, gHeapPeak = 0;
+static void heapAdd(long n)
+{
+	long cur = __atomic_add_fetch(&gHeapInUse, n, __ATOMIC_RELAXED);
+	long peak = __atomic_load_n(&gHeapPeak, __ATOMIC_RELAXED);
+	while (cur > peak && !__atomic_compare_exchange_n(&gHeapPeak, &peak, cur, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+		;
+}
+void *malloc(size_t n) { void *p = __libc_malloc(n); if (p) heapAdd((long)malloc_usable_size(p)); return p; }
+void *calloc(size_t a, size_t b) { void *p = __libc_calloc(a, b); if (p) heapAdd((long)malloc_usable_size(p)); return p; }
+void free(void *p) { if (p) heapAdd(-(long)malloc_usable_size(p)); __libc_free(p); }
+void *realloc(void *p, size_t n)
+{
+	long old = p ? (long)malloc_usable_size(p) : 0;
+	void *q = __libc_realloc(p, n);
+	if (q) heapAdd((long)malloc_usable_size(q) - old);
+	else if (!n && p) heapAdd(-old);
+	return q;
+}
+static long gWindowBase = -1;
+void xs_memdiag_info(xsMachine* the)
+{
+	xsResult = xsNewObject();
+	xsSet(xsResult, xsID_free, xsInteger(-1));
+	xsSet(xsResult, xsID_largest, xsInteger(-1));
+	xsSet(xsResult, xsID_minFree, xsInteger(-1));
+	xsSet(xsResult, xsID_inUse, xsInteger((int)__atomic_load_n(&gHeapInUse, __ATOMIC_RELAXED)));
+	xsSet(xsResult, xsID_peak, xsInteger((int)__atomic_load_n(&gHeapPeak, __ATOMIC_RELAXED)));
+}
+void xs_memdiag_window_start(xsMachine* the)
+{
+	gWindowBase = __atomic_load_n(&gHeapInUse, __ATOMIC_RELAXED);
+	__atomic_store_n(&gHeapPeak, gWindowBase, __ATOMIC_RELAXED);
+}
+void xs_memdiag_window_stop(xsMachine* the)
+{
+	long peak = __atomic_load_n(&gHeapPeak, __ATOMIC_RELAXED);
+	xsResult = xsInteger(gWindowBase < 0 ? -1 : (int)(peak - gWindowBase));
+	gWindowBase = -1;
+}
 static int gExitCode = 0;
 
 /* JS: hostEnv(name) from host/config-lin.js: getenv(name) or undefined */

@@ -14,6 +14,8 @@
  *      On the first IP, step 2 runs again with Wi-Fi up. A later drop is retried the same way.
  *   4. HTTP server (config httpPort, default 80): GET /  (page), /status (JSON), /start?mode=paced|free
  *      &baud=115200&n=4, /stop — started once, as soon as there is an IP
+ *      v91: /app/ (the Drawing app from flash). v92: POST /job (compile a script here, stream its block),
+ *      GET /scripts, GET|PUT|DELETE /scripts/<name>.js (LittleFS), CORS for localhost (http-body.js)
  *   5. if config autostart=paced|free: start streaming at once (else wait for /start)
  * Streaming: es6-cb/cutter-cursor (pull rows) -> es6-cb/gcode-ring (resumable byte emitter, 2 KB ring)
  * -> es6-cb/uart-stream (free = backpressure only, paced = "ok" handshake, N lines in flight).
@@ -30,7 +32,7 @@ import Listener from "embedded:io/socket/listener";
 import platformExit from "platform-exit";
 import { buildDuck } from "es6-cb/bench-cases";
 import { cutterCbState } from "es6-cb/cutter-cb";
-import { cutterCursor, cursorReset } from "es6-cb/cutter-cursor";
+import { cutterCursor, cursorReset, cursorNext } from "es6-cb/cutter-cursor";
 import { gcodeRing, DONE } from "es6-cb/gcode-ring";
 import { uartStream, RUNNING } from "es6-cb/uart-stream";
 import { openSerial } from "serial-io";
@@ -41,6 +43,14 @@ import WifiDiag from "wifidiag";
 import { newGcState, accumulateGc } from "gc-delta";
 import Resource from "Resource";
 import { makeAppRoute } from "app-route";
+import { DrawingRepl } from "es6/drawing-repl";
+import { printerDefaults } from "es6/gcode";
+import { makeJobRunner } from "job-runner";
+import { jobCursor } from "job-cursor";
+import { makeScriptStore } from "script-store";
+import { fsFile } from "fs-file";
+import MemDiag from "memdiag";
+import { bodyRoute, jsonRoute, textRoute, cors, PREFLIGHT } from "http-body";
 import wifiLocal from "wifi-local";
 
 const log = (s) => trace(s + "\n");
@@ -90,19 +100,41 @@ const cfg = {
   uartClk: num(config.uartClk, 0), uartTxOe: config.uartTxOe === "0" ? 0 : 1, uartRxFix: config.uartRxFix === "0" ? 0 : 1,
   wifiPreDisconnect: config.wifiPreDisconnect === "1" ? 1 : 0, wifiLog: config.wifiLog === "1" ? 1 : 0, wifiAttemptMs: num(config.wifiAttemptMs, 0), wifiRetryMs: num(config.wifiRetryMs, 0),
   ackTimeoutMs: num(config.ackTimeoutMs, 5000), stuckMs: num(config.stuckMs, 60000),
+  scriptRoot: config.scriptRoot || "/", corsOrigins: config.corsOrigins || "", maxJob: num(config.maxJob, 24576), jobMinFree: num(config.jobMinFree, 32768),
 };
 // Changes on every boot. Diagnostic URLs must carry &boot=<this id> (the page reads it from /status): a browser
 // that retries a GET after the board crashed and rebooted sends the old id and is refused instead of crashing it again.
 const bootId = Math.floor(Math.random() * 0xffffff).toString(16) + (Time.ticks & 0xfff).toString(16);
 
 // ---- 1. job ----
-let job, printer, st;
+// The built-in duck (es6-cb/bench-cases) is the job at boot (latency tests, /start). v92: POST /job replaces it with
+// a script compiled on the device; the duck is then released and rebuilt only when it is needed again.
+let job, printer, st, cursor;
 let t = ms();
-({ block: job, printer } = buildDuck());
-const tBuild = ms() - t; t = ms();
-st = cutterCbState(job);
-log(`esp32-stream: build ${tBuild} ms, cutterCbState ${ms() - t} ms, heap ${JSON.stringify(sampleHeap())}`);
-const cursor = cutterCursor(st);
+function buildBuiltin() {
+  let t0 = ms();
+  ({ block: job, printer } = buildDuck());
+  const tBuild = ms() - t0; t0 = ms();
+  st = cutterCbState(job);
+  cursor = cutterCursor(st);
+  return { tBuild, tState: ms() - t0 };
+}
+function releaseBuiltin() { job = printer = st = cursor = null; }
+const builtinCursor = () => ({ kind: "cutter-cb", cursor, next: cursorNext, reset() { cursorReset(cursor); } });
+{
+  const b = buildBuiltin();
+  log(`esp32-stream: build ${b.tBuild} ms, cutterCbState ${b.tState} ms, heap ${JSON.stringify(sampleHeap())}`);
+}
+/** what /start streams: {name, block, printer, jc: jobCursor(...)}; null = the built-in duck (rebuilt on demand) */
+let loaded = null;
+let compiling = null;          // name of the job being compiled
+let lastJob = null;            // the last POST /job result as reported in /status (no block / log)
+let jobSeq = 0;
+function ensureLoaded() {
+  if (loaded) return loaded;
+  if (!job) buildBuiltin();
+  return { name: "builtin duck", source: "builtin", printer, jc: builtinCursor() };
+}
 
 // ---- 2. latency tests ----
 function gcTest(label) {
@@ -118,6 +150,7 @@ function gcTest(label) {
 // same generator differ by up to one step (v86: 98378 B / 3492 lines vs 98348 B / 3491 lines, one 30-byte line); the
 // G-code itself is identical. `overshoot` is how far past the target the last step went.
 function genTest(label, bytes, done) {
+  if (!job) buildBuiltin();
   cursorReset(cursor);
   const g = gcodeRing(printer, cursor, { ring: cfg.ring, now: ms });
   sampleGc();
@@ -144,7 +177,7 @@ function genTest(label, bytes, done) {
 const results = {};
 
 // ---- streaming ----
-let port = null, stream = null, ring = null, last = null, lastLog = 0, startHeap = null, streamEnd = null;
+let port = null, stream = null, ring = null, last = null, lastLog = 0, startHeap = null, streamEnd = null, streamJob = null;
 let portKey = "";
 /** o: {baud, port, transmit, receive, driver, route, callbacks?, rxPollMs?}; reopened when anything changes */
 function openPortFor(o) {
@@ -204,8 +237,10 @@ function startStream(mode, baud, inflight, q) {
   if (stream && stream.state === RUNNING) return { error: "running" };
   diag.stop();
   openPortFor(uartOpts(baud, q));
-  cursorReset(cursor);
-  ring = gcodeRing(printer, cursor, { ring: cfg.ring, now: ms });
+  const L = ensureLoaded();
+  L.jc.reset();
+  ring = gcodeRing(L.printer, L.jc.cursor, { ring: cfg.ring, now: ms, next: L.jc.next });
+  streamJob = { name: L.name, source: L.source || "job", cursor: L.jc.kind };
   startHeap = heap();
   sampleGc();
   const gcStream0 = gcState.total;
@@ -238,7 +273,7 @@ function status() {
   const d = port ? port.diag : {};
   const h = sampleHeap();
   const ended = !!streamEnd && stream && stream.state !== RUNNING;     // v87: frozen when the stream ends
-  return { bootId, ...s, baud: port ? port.baud : cfg.baud, maxLoopGapMs: ended ? streamEnd.maxLoopGapMs : beat.maxGap,
+  return { bootId, ...s, job: jobStatus(), memdiag: MemDiag.info(), baud: port ? port.baud : cfg.baud, maxLoopGapMs: ended ? streamEnd.maxLoopGapMs : beat.maxGap,
     gcDuringStream: ended ? streamEnd.gcDuringStream : (startHeap ? gcState.total - startHeap.gcAcc : undefined),
     maxLoopGapSinceStreamEndMs: ended ? beat.maxGap : undefined, gcSinceStreamEnd: ended ? gcState.total - streamEnd.endGc : undefined,
     onWritable: s.onWritable, lastWritable: s.lastWritable,
@@ -383,14 +418,171 @@ const appRoute = makeAppRoute({
   Resource, now: ms, log,
   isBusy: () => (stream && stream.state === RUNNING ? "stream running; /stop first" : null),
 });
+// ---- v92: jobs (POST /job) and the flash script store (/scripts) ----
+let store = null;
+try {
+  store = makeScriptStore(fsFile(cfg.scriptRoot), { maxScript: 32768 });
+  const i = store.info();
+  log(`scripts: ${i.scripts} in ${cfg.scriptRoot} (${i.bytes} B; flash ${i.used} of ${i.total} B used)`);
+} catch (e) { store = null; log(`scripts: store unavailable: ${e}`); }
+const runner = makeJobRunner({ DrawingRepl, printerDefaults, store, log, now: ms, maxScript: cfg.maxJob });
+const streamBusy = () => (stream && stream.state === RUNNING ? "a stream is running; GET /stop first" : null);
+function jobStatus() {
+  return {
+    loaded: loaded ? { name: loaded.name, id: loaded.id, via: loaded.via, cursor: loaded.jc.kind } : { name: "builtin duck", cursor: "cutter-cb" },
+    compiling, last: lastJob, streaming: streamJob,
+  };
+}
+const httpError = (status, message) => { const e = new Error(message); e.status = status; return e; };
+function utf8Collector(limit) {
+  const parts = [];
+  let n = 0;
+  return {
+    chunk(view) { if ((n += view.byteLength) > limit) throw httpError(413, "body too large"); parts.push(view.slice()); },
+    text() {
+      const all = new Uint8Array(n);
+      let o = 0;
+      for (const v of parts) { all.set(v, o); o += v.byteLength; }
+      parts.length = 0;
+      return String.fromArrayBuffer(all.buffer);
+    },
+  };
+}
+/** POST /job: {name?, script, printer?, start?: true, mode?: "paced"|"free", baud?, inflight?} */
+async function postJob(body) {
+  if (streamBusy()) throw httpError(409, streamBusy());
+  if (compiling) throw httpError(409, "already compiling job " + JSON.stringify(compiling));
+  let req;
+  try { req = JSON.parse(body); } catch (e) { throw httpError(400, "body is not JSON: " + (e && e.message)); }
+  if (!req || typeof req !== "object") throw httpError(400, "body must be a JSON object");
+  const id = ++jobSeq;
+  const name = typeof req.name === "string" && req.name ? req.name.slice(0, 64) : "job " + id;
+  compiling = name;
+  loaded = null;
+  releaseBuiltin();                    // the duck's cutter-cb state is ~30 KB; rebuilt on demand
+  Debug.gc();
+  const before = MemDiag.info();
+  // compiling allocates the parser's tables from the system heap; XS aborts (reboots) if that runs out
+  if (before.free >= 0 && before.free < cfg.jobMinFree) {
+    compiling = null;
+    lastJob = { id, name, ok: false, at: ms(), error: { phase: "memory", message: "system heap " + before.free + " B free < jobMinFree " + cfg.jobMinFree + " B" }, mem: { before } };
+    log(`job ${id} "${name}": refused, ${lastJob.error.message}`);
+    return { status: 503, body: lastJob };
+  }
+  MemDiag.windowStart();
+  let r;
+  try { r = await runner.run(req); }
+  finally { compiling = null; }
+  let jc = null;
+  if (r.ok) {
+    try { jc = jobCursor(r.block, { cutterCbState, cutterCursor, cursorReset, cursorNext }); }
+    catch (e) { r = { ok: false, error: { phase: "result", name: e && e.name, message: String(e && e.message ? e.message : e) }, log: r.log, ms: r.ms }; }
+  }
+  const peakExtra = MemDiag.windowStop();
+  Debug.gc();
+  const mem = { before, after: MemDiag.info(), peakExtra };
+  lastJob = { id, name, ok: r.ok, at: ms(), ms: r.ms, via: r.via, cursor: jc ? jc.kind : undefined, error: r.error, devScripts: r.devScripts, mem };
+  if (!r.ok) {
+    log(`job ${id} "${name}": ${r.error.phase} error: ${r.error.message}${r.error.line ? " (line " + r.error.line + ")" : ""}`);
+    return { status: 400, body: { ...lastJob, log: r.log } };
+  }
+  loaded = { id, name, source: "job", via: r.via, printer: r.printer, jc };
+  log(`job ${id} "${name}": compiled in ${r.ms} ms via ${r.via}, ${jc.kind} cursor, peak +${peakExtra} B`);
+  let started;
+  if (req.start !== false) {
+    started = startStream(req.mode === "free" ? "free" : "paced", num(req.baud, cfg.baud), num(req.inflight, cfg.inflight), {});
+  }
+  return { status: 200, body: { ...lastJob, log: r.log, started, status: status() } };
+}
+function storeOrThrow() { if (!store) throw httpError(503, "script store unavailable (see the boot log)"); return store; }
+function scriptsRoute(request, hdrs) {
+  const m = request.method;
+  const p = request.path;
+  if (p === "/scripts" || p === "/scripts/") {
+    if (m !== "GET") return jsonRoute(405, { ok: false, error: "GET /scripts" }, hdrs);
+    const s = storeOrThrow();
+    return jsonRoute(200, { ok: true, ...s.info(), scripts: s.list() }, hdrs);
+  }
+  const raw = decodeURIComponent(p.slice("/scripts/".length));
+  if (!/\.js$/.test(raw)) return jsonRoute(404, { ok: false, error: "use /scripts/<name>.js" }, hdrs);
+  const s = storeOrThrow();
+  if (m === "GET") {
+    const text = s.read(raw);
+    if (text === undefined) return jsonRoute(404, { ok: false, error: "no script " + JSON.stringify(raw) }, hdrs);
+    return textRoute(200, "text/javascript; charset=utf-8", text, hdrs);
+  }
+  if (m === "DELETE") {
+    if (streamBusy()) return jsonRoute(409, { ok: false, error: streamBusy() }, hdrs);
+    if (!s.exists(raw)) return jsonRoute(404, { ok: false, error: "no script " + JSON.stringify(raw) }, hdrs);
+    s.remove(raw);
+    log(`scripts: deleted ${raw}`);
+    return jsonRoute(200, { ok: true, deleted: raw, ...s.info() }, hdrs);
+  }
+  if (m === "PUT") {
+    return bodyRoute(request, {
+      maxBytes: s.maxScript,
+      begin(length) {
+        if (streamBusy()) throw httpError(409, streamBusy());
+        if (compiling) throw httpError(409, "compiling a job");
+        let w;
+        try { w = s.begin(raw, length); } catch (e) { throw httpError(/full/.test(e.message) ? 507 : 400, e.message); }
+        return {
+          chunk(view) { w.write(view); },
+          end() {
+            const r = w.commit();
+            log(`scripts: saved ${r.name} (${r.size} B)`);
+            return { status: 200, body: { ok: true, ...r, ...s.info() } };
+          },
+          abort() { w.abort(); },
+        };
+      },
+    }, hdrs);
+  }
+  return jsonRoute(405, { ok: false, error: "GET, PUT or DELETE /scripts/<name>.js" }, hdrs);
+}
+function apiRoute(request) {
+  const origin = request.headers.get("origin");
+  const c = cors(origin, cfg.corsOrigins);
+  const hdrs = c || [];
+  const m = request.method;
+  const p = request.path;
+  const api = p === "/job" || p === "/scripts" || p.startsWith("/scripts/") || p === "/status";
+  if (m === "OPTIONS") {
+    if (!api || !c) return textRoute(403, "text/plain", "origin not allowed (config corsOrigins)\n");
+    return textRoute(204, "text/plain", "", [...c, ...PREFLIGHT]);
+  }
+  if (origin && !c && m !== "GET") return jsonRoute(403, { ok: false, error: "origin " + origin + " not allowed (config corsOrigins)" });
+  if (p === "/job") {
+    if (m === "GET") return jsonRoute(200, jobStatus(), hdrs);
+    if (m !== "POST") return jsonRoute(405, { ok: false, error: "POST /job" }, hdrs);
+    const ct = request.headers.get("content-type") || "";
+    if (!/^application\/json\b/i.test(ct)) return jsonRoute(415, { ok: false, error: "content-type: application/json required" }, hdrs);
+    return bodyRoute(request, {
+      maxBytes: cfg.maxJob + 4096,
+      begin() {
+        if (streamBusy()) throw httpError(409, streamBusy());
+        if (compiling) throw httpError(409, "already compiling job " + JSON.stringify(compiling));
+        const body = utf8Collector(cfg.maxJob + 4096);
+        return { chunk: body.chunk, end: () => postJob(body.text()) };
+      },
+    }, hdrs);
+  }
+  if (p === "/scripts" || p.startsWith("/scripts/")) return scriptsRoute(request, hdrs);
+  if (p === "/status" && m === "GET" && c) return jsonRoute(200, status(), hdrs);
+  return undefined;
+}
 function startHttp() {
   try {
     new HTTPServer({
       socket: { io: Listener },
       port: cfg.httpPort,
       onRoute(request) {
-        if (request.method !== "GET") return;
-        try { return handleRoute(request); }
+        try {
+          const a = apiRoute(request);
+          if (a !== undefined) return a;
+          if (request.method !== "GET") return jsonRoute(405, { ok: false, error: request.method + " " + request.path + ": not supported" });
+          return handleRoute(request);
+        }
         catch (e) { log(`http ${request.path}: ${e}`); return json({ error: String(e && e.message ? e.message : e) }); }
       },
     });

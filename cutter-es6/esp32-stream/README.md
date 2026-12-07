@@ -46,6 +46,12 @@ comment line. Comment stripping is not implemented yet (it changes the bytes; ch
 | `main.js` | boot sequence, Wi-Fi, HTTP (`/start`, `/uarttest`, `/status`, `/stop`), stream control, status, heartbeat |
 | `wifi-session.js` | connect / retry / scan state machine (injectable `WiFi` + `Timer`, tested by `host/test-wifi-session.js`) |
 | `app-route.js` | v91: `/app/`, `/app`, `/app/download`: the single-file Drawing app from flash, chunked, gzip, refused while a stream runs (injectable `Resource`, tested by `host/test-app-route.js`) |
+| `job-runner.js` | v92: `POST /job`: compiles a script on the device (`new Function`, the app's `DrawingRepl` with a device API), runs it, returns the block to print or a syntax / runtime / library error (tested by `host/test-job.js`) |
+| `job-cursor.js` | v92: the row source for a job: the `cutter-cb` cursor when the block has that shape, else the block's `arcs()` generator |
+| `script-store.js`, `fs-file.js` | v92: `/scripts`: names, streaming upload to `<file>.tmp` + rename, limits; `fs-file.js` = the Moddable `file` module (LittleFS in the `storage` partition, a directory on the host) |
+| `http-body.js` | v92: request bodies for the Moddable HTTP server (`onReadable` pieces), JSON / text replies, CORS allow-list |
+| `memdiag.js`, `memdiag-native.c` | v92: IDF heap numbers (free, largest block, low-water mark in a window); `host/memdiag-lin.js` + malloc counters in `host.c` on Linux |
+| `partitions.csv` | v92: 3.56 MB app + 384 KB LittleFS `storage` (4 MB flash) |
 | `tools/build-app.py` | v91: builds the single-file app (`es6_iife_drawing_anyui.py` + inlined CSS/icons), gzips it, writes `appdata/` (git-ignored) that `manifest.json` `data` embeds as flash resources |
 | `gc-delta.js` | accumulate the `-i` GC counter, which the instruments dump resets every second |
 | `wifi-local.js` | optional local credentials stub (`export default null`); see "Passwords and special characters" |
@@ -66,7 +72,7 @@ Config keys (`mcconfig … key=value`; defaults in `manifest.json`): `ssid`, `pa
 `free` | `uarttest` | `loopback` | `loopback-internal` | `fifoprobe` | `regs` | `square` | `square-burst` |
 `pinread` | empty), `baud` (115200), `inflight` (4), `sliceMs` (5), `ring` (2048), `hash` (1 = checksum while
 sending), `httpPort` (80), `txPin` (17), `rxPin` (16), `uartPort` (2; 1 puts UART1 on the same GPIO17 / GPIO16
-through the GPIO matrix), `uartDriver` (`idf` default | `moddable` | `moddablefix`), `uartRoute` (`iomux` | `matrix`), `uartClk` (0, not the default to force), `uartTxOe` (1, default: enable the TX pad after open; 0 to leave it), `testBytes` (98304), `wifiPreDisconnect` (0; 1 = `disconnect()` before the first `connect()`, a v89 experiment), `wifiLog` (0; 1 = IDF `wifi` log at INFO), `wifiAttemptMs` (0; a per-attempt timeout in ms, then disconnect and retry), `wifiRetryMs` (0; delay before the first retry only, then 1, 2, 4, … s backoff).
+through the GPIO matrix), `uartDriver` (`idf` default | `moddable` | `moddablefix`), `uartRoute` (`iomux` | `matrix`), `uartClk` (0, not the default to force), `uartTxOe` (1, default: enable the TX pad after open; 0 to leave it), `testBytes` (98304), `wifiPreDisconnect` (0; 1 = `disconnect()` before the first `connect()`, a v89 experiment), `wifiLog` (0; 1 = IDF `wifi` log at INFO), `wifiAttemptMs` (0; a per-attempt timeout in ms, then disconnect and retry), `wifiRetryMs` (0; delay before the first retry only, then 1, 2, 4, … s backoff). v92: `scriptRoot` (`/`, the LittleFS root; a directory on the host), `corsOrigins` (empty: only `http://localhost:*` / `http://127.0.0.1:*`; comma-separated extra origins, `*` = any), `maxJob` (24576, max script characters in `POST /job`), `jobMinFree` (32768, refuse to compile below this system heap).
 
 ## Wiring (FTDI TTL-232R-3V3 cable = G-code port)
 
@@ -860,7 +866,7 @@ build's real Moddable HTTP server serves the real resources: `curl` compares eve
 checks headers, 304, two parallel downloads, then `/start`, 503 while streaming, `/stop`, 200 again. The 9bf68209 (host XS) and 6b7c6f19
 (Node) checksums are unchanged.
 
-### Step 2 (planned, not built): scripts stored on the ESP32
+### Step 2 (planned in v91, built in v92 — see "v92" below): scripts stored on the ESP32
 
 * **Partitions.** The stock table has no data partition besides `nvs` (24 KB, key/value: `Preference`) and `phy_init`. Moddable creates a
   file partition itself: with `"defines": {"file": {"partition": "#storage"}}` (set by `$(MODULES)/files/file/manifest.json` on esp32) and
@@ -876,6 +882,158 @@ checks headers, 304, two parallel downloads, then `/start`, 503 while streaming,
 * **Plan.** `GET /scripts` (list), `GET /scripts/<name>.js`, `PUT /scripts/<name>.js` (small, buffered, <= 16 KB), `DELETE`; the app gets a
   "Device" folder in the file tree that talks to these routes when served from `/app/`. `HTTPServer` in this SDK reads request bodies in
   `onReadable` pieces, so PUT needs the same chunked pattern as the response side.
+
+## v92: print jobs from script text, and scripts saved in flash
+
+v92 is the device half of task GB-10: `POST /job` and the `/scripts` store. The app half (a read-only **Device** folder,
+"Save to device" / "Send job", and a **Printer** status panel on the right rail) is v93.
+
+### Feasibility (measured on the box with IDF 6.1, `mcconfig -i -m -p esp32/nodemcu`, unless marked)
+
+* **Compiling at run time works.** XS on the ESP32 keeps its parser if the firmware's bytecode references
+  `eval`, `new Function` or `Compartment`. `"strip": "*"` in `manifest_base.json` drops only the natives that nothing references.
+  A probe build (`globalThis.__probe = (s) => new Function(s)`, nothing else changed) was **+88,560 B** of flash: 1,815,040 B
+  against 1,726,480 B for v91.
+* **v92 firmware: 1,919,728 B** (0x1d4af0), which is +193,248 B over v91. That covers the parser, `DrawingRepl` and its modules
+  (`drawing-repl`, `spoke-mesh`, `site`, `ata`, `intersect`; the `EXAMPLES` texts come along), LittleFS, the job and store
+  modules, and memdiag. The new 3,648 KB app partition still has **1,815,824 B (49%) free**. Static DRAM is 36,352 B
+  (`.data` 16,576 + `.bss` 19,776); IRAM is 58,075 of 131,072.
+* **Heap.** The ESP32 itself is not measured yet; the numbers below are estimates or host figures.
+  * v75 measured ~132 KB system free before Wi-Fi and ~99 KB after `wifi_init`.
+  * While a stream runs, the system heap is nearly flat. On the host it peaks ~0.5 KB above idle; the UART driver's
+    buffers are allocated when the port opens. The XS chunk / slot heap is sized at boot (see "Heap sizes").
+  * Compiling allocates the parser from the system heap.
+    * Host (64-bit malloc counters): peak **+99,160 B** for the app's 3 KB spine example (first job; ~70 KB of that is XS heap
+      growth the job keeps), and **+77,808 B** for the duck-via-library job.
+    * Expect roughly half of that on the 32-bit ESP32 (pointers are 4 bytes).
+    * Every `POST /job` reply and `/status` (`job.last.mem`) reports the device's real numbers:
+      `mem.before.free`, `mem.after.free`, `mem.peakExtra` (`heap_caps_monitor_local_minimum_free_size_*`), and `largest` / `minFree`.
+      Please paste one reply after flashing.
+  * Below `jobMinFree` (32768 B system free) a job is refused with 503, because XS reboots the board when the parser runs out of memory.
+* **Line numbers.** XS release / instrument builds keep no line table. A syntax error is reported as `phase: "syntax"` with
+  the XS message (for example `missing expression`) and no line. Runtime errors give the message, plus a line only on a debug build.
+  For lines, run the script in the app first (V8 / JavaScriptCore report them). v93 will check the syntax in the browser before sending.
+* **Imports.** A job script has the same API as an app script, injected as parameters as `DrawingRepl.run` does in the app:
+  `seq`, `seg`, `ata`, `biarc`, `place`, `arrange`, `store`, `load`, `print`, `printer`, … For `load(path)`, the lookup order is:
+  1. the job's own `store()`;
+  2. the longest saved device script whose name prefixes the path (it runs once per job, quietly; `load("duck/outline")` runs
+     `/scripts/duck.js`, which calls `store("outline", …)`);
+  3. the built-in `site` library (`load("brickwork")`, `load("geom")`).
+* **Fallback (not needed).** Had the parser been too big, the fallback was JSON job descriptors that call built-in builders with parameters.
+* **Chosen: `new Function` + the app's own `DrawingRepl`**, subclassed for the device. One script language on both sides, and
+  the app's examples run unchanged: the `SPINE_PRINT_SCRIPT` example as a job prints the same bytes as the built-in duck
+  (host XS 9bf68209, Node 6b7c6f19). The rejected options:
+  * `Compartment` / `ModuleSource`: more code, and import maps for little gain.
+  * Moddable mods (`mcrun`): they need host-side compilation.
+
+### Job format and endpoints
+
+```
+POST /job            content-type: application/json (required: a cross-site page cannot send it without CORS preflight)
+{ "name": "duck",                       optional, for /status and the log
+  "script": "const d = await load(\"duck/outline\"); … stream(block, printer({ temp: 205 }));",
+  "printer": { "temp": 205, "bed": 60, "filament": 1.75 },   optional: defaults for printer() in the script (es6/gcode.js printerDefaults)
+  "start": true,                        optional, default true: stream at once; false = compile only, /start streams it
+  "mode": "paced", "baud": 115200, "inflight": 4 }           optional, as /start
+```
+
+What gets printed:
+* the first `stream(block, p)` or `downloadGcode(name, block, p)` call;
+* otherwise the last `show3D(block, p)`.
+
+`show()`, `form()` (which returns its defaults) and `print()` work as in the app. Saved device scripts run quietly: their
+`show3D` calls do not pick the print.
+
+Replies:
+
+| status | when | body |
+| --- | --- | --- |
+| 200 | compiled | `{id, name, ok: true, ms, via, cursor: "cutter-cb"\|"generator", devScripts, mem, log, started, status}` |
+| 400 | the script failed | `{ok: false, error: {phase: "syntax"\|"runtime"\|"library"\|"result"\|"request", name, message, line?, script?}, log}` (`library` = a saved script failed; `script` names it) |
+| 409 | busy | a stream is running (GET /stop first) or another job is compiling |
+| 411 / 413 / 415 | bad request | no content-length / over `maxJob` + 4 KB / not JSON |
+| 503 | low memory | system heap below `jobMinFree` |
+
+The last result (without log) stays in `/status` as `job.last`. `job.loaded` is what `/start` streams and `job.streaming` is
+what is on the wire. A failed job leaves the built-in duck loaded. The duck is released while a job compiles and rebuilt
+when it is needed again.
+
+```
+GET    /scripts                {ok, scripts: [{name, size}], bytes, total, used, maxScript}   (total / used: LittleFS bytes)
+GET    /scripts/<name>.js      the text (text/javascript)
+PUT    /scripts/<name>.js      body = the text (content-length required, <= 32 KB); streamed to <file>.tmp, then renamed over the old one
+DELETE /scripts/<name>.js
+```
+
+* **Names:** segments of `A-Z a-z 0-9 space - _ .`, `/` between segments, no `..`, 64 characters at most. `lib/duck.js` is
+  stored as the file `lib%2Fduck.js`.
+* **While a stream runs:** PUT and DELETE return 409 (a flash write stalls the cache). GET works.
+* **When full:** 507.
+
+**CORS.** Same-origin use from `http://10.0.0.39/app/` needs no CORS. For an offline copy on `http://localhost:8000`
+(Pythonista `http.server`):
+* `Origin: http://localhost:*` or `http://127.0.0.1:*`, plus the `corsOrigins` config, gets `access-control-allow-origin: <origin>`
+  and `vary: origin`.
+* `OPTIONS` answers 204 with `allow-methods GET, POST, PUT, DELETE, OPTIONS`, `allow-headers content-type`,
+  `allow-private-network true` (Chrome's private-network preflight) and `max-age 600`.
+* Any other origin gets 403 for OPTIONS and for every non-GET.
+* An https page (GitHub Pages) cannot call `http://10.0.0.39` at all: browsers block it as mixed content.
+* The old `GET /start` and `/stop` can still be triggered by any page on the LAN, as before v92.
+
+### Flash layout (`partitions.csv`)
+
+```
+nvs      data nvs     0x9000    24K
+phy_init data phy     0xf000     4K
+factory  app  factory 0x10000  3648K    (was 0x3E0000 with the 64 KB default storage)
+storage  data spiffs  0x3A0000  384K    LittleFS ($(MODULES)/files/file/manifest_littlefs.json, root "/")
+```
+
+* LittleFS gives each file its own 4 KB block. 384 KB holds roughly 80 scripts; the default 64 KB would have held ~13.
+* The first boot after flashing the new table formats `storage`: the mount fails and the module formats it. Nothing else is
+  lost; the factory app is rewritten by the deploy.
+
+### Pi: build, flash, test
+
+```sh
+cd ~/Grok/cutter-es6/esp32-stream
+/usr/bin/python3 tools/build-app.py                 # the /app bundle (before export.sh: the IDF python has no bs4)
+export MODDABLE=~/Projects/moddable PATH=~/Projects/moddable/build/bin/lin/release:$PATH IDF_PATH=~/esp32/esp-idf-v6.1
+source $IDF_PATH/export.sh
+export UPLOAD_PORT=/dev/esp32-console
+read -rs WIFI_PW                                    # never in the repo
+mcconfig -i -m -p esp32/nodemcu -t build  ssid="YourSSID" password="$WIFI_PW"   # check: "Smallest app partition is 0x390000 bytes"
+mcconfig -i -m -p esp32/nodemcu -t deploy ssid="YourSSID" password="$WIFI_PW"   # writes the new partition table too
+# console as in "Pi commands" (pi/esp32log.py); wait for "scripts: 0 in /" and "wifi: open http://10.0.0.39/"
+# other tab: store + compile only (nothing is printed); prints the device's mem numbers for each job
+sh pi/job-smoke.sh 10.0.0.39
+# full print of the duck through a saved library script: printer_sim first, then
+python3 pi/printer_sim.py --port /dev/gcode-uart --buffer 4 --speed 20000 --idle 30 &
+sh pi/job-smoke.sh 10.0.0.39 --print                # fnv must equal the board's built-in duck fnv
+```
+
+By hand:
+
+```sh
+curl -X PUT --data-binary @myparts.js http://10.0.0.39/scripts/myparts.js
+curl -H content-type:application/json -d '{"script":"stream(await load(\"myparts/cutter\"), printer({temp: 205}))","start":false}' http://10.0.0.39/job
+```
+
+### Tests (host)
+
+* `node host/test-job.js`
+  * the store: names, streaming upload, replace, abort / incomplete, limits, full.
+  * the runner: the spine example becomes the duck, V8 6b7c6f19; printer settings; the device library (store / load), whose
+    show3D is ignored; errors (syntax, runtime line, library with its line, nothing printed, bad requests).
+  * `job-cursor`, and `http-body` (CORS, body route: chunks, 411 / 413, async, errors).
+* `MODDABLE=… sh host/test-job-http.sh` uses the real Moddable HTTP server of the Linux host build, with the scripts in a
+  temp directory. It checks:
+  * PUT / GET / list / replace / bad name / 413 / 404, and 415 / syntax / runtime / nothing-printed jobs;
+  * compile only, CORS preflight and 403;
+  * a paced stream of the duck loaded from the saved `duck.js`, with 409 for job / PUT / DELETE while streaming;
+  * the device checksum 9bf68209 and 35,089 lines, then DELETE and a job that now fails.
+* The existing tests all pass unchanged: `run-host.sh free|paced` (9bf68209), `test-app-http.sh`, `test-app-route.js`, and
+  the other `host/test-*.js`. `es6-cb/bench-compare.js` gives 6b7c6f19 under Node and 9bf68209 under xst.
 ###  v83: free mode with driver=idf, "output full", and a tio disconnect
 
 `/start?mode=free&driver=idf` used to throw `Exception Error: output full` once the 1024-byte IDF
