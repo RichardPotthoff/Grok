@@ -89,10 +89,51 @@ int main(int argc, char* argv[])
 	return error;
 }
 
+/* Host stand-in for the flash resources of the ESP32 build (mcrez): `Resource` names are files in the directory
+   named by ESP32_STREAM_appdata (host/run-host.sh sets it to appdata/); each is read once and kept (never freed). */
+#define HOST_RES_MAX 8
+static struct { char name[64]; void *data; size_t size; } gRes[HOST_RES_MAX];
+static int gResCount = 0;
+
 const void *mcGetResource(xsMachine* the, char* path, size_t* size)
 {
+	const char *dir = getenv("ESP32_STREAM_appdata");
+	int i;
 	if (size) *size = 0;
-	return NULL;
+	if (!dir || !path || strchr(path, '/') || (strlen(path) >= sizeof(gRes[0].name)))
+		return NULL;
+	for (i = 0; i < gResCount; i++)
+		if (!strcmp(gRes[i].name, path)) {
+			if (size) *size = gRes[i].size;
+			return gRes[i].data;
+		}
+	if (gResCount == HOST_RES_MAX)
+		return NULL;
+	{
+		char full[512];
+		FILE *f;
+		long n;
+		void *data;
+		snprintf(full, sizeof(full), "%s/%s", dir, path);
+		f = fopen(full, "rb");
+		if (!f) return NULL;
+		fseek(f, 0, SEEK_END);
+		n = ftell(f);
+		fseek(f, 0, SEEK_SET);
+		data = malloc(n > 0 ? n : 1);
+		if (!data || (n < 0) || (fread(data, 1, n, f) != (size_t)n)) {
+			fclose(f);
+			free(data);
+			return NULL;
+		}
+		fclose(f);
+		strcpy(gRes[gResCount].name, path);
+		gRes[gResCount].data = data;
+		gRes[gResCount].size = (size_t)n;
+		gResCount++;
+		if (size) *size = (size_t)n;
+		return data;
+	}
 }
 
 const char *mcGetResourceName(xsMachine* the, int i)

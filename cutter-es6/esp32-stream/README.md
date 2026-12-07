@@ -45,6 +45,8 @@ comment line. Comment stripping is not implemented yet (it changes the bytes; ch
 | --- | --- |
 | `main.js` | boot sequence, Wi-Fi, HTTP (`/start`, `/uarttest`, `/status`, `/stop`), stream control, status, heartbeat |
 | `wifi-session.js` | connect / retry / scan state machine (injectable `WiFi` + `Timer`, tested by `host/test-wifi-session.js`) |
+| `app-route.js` | v91: `/app/`, `/app`, `/app/download`: the single-file Drawing app from flash, chunked, gzip, refused while a stream runs (injectable `Resource`, tested by `host/test-app-route.js`) |
+| `tools/build-app.py` | v91: builds the single-file app (`es6_iife_drawing_anyui.py` + inlined CSS/icons), gzips it, writes `appdata/` (git-ignored) that `manifest.json` `data` embeds as flash resources |
 | `gc-delta.js` | accumulate the `-i` GC counter, which the instruments dump resets every second |
 | `wifi-local.js` | optional local credentials stub (`export default null`); see "Passwords and special characters" |
 | `serial-io.js` | ECMA-419 `embedded:io/serial` (UART2, GPIO16 RX / GPIO17 TX; `port`, `driver`, `route` options) for `es6-cb/uart-stream.js`; zero-copy cell writes; only `"output full"` is swallowed; receive is also polled every 5 ms |
@@ -53,7 +55,7 @@ comment line. Comment stripping is not implemented yet (it changes the bytes; ch
 | `pi/rxsend.py` | on the Pi: sends the known pattern that `/rxtest` checks |
 | `uartdiag.js`, `uartdiag-native.c` | ESP32 only: UART / GPIO-matrix register reads, internal loopback bit, edge counter, forced GPIO-matrix routing, and the ESP-IDF uart driver as an alternative transport; `host/uartdiag-stub.js` on the Linux host |
 | `manifest.json` | ESP32 + `x-cli-lin`; config defaults; heap sizes (see below) |
-| `exit-device.js`, `host/` | host build: `host.c` (glib main loop), `exit-lin.js`, `config-lin.js` (config from `ESP32_STREAM_*` env), `run-host.sh`, `test-wifi-session.js`, `test-uart-kick.js`, `test-diag.js` |
+| `exit-device.js`, `host/` | host build: `host.c` (glib main loop), `exit-lin.js`, `config-lin.js` (config from `ESP32_STREAM_*` env), `run-host.sh`, `test-wifi-session.js`, `test-uart-kick.js`, `test-diag.js`, `test-app-route.js`, `test-app-http.sh` (real HTTP server of the host build; `host.c` maps `Resource` names to files in `appdata/` via `ESP32_STREAM_appdata`) |
 | `pi/printer_sim.py` | printer simulator for the other end of UART2 (Raspberry Pi) |
 | `pi/esp32log.py` | console logger: RTS reset, timestamps, repeated lines collapsed, stops at `stream done` |
 | `../es6-cb/cutter-cursor.js` | the arc rows as a pull cursor (explicit state machine, no generator) |
@@ -169,6 +171,8 @@ Workarounds if the password contains `$(…)`:
    or the manifest edit.
 
 ## Pi commands
+
+(v91: run `/usr/bin/python3 tools/build-app.py` once before `mcconfig` — see "v91: the Drawing app served from the ESP32" — or `/app` answers 503 "app not built".)
 
 Build, then flash (or one command without `-t` that builds, flashes, and opens the serial monitor).
 `-t deploy` alone needs a firmware that is already built; that is why a bare deploy fails with
@@ -750,6 +754,128 @@ wifi: IP address 10.0.0.39  (attempt 2, connect ~6500 ms)
 ```
 
 `mcconfig … wifiRetryMs=50` if you want a short first-retry delay instead of 0.
+
+## v91: the Drawing app served from the ESP32 (`/app/`)
+
+**Idea (Richard, pt148u).** The single-file IIFE page (`es6_iife_drawing_anyui.py`) runs without the PWA: from the iPad's local
+files (Files app / Textastic / a local `http.server`) or straight from the ESP32. The ESP32 holds one copy in flash and can hand
+it out (**Download app**), so the app works offline on the iPad; scripts move by Upload/Download (zip) and by the clipboard.
+v91 is step 1 (the app). Step 2 (scripts stored on the ESP32) is only planned, see the end of this section.
+
+### Build and flash (Pi)
+
+```sh
+cd ~/path/to/Grok/cutter-es6
+sudo apt install python3-bs4                    # once (the bundler uses bs4; or: pip install beautifulsoup4)
+/usr/bin/python3 esp32-stream/tools/build-app.py   # -> esp32-stream/appdata/cutter-app.{gz,raw,meta}   (run again after any app change)
+#   run it BEFORE `source $IDF_PATH/export.sh` or with /usr/bin/python3: the IDF python has no bs4
+cd esp32-stream
+# then exactly the build / deploy commands of "Pi commands" above (mcconfig -i -m -p esp32/nodemcu -t build|deploy ssid=… password="$WIFI_PW")
+```
+
+`build-app.py` converts `drawing_anyui.html` + its modules to one page, inlines `drawing_anyui.css`, embeds `favicon.svg` and
+`icon-180.png` as `data:` URLs (the manifest link is dropped), and prefixes a head script that sets `window.CUTTER_APP_DOWNLOAD`
+**only** when the page is served over http(s) from a path starting with `/app` (so the **Download app** button never shows on
+`file://`, a local web server or GitHub Pages). The output is reproducible (PYTHONHASHSEED is pinned). Without `appdata/` the
+firmware still builds (mcconfig warns "no data match") and `/app` answers 503 "app not built".
+
+### URLs (iPad, same Wi-Fi; the board is usually 10.0.0.39)
+
+| URL | |
+| --- | --- |
+| `http://10.0.0.39/app/` (also `/app`) | the app (gzip when the browser accepts it; 304 on a repeat visit via the etag) |
+| `http://10.0.0.39/app/download` | the same page uncompressed with `content-disposition: attachment; filename="cutter-drawing.html"` |
+| `http://10.0.0.39/app/download?gz=1` | the same bytes gzip-encoded (for testing what your browser saves) |
+| `http://10.0.0.39/` | status page, now with a link to `/app/` |
+
+In the app: open the Files rail button, **Download app** (only on `/app*` over http) saves `cutter-drawing.html`; **Paste** makes a new script
+from the clipboard text; Copy (script / log) works without a secure context.
+
+### How it is served
+
+* The three files are flash resources (manifest `data`), looked up with `Resource`; a response body is a `Uint8Array` **view** of the
+  resource written in `onWritable(count)` pieces, never copied to the heap. Only the socket buffers are used per transfer.
+* Headers: `content-type: text/html; charset=utf-8`, `content-length`, `content-encoding: gzip` (page), `vary: accept-encoding`,
+  `etag` (`"<sha256[:16]>"`, `-gz` suffix for the gzip variant), `cache-control: no-cache` (revalidate, 304) for the page and `no-store`
+  for the download, `x-content-type-options: nosniff`.
+* **While a G-code stream runs `/app*` is refused** (503, `retry-after: 30`, text says to try again after `/stop`). Reason: the printer feeds
+  on the paced "ok" handshake and the 10 ms heartbeat, a page transfer is 71 KB (gzip) / 243 KB (download) of TCP plus extra sockets on a
+  board with ~70 KB free heap, and the app is not needed during a print. `/status`, `/stop` and the rest of the status page are unaffected.
+  At most 2 app transfers run at once (the third gets 503, `retry-after: 5`; slots of vanished clients expire after 60 s).
+* `/app/download` serves the **uncompressed** copy on purpose: it is the same file on every browser and needs no `content-encoding`
+  support on the save path. The flash cost of keeping both copies is 243 KB.
+
+### Sizes and flash (measured, `mcconfig -p esp32/nodemcu` with IDF 6.1, instruments on)
+
+| | bytes |
+| --- | --- |
+| bundle, raw | 242,952 (237.3 KiB) |
+| bundle, gzip -9 | 71,144 (69.5 KiB), 29 % |
+| resources in flash (gz + raw + meta) | 314,152 |
+| firmware `xs_esp32.bin` | 1,726,480 (0x1a5810) |
+| app partition (`factory`) | 4,128,768 (0x3f0000) |
+| free in the app partition | 2,402,288 (58 %) |
+
+Partition table (stock `esp32/nodemcu`, 4 MB): `nvs` 0x9000 +0x6000, `phy_init` 0xf000 +0x1000, `factory` 0x10000 +0x3f0000. The values
+change slightly with every code change; the build prints "xs_esp32.bin binary size … free".
+
+### Clipboard and secure contexts
+
+`http://10.0.0.39/app/` is **not** a secure context: no `navigator.clipboard`, no service worker. The app now works there:
+
+* `es6/clipboard.js`: `copyText` uses `navigator.clipboard.writeText` when `isSecureContext`, else (or when it rejects) a hidden
+  `<textarea>` + `document.execCommand("copy")` (needs the button tap as the user gesture; iOS needs `setSelectionRange`, done).
+  `pasteText` uses `navigator.clipboard.readText` when available, else a visible dialog with a `<textarea>` (long-press, Paste, OK).
+* The service worker registration is skipped unless `window.isSecureContext` and is wrapped in try/catch; GitHub Pages (https) and the
+  PWA are unchanged (`sw.js` precaches `es6/clipboard.js`, VERSION `cutter-offline-v91-20261207`).
+* The other clipboard users (`cutter_anyui_main.js`, `widget-upgrader.js`, `drawing.html`, `index_anyui.html`) are not part of the Drawing
+  bundle and are unchanged.
+
+### Two bugs found in the bundler (fixed)
+
+`es6_iife_drawing_anyui.py` produced a page that did not even parse: (1) its comment stripper cut the line at `/^Examples\//` in
+`saveExampleCopy` (regex literal ending in `\/` followed by `/`: now `/^Examples\x2f/`); (2) `import { isTrashPath, … }` was rewritten
+to `isTr:hPath` (the regex `(\w+)\s*as\s*(\w+)` matched the letters "as" inside identifiers; `export { … }` lists had the same
+`split('as')`): now the keyword `as` only. `host/test-app-route.js` parses every inline script and checks that each imported name is
+exported by the module it comes from (151 names).
+
+### iOS Safari notes (not testable on the box; please try)
+
+* Page: gzip with `content-encoding` is standard and Safari decodes it. If it ever shows raw gzip bytes, open `/app/download` instead.
+* Download: Safari offers "Download" for an `attachment`; the file lands in Files > Downloads as `cutter-drawing.html`. If Safari saved a
+  `.gz` for `?gz=1` that would be a browser bug; that is why `/app/download` is the raw copy.
+* A downloaded `cutter-drawing.html` tapped in the Files app opens a preview that may not run the script; open it in a browser instead
+  (Textastic's preview, or Pythonista's `python3 -m http.server` and `http://localhost:8000/cutter-drawing.html`). `localStorage` there is separate from the
+  `http://10.0.0.39` origin: scripts do not carry over; use Download (zip) / Upload, or Copy / **Paste**.
+* `navigator.share` (Download scripts as a share sheet) is also secure-context only; on `http://` the Download button falls back to a normal
+  blob download (`scripts.zip`).
+* Safari keeps `http://` pages' storage only until ITP's 7-day rule evicts it for sites you did not use: export scripts you care about.
+
+### Tests
+
+`node host/test-app-route.js` (Node: route headers, every window size 1..∞ with complete bytes, 304, gzip-only / raw-only builds, 503 policy,
+2-transfer cap and stale slots, "not built"; **the bundle builds**, is self-contained and reproducible, the gz resource round-trips to the raw
+page and all inline scripts parse; clipboard fallback and paste dialog with a fake DOM). `MODDABLE=… sh host/test-app-http.sh`: the Linux host
+build's real Moddable HTTP server serves the real resources: `curl` compares every byte of `/app/`, `/app`, `/app/download`, `?gz=1`,
+checks headers, 304, two parallel downloads, then `/start`, 503 while streaming, `/stop`, 200 again. The 9bf68209 (host XS) and 6b7c6f19
+(Node) checksums are unchanged.
+
+### Step 2 (planned, not built): scripts stored on the ESP32
+
+* **Partitions.** The stock table has no data partition besides `nvs` (24 KB, key/value: `Preference`) and `phy_init`. Moddable creates a
+  file partition itself: with `"defines": {"file": {"partition": "#storage"}}` (set by `$(MODULES)/files/file/manifest.json` on esp32) and
+  no `storage` line in the CSV, `mcmanifest.js` carves `storage, data, spiffs` of **0x10000 (64 KB)** out of `factory` (0x90000 with
+  `file.fat32`). That leaves a 0x3e0000 app partition (3.88 MB, firmware 1.65 MB). The size is fixed in `mcmanifest.js` unless
+  `PARTITIONS_FILE` points at an own CSV; a 64 KB SPIFFS holds dozens of 2–5 kB scripts (SPIFFS has a per-file overhead of a few hundred bytes to one page).
+* **Filesystems.** `modules/files/file/esp32/modFile.c` (the `file` module, root `/mod/`) mounts SPIFFS (`esp_vfs_spiffs`) by default, FAT with
+  wear levelling with `file.fat32`; `modules/files/file/manifest_littlefs.json` (used on nrf52 / pico, and it has an esp32 branch: partition
+  `#storage`, dependency `esp_partition`) gives LittleFS (`modLittlefs.c`, `lfs.c` in the SDK) with power-loss safety, which is the better
+  fit for "write a script, never corrupt the others". Needs the `"include"` of the right manifest; costs some tens of KB of flash code and a few KB of heap (not measured).
+* **Flash while streaming.** A flash erase/write disables the flash cache for its duration (typically tens of ms for a 4 KB sector; not measured here), which can stall the stream and Wi-Fi: refuse writes while a stream runs,
+  same policy as `/app`. Reads are fine.
+* **Plan.** `GET /scripts` (list), `GET /scripts/<name>.js`, `PUT /scripts/<name>.js` (small, buffered, <= 16 KB), `DELETE`; the app gets a
+  "Device" folder in the file tree that talks to these routes when served from `/app/`. `HTTPServer` in this SDK reads request bodies in
+  `onReadable` pieces, so PUT needs the same chunked pattern as the response side.
 ###  v83: free mode with driver=idf, "output full", and a tio disconnect
 
 `/start?mode=free&driver=idf` used to throw `Exception Error: output full` once the 1024-byte IDF

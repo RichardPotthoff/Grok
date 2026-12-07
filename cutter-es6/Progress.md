@@ -1,6 +1,6 @@
 # Drawing REPL — progress
 
-Handoff for the next chat. Last updated 2026-12-06.
+Handoff for the next chat. Last updated 2026-12-07.
 
 **Goal:** arc-only turtle. Primitive is the circular arc. Live geometry is `[[s, Δθ], …]` plus a start pose. The document is a tree of **blocks** (stream operators); flatten only to draw, hit-test, or export. 3D-printing extrusion paths are the goal.
 
@@ -55,6 +55,13 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Examples is a read-only folder: opening an example uses the JS string constant and is not copied into localStorage. Stored `Examples/...` copies that still match the built-in text are dropped on load; edited copies are moved to `trash/Examples/...`. Edits can be kept with **Save copy** under a user path.
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
+
+## The Drawing app served from the ESP32 (v91)
+
+- `esp32-stream` serves the single-file IIFE page from flash at `http://<board>/app/` (gzip; 243 KB raw / 71 KB gzip), `/app/download` = raw copy with `content-disposition: attachment; filename="cutter-drawing.html"`. Built before mcconfig by `python3 esp32-stream/tools/build-app.py` (git-ignored `esp32-stream/appdata/`, manifest `data` resources, zero-copy chunked). Refused (503) while a G-code stream runs. Details, sizes, flash headroom, iOS notes and the Step 2 storage plan: `esp32-stream/README.md` "v91".
+- App: **Download app** button (only when served at `/app*` over http(s); hidden on file:// / local server / GitHub Pages), **Paste** (new script from the clipboard), `es6/clipboard.js` (`navigator.clipboard` when secure, else textarea + `execCommand("copy")`; paste dialog), service worker registered only in a secure context.
+- Bundler fixes (`es6_iife_drawing_anyui.py`): the regex literal `/^Examples\//` broke the comment stripper, and `as` inside identifiers (`isTrashPath`, `pasteText`) was rewritten as an import alias; the old bundle did not parse. Tests parse the bundle and check every imported name.
+- SW `cutter-offline-v91-20261207` (precaches `es6/clipboard.js`).
 
 ## First AUTH_FAIL retries immediately (v90)
 

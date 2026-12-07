@@ -39,6 +39,8 @@ import { makeDiag } from "diag-tests";
 import { startWiFi } from "wifi-session";
 import WifiDiag from "wifidiag";
 import { newGcState, accumulateGc } from "gc-delta";
+import Resource from "Resource";
+import { makeAppRoute } from "app-route";
 import wifiLocal from "wifi-local";
 
 const log = (s) => trace(s + "\n");
@@ -340,7 +342,7 @@ const diag = makeDiag({
 // ---- HTTP ----
 const PAGE = `<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>esp32-stream</title>
 <style>body{font:15px -apple-system,sans-serif;margin:1em}pre{background:#eee;padding:.6em;white-space:pre-wrap}button{font-size:1em;margin:.2em}fieldset{margin:.4em 0;padding:.2em .5em}</style>
-<h3>esp32-stream</h3><div><button onclick="go('/start?mode=paced')">start paced</button><button onclick="go('/start?mode=free')">start free</button><button onclick="go('/uarttest')">uart test</button><button onclick="go('/stop')">stop</button>
+<h3>esp32-stream</h3><p><a href="/app/">Drawing app</a> (refused while a stream runs)</p><div><button onclick="go('/start?mode=paced')">start paced</button><button onclick="go('/start?mode=free')">start free</button><button onclick="go('/uarttest')">uart test</button><button onclick="go('/stop')">stop</button>
 <select id=b><option>115200<option>230400<option>460800<option>921600<option>9600</select>
 uart<select id=p><option>2<option>1</select><select id=d><option>idf<option>moddablefix<option>moddable</select><select id=r><option>iomux<option>matrix</select>
 <label><input type=checkbox id=c>uartclk</label> <label><input type=checkbox id=t>txoe=0 (skip pad enable)</label></div>
@@ -376,6 +378,11 @@ function route(contentType, text) {
 }
 const json = (o) => route("application/json", JSON.stringify(o));
 function query(q) { const o = {}; for (const kv of (q || "").split("&")) { const i = kv.indexOf("="); if (i > 0) o[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); } return o; }
+// v91: the Drawing app from flash (tools/build-app.py -> appdata/ -> manifest "data"); refused while a stream runs
+const appRoute = makeAppRoute({
+  Resource, now: ms, log,
+  isBusy: () => (stream && stream.state === RUNNING ? "stream running; /stop first" : null),
+});
 function startHttp() {
   try {
     new HTTPServer({
@@ -398,6 +405,7 @@ function handleRoute(request) {
     if (q.boot !== bootId) return json({ error: "stale or missing boot id: reload the page, or add &boot=" + bootId + " (also in /status)", bootId });
   }
   if (p === "/") return route("text/html", PAGE);
+  if (p === "/app" || p === "/app/" || p === "/app/download") return appRoute.handle(request);
   if (p === "/status") return json(status());
   if (p === "/stop") { if (stream) stream.stop(); stopUartTest(); dumpRx("stop"); diag.stop(); return json(status()); }
   if (p === "/start") {

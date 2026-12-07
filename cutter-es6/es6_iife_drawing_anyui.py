@@ -57,7 +57,9 @@ def basic_css_minifier(css_text):
 
 def add_exports(exportlist,exports):
   for item in exportlist.split(','):
-    name,*alias=item.split('as')
+    if not item.strip(): continue
+    # split on the keyword "as" only (v91): item.split('as') cut identifiers such as hasFoo / isTrashPath
+    name,*alias=re.split(r'\s+as\s+',item.strip(),maxsplit=1)
     alias=alias[0] if alias else name
     exports[alias.strip()]=name.strip()
   return ''
@@ -85,7 +87,7 @@ def convert_es6_to_iife(content, module_filename=None, minify=False):
       imports[module_filename]=module_path
       result=[]
       if import_group:
-        import_group=re.sub(r'(\w+)\s*as\s*(\w+)',r'\1 : \2',import_group.strip()) #replace 'as' with ':'
+        import_group=re.sub(r'\b(\w+)\s+as\s+(\w+)\b',r'\1 : \2',import_group.strip()) #replace the keyword 'as' with ':' (v91: not the letters 'as' inside isTrashPath / pasteText)
         result.append(f'let {import_group.strip()} = modules["{module_filename}"];')
       if module_alias:result.append(f'let {module_alias.strip()} = modules["{module_filename}"];')
       if default_import:result.append(f'let {default_import.strip()} = modules["{module_filename}"].default;')

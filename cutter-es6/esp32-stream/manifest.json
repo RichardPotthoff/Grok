@@ -33,7 +33,8 @@
 			"./rx-drain",
 			"./diag-tests",
 			"./wifi-session",
-			"./gc-delta"
+			"./gc-delta",
+			"./app-route"
 		],
 		"wifi-local": "./wifi-local",
 		"es6/*": [
@@ -69,8 +70,16 @@
 		"wifidiag",
 		"wifi-session",
 		"gc-delta",
+		"app-route",
 		"wifi-local"
 	],
+	"data": {
+		"*": [
+			"./appdata/cutter-app.gz",
+			"./appdata/cutter-app.raw",
+			"./appdata/cutter-app.meta"
+		]
+	},
 	"platforms": {
 		"esp32": {
 			"modules": {

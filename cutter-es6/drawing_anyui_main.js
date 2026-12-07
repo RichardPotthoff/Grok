@@ -27,6 +27,7 @@ import {
 import { LogWidget, ObjectsWidget, ScriptWidget, StageWidget, Preview3dWidget } from "./es6/drawing-ui-cls.js";
 import { RAIL } from "./es6/rail-icons.js";
 import { Zip } from "./es6/ZipEngine.js";
+import { copyText, pasteText } from "./es6/clipboard.js";
 
 const fill = {
   display: "flex",
@@ -104,6 +105,11 @@ const btnLogClear = new Button({ description: "Clear" });
 const btnNew = new Button({ description: "+ Script" });
 const btnZipDown = new Button({ description: "Download" });
 const btnZipUp = new Button({ description: "Upload" });
+const btnPaste = new Button({ description: "Paste" });
+const btnAppDownload = new Button({ description: "Download app" });
+// Set by the bundle's head script only when this page is served over http(s) by the ESP32 at /app/ (v91);
+// "" on file:// and on GitHub Pages, so the button is not shown there.
+const appDownloadUrl = (typeof window !== "undefined" && window.CUTTER_APP_DOWNLOAD) || "";
 const btnClose = new Button({ description: "Close" });
 const btnSpoke = new Button({ description: "Spoke" });
 const btnStar = new Button({ description: "Star6" });
@@ -277,7 +283,7 @@ const fileTree = new Tree({
 const filesHead = new HBox({
   wrap: true,
   gap: "4px",
-  children: [btnNew, btnRename, btnEmptyTrash, btnZipDown, btnZipUp, btnSpoke, btnStar, btnSlice, btnPrint],
+  children: [btnNew, btnPaste, btnRename, btnEmptyTrash, btnZipDown, btnZipUp, btnSpoke, btnStar, btnSlice, btnPrint, ...(appDownloadUrl ? [btnAppDownload] : [])],
   layout: {
     display: "flex",
     flexWrap: "wrap",
@@ -634,7 +640,7 @@ function openLeaveExampleDialog() {
 
 function saveExampleCopy() {
   if (!examplePath) return false;
-  const suggested = examplePath.replace(/^Examples\//, "") || "script";
+  const suggested = examplePath.replace(/^Examples\x2f/, "") /* not \// : the bundler's comment stripper cuts the line there */ || "script";
   const next = prompt("Examples is read-only. Save a copy as:", suggested);
   if (!next) return false;
   const name = next.trim().replace(/^\/+|\/+$/g, "");
@@ -867,12 +873,7 @@ btnHelp.onClick(() => {
 });
 btnLogCopy.onClick(async () => {
   const text = (repl.log || []).join("\n");
-  try {
-    await navigator.clipboard.writeText(text);
-    repl.note("copied log");
-  } catch {
-    repl.note("err clipboard unavailable");
-  }
+  repl.note((await copyText(text)) ? "copied log" : "err clipboard unavailable — select the log text");
   publishLog();
 });
 btnLogClear.onClick(() => {
@@ -883,12 +884,7 @@ btnLogClear.onClick(() => {
 btnCopy.onClick(async () => {
   persist();
   const text = examplePath ? exampleEditor.get("value") || "" : editorText(active);
-  try {
-    await navigator.clipboard.writeText(text);
-    repl.note("copied script");
-  } catch {
-    repl.note("err clipboard unavailable — select the script");
-  }
+  repl.note((await copyText(text)) ? "copied script" : "err clipboard unavailable — select the script");
   publishLog();
 });
 
@@ -1052,6 +1048,37 @@ btnNew.onClick(async () => {
   if (!(await confirmLeaveExample())) return;
   const base = "Script " + (scripts.length + 1);
   addScript(cwd ? cwd + "/" + base : base, "");
+});
+btnPaste.onClick(async () => {
+  const cwd = fileTree.get("cwd") || "";
+  if (isExamplesPath(cwd)) {
+    repl.note("Examples is read-only");
+    publishLog();
+    return;
+  }
+  if (!(await confirmLeaveExample())) return;
+  const text = await pasteText(globalThis, "Paste script");
+  if (text === null || text === undefined) return;
+  if (!text.trim()) {
+    repl.note("nothing to paste");
+    publishLog();
+    return;
+  }
+  const base = "Pasted " + (scripts.length + 1);
+  addScript(cwd ? cwd + "/" + base : base, text);
+  repl.note("pasted script (" + text.length + " chars)");
+  publishLog();
+});
+btnAppDownload.onClick(() => {
+  // Content-Disposition: attachment, so the page stays open and iOS offers to save cutter-drawing.html
+  const a = document.createElement("a");
+  a.href = appDownloadUrl;
+  a.download = "cutter-drawing.html";
+  document.body.append(a);
+  a.click();
+  a.remove();
+  repl.note("downloading app " + appDownloadUrl);
+  publishLog();
 });
 btnZipDown.onClick(() => downloadScripts());
 btnZipUp.onClick(() => uploadScripts());
@@ -1482,6 +1509,11 @@ boot().catch((err) => {
   mount.textContent = err.message || String(err);
 });
 
-if ("serviceWorker" in navigator && location.protocol !== "file:") {
-  navigator.serviceWorker.register("./sw.js").catch(() => {});
+// Service workers need a secure context (https / localhost): on the ESP32's http://10.0.0.x/app/ there is none.
+if ("serviceWorker" in navigator && location.protocol !== "file:" && window.isSecureContext !== false) {
+  try {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  } catch {
+    /* unavailable */
+  }
 }
