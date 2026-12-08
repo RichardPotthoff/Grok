@@ -28,7 +28,8 @@
 		"scriptRoot": "/",
 		"corsOrigins": "",
 		"maxJob": "24576",
-		"jobMinFree": "32768"
+		"jobMinFree": "32768",
+		"bootTests": "0"
 	},
 	"modules": {
 		"*": [
@@ -43,7 +44,8 @@
 			"./job-cursor",
 			"./script-store",
 			"./fs-file",
-			"./http-body"
+			"./http-body",
+			"./file-ring"
 		],
 		"wifi-local": "./wifi-local",
 		"es6/*": [
@@ -91,6 +93,7 @@
 		"script-store",
 		"fs-file",
 		"http-body",
+		"file-ring",
 		"memdiag"
 	],
 	"data": {
@@ -184,6 +187,11 @@
 			"incremental": 512
 		},
 		"stack": 1024,
+		"parser": {
+			"buffer": 2048,
+			"table": 127
+		},
+		"nativeStack": 16384,
 		"keys": {
 			"available": 256,
 			"name": 127,

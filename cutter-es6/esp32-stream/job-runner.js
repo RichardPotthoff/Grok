@@ -27,10 +27,29 @@ function calibrate() {
   return header;
 }
 
-/** {phase: "syntax" | <phase>, name, message, line?}: line is the script line when the engine reports one */
+/**
+ * v94: system heap a runtime compile of `chars` characters needs on the ESP32 (32-bit XS), with ~10 % to spare.
+ * XS parses into an arena of 4 KB chunks (the tree, then the byte-code list) and allocates the finished code while
+ * the arena is still alive; measured with a 32-bit xst (same parser, parser buffer 1024 / table 17 as on the board):
+ *   1270 chars (the duck library)   arena 32768 B + code 2071 B
+ *   2560 chars (the library job)    arena 49152 B + code 3149 B
+ *   2968 chars (the spine example)  arena 61440 B + code 4036 B
+ * i.e. about 12 KB + 19 B per character. Wider code (long expressions, many literals) needs more, so this is an
+ * estimate for a refusal with numbers instead of a failed allocation, not a promise.
+ */
+export const compileNeed = (chars) => 12288 + 19 * chars;
+/** 'out of memory' error of the compile (or of the pre-check): {phase: "memory", name, message, need?, free?} */
+export function memoryError(message, extra) { return { ...extra, phase: "memory", name: "RangeError", message }; }
+// XS: fxParserCode returns NULL when malloc fails for the finished script / code / symbols, and new Function then
+// throws SyntaxError "invalid script" (xsRun.c). Real syntax errors carry a message ("missing expression", ...).
+const isParserOom = (name, message) => name === "SyntaxError" && message === "invalid script";
+
+/** {phase: "syntax" | "memory" | <phase>, name, message, line?}: line is the script line when the engine reports one */
 export function errorInfo(e, phase) {
   const name = (e && e.name) || "Error";
   const message = String(e && e.message !== undefined ? e.message : e);
+  if (e && e.memory) return memoryError(message, e.memory);
+  if (isParserOom(name, message)) return memoryError("out of memory while compiling: the parser could not allocate the finished code (XS \"invalid script\")");
   const out = { phase: name === "SyntaxError" ? "syntax" : phase, name, message };
   const h = calibrate();
   const m = h >= 0 ? FRAME.exec(String(e && e.stack || "")) : null;
@@ -38,7 +57,12 @@ export function errorInfo(e, phase) {
   return out;
 }
 
-export function makeJobRunner({ DrawingRepl, printerDefaults, store = null, log = () => {}, now = Date.now, maxScript = 24576 }) {
+/**
+ * memCheck(chars, what) (v94, optional): called before each compile (the job, then every library script it loads);
+ * returns null, or {message, need, free, ...} to refuse that compile with a phase "memory" error.
+ */
+export function makeJobRunner({ DrawingRepl, printerDefaults, store = null, log = () => {}, now = Date.now, maxScript = 24576, memCheck = null }) {
+  const refuse = (m) => { const e = new RangeError(m.message); e.memory = m; return e; };
   class DeviceRepl extends DrawingRepl {
     constructor(base) {
       super();
@@ -76,10 +100,16 @@ export function makeJobRunner({ DrawingRepl, printerDefaults, store = null, log 
       repl.ranDevice.add(best);
       const text = store.read(best);
       log(`job: load("${key}") runs device script ${best} (${text.length} B)`);
+      const m = memCheck && memCheck(text.length, "device script " + best);
+      if (m) throw refuse(m);
       try {
         await repl.run(text, { scriptId: "device:" + best, scriptName: best, quiet: true });
       } catch (e) {
         const info = errorInfo(e, "runtime");
+        if (info.phase === "memory") {   // stays a memory error (not "library"): the script itself is fine
+          const { phase, name, message, ...rest } = info;
+          throw refuse({ ...rest, message: message + ` (device script "${best}")`, script: best });
+        }
         const err = new Error(`in device script "${best}"${info.line ? " line " + info.line : ""}: ${info.message}`);
         err.name = info.name;
         err.deviceScript = best;
@@ -100,12 +130,14 @@ export function makeJobRunner({ DrawingRepl, printerDefaults, store = null, log 
     if (typeof script !== "string" || !script.trim()) return { ok: false, error: { phase: "request", message: "job.script (string) is required" }, log: [], ms: 0 };
     if (script.length > maxScript) return { ok: false, error: { phase: "request", message: "job.script too large: " + script.length + " > " + maxScript }, log: [], ms: 0 };
     if (job.printer !== undefined && (job.printer === null || typeof job.printer !== "object")) return { ok: false, error: { phase: "request", message: "job.printer must be an object" }, log: [], ms: 0 };
+    const m = memCheck && memCheck(script.length, "job");
+    if (m) return { ok: false, error: memoryError(m.message, m), log: [], ms: now() - t0 };
     const repl = new DeviceRepl(job.printer);
     repl._import = importer(repl);
     try {
       await repl.run(script, { scriptId: "job", scriptName: "", quiet: false });
     } catch (e) {
-      const error = e && e.deviceScript ? { phase: "library", name: e.name, message: e.message, script: e.deviceScript } : errorInfo(e, "runtime");
+      const error = e && e.deviceScript && !e.memory ? { phase: "library", name: e.name, message: e.message, script: e.deviceScript } : errorInfo(e, "runtime");
       return { ok: false, error, log: repl.log.slice(-20), ms: now() - t0 };
     }
     const pick = repl.queued || repl.preview;

@@ -56,6 +56,14 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## Compile fits the ESP32; Send G-code (v94)
+
+- Root cause of "invalid script" on the board: the XS parser arena (spine example 61,440 B for 2,968 chars; the byte code `malloc` happens while the arena is alive) against 62.8 KB free; XS heaps never shrink and the boot built a duck (+33 KB). Details and numbers: `esp32-stream/README.md` "v94".
+- Board: `bootTests` off, `nativeStack` 16 KB, memory pre-check (503 `phase: memory` with numbers; "invalid script" is mapped to it), restart-to-fresh-heap (202 + `pending-job.json`), `PUT/POST/GET/DELETE /gcode/<name>.gcode` (G-code in LittleFS, streamed by `file-ring.js`, progress in `/status`), `partitions.csv` app 2.25 MB / storage 1.69 MB (re-formats storage).
+- App: **Send G-code** (runs the script, uploads the G-code, streams from flash), `stream()` in the app, a memory error suggests it, a 202 is followed to the result; heap row shows XS heaps and stack.
+- Tests: `test-job.js` 11, `test-file-ring.js` 5, `test-device-client.js` 8, `test-gcode-http.sh`, `test-job-http.sh`, `test-app-browser.sh` (Send G-code), v93 tests unchanged.
+- SW `cutter-offline-v94-20261208`.
+
 ## Device folder, Send job, Printer panel in the app (v93)
 
 - `es6/device-client.js` (no DOM): board address (`/app/` origin, or set in the panel; localStorage `cutter.device`), `/scripts` + `/job` + `/status` client with unreachable / timeout / HTTP / mixed-content errors, browser syntax pre-check (line on Safari / Firefox), status rows, Device folder nodes.

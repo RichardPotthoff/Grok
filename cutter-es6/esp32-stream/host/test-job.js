@@ -13,7 +13,7 @@ import { printerDefaults } from "../../es6/gcode.js";
 import { cutterCbState } from "../../es6-cb/cutter-cb.js";
 import { cutterCursor, cursorReset, cursorNext } from "../../es6-cb/cutter-cursor.js";
 import { gcodeRing, DONE } from "../../es6-cb/gcode-ring.js";
-import { makeJobRunner, errorInfo } from "../job-runner.js";
+import { makeJobRunner, errorInfo, compileNeed, memoryError } from "../job-runner.js";
 import { jobCursor } from "../job-cursor.js";
 import { makeScriptStore, scriptName, fileOf, nameOf } from "../script-store.js";
 import { corsAllowed, cors, bodyRoute } from "../http-body.js";
@@ -172,5 +172,50 @@ await t("http-body: body route (chunks, 411 / 413, async result, errors)", async
   const e = new Error("busy"); e.status = 409;
   assert.deepEqual(await fake({ "content-length": "2" }, "{}", { maxBytes: 9, begin() { throw e; } }), { status: 409, body: { ok: false, error: "busy" } });
   assert.equal((await fake({ "content-length": "2" }, "{}", { maxBytes: 9, begin: () => ({ chunk() {}, end: () => Promise.reject(e) }) })).status, 409);
+});
+await t("v94 memory: compileNeed, 'invalid script' is out of memory, pre-check refusals (job and library)", async () => {
+  // the 32-bit xst measurements behind the estimate (arena + code) stay below it
+  for (const [chars, used] of [[1270, 32768 + 2071], [2560, 49152 + 3149], [2968, 61440 + 4036]]) {
+    assert.ok(compileNeed(chars) >= used, chars + " chars");
+    assert.ok(compileNeed(chars) < used * 1.3, chars + " chars: not wildly over");
+  }
+  const oom = new SyntaxError("invalid script");
+  assert.equal(errorInfo(oom, "runtime").phase, "memory");
+  assert.match(errorInfo(oom, "runtime").message, /out of memory while compiling/);
+  assert.equal(errorInfo(new SyntaxError("missing expression"), "runtime").phase, "syntax");
+  assert.deepEqual(memoryError("m", { need: 1, message: "x", phase: "y" }), { need: 1, phase: "memory", name: "RangeError", message: "m" });
+  const fs = memFs(1 << 20), st = makeScriptStore(fs);
+  const { lib, job } = splitDuck();
+  put(st, "duck", lib);
+  const seen = [];
+  const check = (refuse) => (chars, what) => { seen.push(what + ":" + chars); return refuse.test(what) ? { message: "no room for " + what, need: compileNeed(chars), free: 1000 } : null; };
+  let r = await makeJobRunner({ DrawingRepl, printerDefaults, store: st, memCheck: check(/^job/) }).run({ script: job });
+  assert.equal(r.ok, false);
+  assert.equal(r.error.phase, "memory");
+  assert.equal(r.error.message, "no room for job");
+  assert.equal(r.error.free, 1000);
+  seen.length = 0;
+  r = await makeJobRunner({ DrawingRepl, printerDefaults, store: st, memCheck: check(/^device/) }).run({ script: job });
+  assert.equal(r.ok, false);
+  assert.equal(r.error.phase, "memory", JSON.stringify(r.error));
+  assert.equal(r.error.message, "no room for device script duck");
+  assert.deepEqual(seen, ["job:" + job.length, "device script duck:" + lib.length]);
+  r = await makeJobRunner({ DrawingRepl, printerDefaults, store: st, memCheck: check(/^$/) }).run({ script: job });
+  assert.equal(r.ok, true);
+});
+await t("v94 G-code store: .gcode names beside .js scripts, single file, sizes", () => {
+  const fs = memFs(1 << 22), scripts = makeScriptStore(fs), g = makeScriptStore(fs, { ext: ".gcode", maxScript: 3 << 20, single: true });
+  put(scripts, "duck", "x");
+  put(g, "a.gcode", "G1 X1\n");
+  assert.deepEqual(g.list(), [{ name: "a", size: 6 }]);
+  assert.deepEqual(scripts.list(), [{ name: "duck", size: 1 }]);
+  assert.equal(g.file("a.gcode"), "a.gcode");
+  assert.equal(g.name("dir/b.GCODE"), "dir/b");
+  put(g, "b", "G1 X2\n");                         // single: the other file goes
+  assert.deepEqual(g.list(), [{ name: "b", size: 6 }]);
+  assert.deepEqual(scripts.list(), [{ name: "duck", size: 1 }]);
+  assert.throws(() => g.begin("c", 4 << 20), /file too large/);
+  assert.equal(nameOf("a.gcode"), null);            // the script store does not see G-code
+  assert.equal(nameOf("a.js", ".gcode"), null);
 });
 console.log(`job: all ${n} tests passed`);

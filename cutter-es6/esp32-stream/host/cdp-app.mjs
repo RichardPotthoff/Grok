@@ -94,6 +94,19 @@ t = await txt();
 ok("panel: printing / running / progress", /state\s+(running|done)/.test(t) && /progress/.test(t), t.slice(0, 900));
 for (let i = 0; i < 60 && !/state\s+done/.test(t); i++) { await sleep(1000); t = await txt(); }
 ok("panel: done with checksum 9bf68209", /state\s+done/.test(t) && /checksum\s+9bf68209/.test(t), t.slice(0, 900));
+// v94 Send G-code: the app runs the script, makes the G-code and uploads it into the board's flash; it streams from there
+ok("Send G-code", await click("Send G-code"));
+await sleep(500);
+ok("G-code form shown", /Nozzle °C/.test(await txt()));
+await ev(`(() => { const f = [...document.querySelectorAll('form')].pop(); const i = [...f.querySelectorAll('input')]; i[4].value = 'paced'; f.querySelector('button[type=submit]').click(); return true; })()`);
+for (let i = 0; i < 60 && !/\.gcode in flash|err device G-code|err G-code/.test(L = await logText()); i++) await sleep(1000);
+ok("G-code uploaded to flash and printing", /device: .+\.gcode in flash \(\d+ lines, \d+ KB in [\d.]+ s(; flash \d+ of \d+ KB used)?\), printing paced/.test(L), L.slice(-600));
+t = await txt();
+for (let i = 0; i < 90 && !/state\s+done/.test(t); i++) { await sleep(1000); t = await txt(); }
+const ck = (t.match(/checksum\s+([0-9a-f]{8})/) || [])[1];
+console.log("  G-code from the app (V8) streamed from flash: checksum " + ck);
+const sent = (L.match(/\.gcode in flash \((\d+) lines/) || [])[1];
+ok("panel: G-code stream done, all " + sent + " lines", /state\s+done/.test(t) && !!ck && new RegExp("progress\\s+" + Number(sent).toLocaleString("en-US") + " lines").test(t), t.slice(0, 900));
 // To device: save the current script as lib2
 promptText = "lib2";
 ok("To device", await click("To device"));

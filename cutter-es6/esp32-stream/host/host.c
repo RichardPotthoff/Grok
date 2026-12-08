@@ -61,6 +61,32 @@ void xs_memdiag_window_stop(xsMachine* the)
 	xsResult = xsInteger(gWindowBase < 0 ? -1 : (int)(peak - gWindowBase));
 	gWindowBase = -1;
 }
+/* v94: JS MemDiag.parserPeak(): the largest parser arena (parser->total: its chunks, the scan buffer and the
+   symbol table) of any compile since the last call, then resets it. XS tracks it in instrument / debug builds. */
+void xs_memdiag_parser_peak(xsMachine* the)
+{
+#ifdef mxInstrument
+	xsResult = xsInteger((int)the->peakParserSize);
+	the->peakParserSize = 0;
+#else
+	xsResult = xsInteger(-1);
+#endif
+}
+/* v94: JS MemDiag.xs(): what the XS heaps hold from the system heap (they grow, they never give memory back):
+   {chunkUsed, chunkHeld, slotUsed, slotHeld} in bytes; "used" includes garbage not yet collected */
+void xs_memdiag_xs(xsMachine* the)
+{
+	xsResult = xsNewObject();
+	xsSet(xsResult, xsID_chunkUsed, xsInteger((int)the->currentChunksSize));
+	xsSet(xsResult, xsID_chunkHeld, xsInteger((int)the->maximumChunksSize));
+	xsSet(xsResult, xsID_slotUsed, xsInteger((int)(the->currentHeapCount * sizeof(txSlot))));
+	xsSet(xsResult, xsID_slotHeld, xsInteger((int)(the->maximumHeapCount * sizeof(txSlot))));
+}
+/* v94: JS MemDiag.stack(): the native stack low-water mark. The host has no fixed task stack: -1. */
+void xs_memdiag_stack(xsMachine* the)
+{
+	xsResult = xsInteger(-1);
+}
 static int gExitCode = 0;
 
 /* JS: hostEnv(name) from host/config-lin.js: getenv(name) or undefined */
@@ -79,6 +105,24 @@ void xs_host_exit(xsMachine* the)
 	else exit(gExitCode);
 }
 
+/* v94: JS MemDiag.restart(): the device's esp_restart() for the "compile with a fresh heap" path. Here: re-exec this
+   program with the same arguments and environment (every inherited fd closed, so the HTTP port and the pty are
+   free again), minus ESP32_STREAM_simFree: the simulated low heap is gone after a restart, like on the board. */
+#include <unistd.h>
+#include <fcntl.h>
+static char **gArgv;
+void xs_memdiag_restart(xsMachine* the)
+{
+	int fd;
+	fprintf(stderr, "host: restart (exec %s)\n", gArgv[0]);
+	fflush(stdout); fflush(stderr);
+	for (fd = 3; fd < 1024; fd++) fcntl(fd, F_SETFD, FD_CLOEXEC);
+	unsetenv("ESP32_STREAM_simFree");
+	execv("/proc/self/exe", gArgv);
+	fprintf(stderr, "host: restart failed\n");
+	exit(1);
+}
+
 void fxAbort(xsMachine* the, int status)
 {
 	exit(status);
@@ -90,6 +134,7 @@ int main(int argc, char* argv[])
 	int error = 0;
 	txMachine* machine = &root;
 	txPreparation* preparation = xsPreparation();
+	gArgv = argv;
 
 	memset(machine, 0, sizeof(txMachine));
 	machine->preparation = preparation;

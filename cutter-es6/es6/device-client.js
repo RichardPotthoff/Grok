@@ -4,13 +4,18 @@
  *
  *   defaultBase(location)        the board's own origin when the app was served from it (http://10.0.0.39/app/), else ""
  *   normBase("10.0.0.39")        "http://10.0.0.39"
- *   makeDevice({fetch, base})    {status, list, read, save, remove, job, stop}; rejects with a DeviceError
+ *   makeDevice({fetch, base})    {status, list, read, save, remove, job, stop, gcodeList, putGcode, printGcode, removeGcode};
+ *                                 rejects with a DeviceError
  *                                 (.unreachable for network errors / timeouts, .status and .body for HTTP errors)
  *   checkSyntax(src)             null, or {message, line?} (line only where the engine reports one: Safari, Firefox)
  *   deviceName(path)             a device-store name for an app script path ("my parts/duck v2" ok, "a:b" -> "a_b")
  *   formatJobError(error)        one line for the log
  *   statusView(status)           rows [{key, value, warn?}] for the Printer panel
  *   treeNodes(list, state)       file-tree nodes for the read-only Device folder
+ *   v94: gcodeText(lines)        the G-code file the app uploads ("Send G-code"): one "\n" after every line
+ *        uploadTimeout(bytes)    ms to allow for an upload into the board's flash (generous: ~15 KB/s + 30 s)
+ *        restartDone(s, bootId)  after a 202 "restarting to compile on a fresh heap": the job result once the board
+ *                                is back (null while it is not), {ok, text} for the log
  */
 export const DEVICE_KEY = "cutter.device";
 export const JOB_KEY = "cutter.jobSettings";
@@ -72,6 +77,11 @@ export function makeDevice({ fetch, base, timeoutMs = 6000, pageProtocol = "" })
     return data;
   }
   const enc = (name) => "/scripts/" + encodeURIComponent(name) + ".js";
+  const genc = (name) => "/gcode/" + encodeURIComponent(name) + ".gcode";
+  const qs = (q) => {
+    const parts = Object.entries(q || {}).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => k + "=" + encodeURIComponent(v));
+    return parts.length ? "?" + parts.join("&") : "";
+  };
   return {
     base: b,
     status: () => req("GET", "/status", { timeout: 4000 }),
@@ -82,6 +92,12 @@ export function makeDevice({ fetch, base, timeoutMs = 6000, pageProtocol = "" })
     /** resolves with the job reply ({ok: true, ...}); a script error rejects with .body = {ok: false, error, log} */
     job: (job) => req("POST", "/job", { body: JSON.stringify(job), type: "application/json", timeout: 60000 }),
     stop: () => req("GET", "/stop"),
+    // v94: the app's G-code in the board's flash (one file at a time), streamed from there
+    gcodeList: () => req("GET", "/gcode"),
+    /** body: string or Blob; q: {start: 1, mode, baud, n} */
+    putGcode: (name, body, q, timeout) => req("PUT", genc(name) + qs(q), { body, type: "text/plain", timeout: timeout || 180000 }),
+    printGcode: (name, q) => req("POST", genc(name) + qs(q)),
+    removeGcode: (name) => req("DELETE", genc(name)),
   };
 }
 
@@ -103,6 +119,21 @@ export function checkSyntax(src) {
     const l = lineOf(e);
     return { message: e.message, line: l !== undefined && syntaxOffset !== null ? l - syntaxOffset : undefined };
   }
+}
+
+export function gcodeText(lines) {
+  const parts = [];
+  for (const line of lines) parts.push(line, "\n");
+  return parts.join("");
+}
+export const uploadTimeout = (bytes) => 30000 + Math.ceil((bytes / 15000) * 1000);
+export function restartDone(s, bootId) {
+  if (!s || !s.bootId || s.bootId === bootId) return null;
+  const job = s.job || {};
+  if (job.compiling || !job.last) return null;
+  const last = job.last;
+  if (!last.ok) return { ok: false, text: "after the restart: " + formatJobError(last.error) };
+  return { ok: true, text: "after the restart: job " + last.id + " compiled in " + last.ms + " ms (" + last.cursor + ")" + (s.state === "running" ? ", printing" : ", loaded") };
 }
 
 export function deviceName(path) {
@@ -143,11 +174,12 @@ export function statusView(s) {
   const w = s.wifi || {};
   add("wifi", (w.state || "?") + (w.ssid ? " " + w.ssid : "") + (w.ip ? " " + w.ip : "") + (w.rssi ? " " + w.rssi + " dBm" : ""), w.state && w.state !== "up");
   const m = s.memdiag || {};
-  if (m.free >= 0) add("heap", kb(m.free) + " free · largest " + kb(m.largest) + " · min " + kb(m.minFree), m.free < 32768);
+  if (m.free >= 0) add("heap", kb(m.free) + " free · largest " + kb(m.largest) + " · min " + kb(m.minFree) + (m.xs ? " · xs " + kb(m.xs.slotHeld + m.xs.chunkHeld) : "") + (m.stackFree >= 0 ? " · stack " + kb(m.stackFree) + " spare" : ""), m.free < 32768);
   else if (s.heap) add("heap", "xs chunk " + kb(s.heap.chunk) + " · slot " + kb(s.heap.slot));
   const last = job.last;
   if (last) {
-    if (last.ok) add("last job", last.name + " ✓ " + last.ms + " ms" + (last.cursor ? " · " + last.cursor : "") + (last.mem && last.mem.peakExtra >= 0 ? " · compile +" + kb(last.mem.peakExtra) : ""));
+    if (last.pending) add("last job", last.name + ": restarting to compile on a fresh heap …", true);
+    else if (last.ok) add("last job", last.name + " ✓ " + last.ms + " ms" + (last.cursor ? " · " + last.cursor : "") + (last.mem && last.mem.peakExtra >= 0 ? " · compile +" + kb(last.mem.peakExtra) : ""));
     else add("last job", last.name + ": " + formatJobError(last.error), true);
   }
   if (s.warning) add("warning", s.warning, true);

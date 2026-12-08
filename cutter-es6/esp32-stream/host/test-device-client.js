@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import {
   defaultBase, normBase, makeDevice, checkSyntax, deviceName, formatJobError, statusView, treeNodes, isDevicePath,
+  gcodeText, uploadTimeout, restartDone,
 } from "../../es6/device-client.js";
 
 let n = 0;
@@ -97,5 +98,38 @@ await t("treeNodes", () => {
   assert.deepEqual(nodes.map((x) => x.id), ["Device", "Device/lib", "dev:lib/duck", "dev:lib/star", "dev:top"]);
   assert.equal(nodes[2].parent, "Device/lib");
   assert.equal(treeNodes([]).at(-1).id, "dev:!");
+});
+await t("v94 G-code: requests, text, timeout, restart result, panel rows", async () => {
+  const calls = [];
+  const fetch = async (url, o) => { calls.push([o.method, url, o.headers && o.headers["content-type"], o.body]); return json(200, { ok: true }); };
+  const d = makeDevice({ fetch, base: "10.0.0.39" });
+  await d.gcodeList();
+  await d.putGcode("my part", "G1 X1\n", { start: 1, mode: "paced", baud: 115200, n: undefined });
+  await d.printGcode("spine", { mode: "free" });
+  await d.removeGcode("spine");
+  assert.deepEqual(calls, [
+    ["GET", "http://10.0.0.39/gcode", undefined, undefined],
+    ["PUT", "http://10.0.0.39/gcode/my%20part.gcode?start=1&mode=paced&baud=115200", "text/plain", "G1 X1\n"],
+    ["POST", "http://10.0.0.39/gcode/spine.gcode?mode=free", undefined, undefined],
+    ["DELETE", "http://10.0.0.39/gcode/spine.gcode", undefined, undefined],
+  ]);
+  assert.equal(gcodeText(["G28", "G1 X1"]), "G28\nG1 X1\n");
+  assert.equal(gcodeText([]), "");
+  assert.ok(uploadTimeout(1117699) > 100000 && uploadTimeout(0) === 30000);
+  const err = { phase: "memory", name: "RangeError", message: "out of memory: compile needs ~66 KB" };
+  assert.equal(formatJobError(err).includes("out of memory"), true);
+  assert.equal(restartDone(null, "a"), null);
+  assert.equal(restartDone({ bootId: "a", job: { last: { ok: true } } }, "a"), null);         // not restarted yet
+  assert.equal(restartDone({ bootId: "b", job: { compiling: true, last: null } }, "a"), null); // compiling
+  assert.equal(restartDone({ bootId: "b", job: { last: null } }, "a"), null);
+  const ok = restartDone({ bootId: "b", state: "running", job: { last: { ok: true, id: 1, ms: 900, cursor: "cutter-cb" } } }, "a");
+  assert.deepEqual(ok, { ok: true, text: "after the restart: job 1 compiled in 900 ms (cutter-cb), printing" });
+  const no = restartDone({ bootId: "b", job: { last: { ok: false, error: err } } }, "a");
+  assert.equal(no.ok, false);
+  assert.match(no.text, /out of memory/);
+  const rows = statusView({ state: "idle", job: { last: { name: "spine", pending: true, ok: false } }, memdiag: { free: 90000, largest: 80000, minFree: 85000, xs: { slotHeld: 65536, chunkHeld: 40960 }, stackFree: 3000 } });
+  const m = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  assert.match(m["last job"], /restarting to compile on a fresh heap/);
+  assert.match(m.heap, /xs 104\.0 KB · stack 2\.9 KB spare/);
 });
 console.log(`device-client: all ${n} tests passed`);

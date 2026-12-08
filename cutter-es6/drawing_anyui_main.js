@@ -41,7 +41,11 @@ import {
   formatJobError,
   statusView,
   treeNodes,
+  gcodeText,
+  uploadTimeout,
+  restartDone,
 } from "./es6/device-client.js";
+import { gcodeLines } from "./es6/gcode.js";
 
 const fill = {
   display: "flex",
@@ -161,6 +165,7 @@ const btnDone = new Button({ description: "Done" });
 const btnHideOutput = new Button({ description: "Output" });
 const btnToDevice = new Button({ description: "To device" });
 const btnSendJob = new Button({ description: "Send job" });
+const btnSendGcode = new Button({ description: "Send G-code" });
 const btnDevAddr = new Button({ description: "Address" });
 const btnDevStop = new Button({ description: "Stop" });
 const btnDevScripts = new Button({ description: "Refresh" });
@@ -779,7 +784,7 @@ function openExample(path, text = EXAMPLES[path]) {
 function updateEditorHead() {
   const kids = [btnDone, btnRun, btnHideOutput, btnCopy];
   if (examplePath) kids.push(btnSaveCopy);
-  kids.push(btnToDevice, btnSendJob);
+  kids.push(btnToDevice, btnSendJob, btnSendGcode);
   if (isDevicePath(examplePath)) kids.push(btnDevDelete);
   kids.push(scriptNameLabel);
   editorHead.set("children", kids);
@@ -897,6 +902,7 @@ async function runOne(idx, { quiet = false } = {}) {
 
 async function runScript() {
   persist();
+  let ok = true;
   if (examplePath) {
     try {
       await repl.run(exampleEditor.get("value") || "", {
@@ -905,15 +911,16 @@ async function runScript() {
         quiet: false,
       });
     } catch {
-      /* logged by the REPL */
+      ok = false; /* logged by the REPL */
     }
   } else {
-    await runOne(active, { quiet: false });
+    ok = await runOne(active, { quiet: false });
   }
   publishObjects();
   publishLog();
   publishStrokes();
   if (stage.fit) stage.fit();
+  return ok;
 }
 
 function addScript(name, text) {
@@ -1724,8 +1731,41 @@ btnSendJob.onClick(async () => {
     publishLog();
     return;
   }
+  const asked = await askPrint("Print on ");
+  if (!asked) return;
+  const { start, mode, baud, printer } = asked;
+  const job = { name: path, script: text, printer, start, mode, baud };
+  repl.note("device: sending job " + path + " (" + text.length + " chars) …");
+  publishLog();
+  showPrinter();
+  try {
+    const r = await device.job(job);
+    for (const line of r.log || []) repl.note("  device: " + line);
+    if (r.restarting) {
+      repl.note("device: " + formatJobError(r.error));
+      publishLog();
+      await waitRestart(r.bootId);
+    } else repl.note("device: job " + r.id + " compiled in " + r.ms + " ms (" + r.cursor + ")" + (r.started ? (r.started.error ? ", not started: " + r.started.error : ", printing " + job.mode) : ", loaded (GET /start to print)"));
+  } catch (err) {
+    const body = err.body || {};
+    for (const line of body.log || []) repl.note("  device: " + line);
+    repl.note("err device job: " + (body.error ? formatJobError(body.error) : err.message));
+    if (body.error && body.error.phase === "memory") repl.note("  tip: Send G-code makes the G-code here and streams it from the board's flash (no compile on the board)");
+  }
+  publishLog();
+  schedulePoll(0);
+});
+
+function showPrinter() {
+  rightOpen = true;
+  rightViews.add("printer");
+  rightViews.add("log");
+  applyLayout();
+}
+/** the print form (Send job / Send G-code); remembered in JOB_KEY */
+async function askPrint(title) {
   const cur = jobSettings();
-  const asked = await openForm("Print on " + deviceBase.replace(/^http:\x2f\x2f/, ""), [
+  const asked = await openForm(title + deviceBase.replace(/^http:\x2f\x2f/, ""), [
     { key: "temp", label: "Nozzle °C", value: cur.temp },
     { key: "bed", label: "Bed °C", value: cur.bed },
     { key: "filament", label: "Filament mm", value: cur.filament },
@@ -1734,25 +1774,89 @@ btnSendJob.onClick(async () => {
     { key: "baud", label: "Baud", value: cur.baud },
     { key: "start", label: "Start now (1 = yes, 0 = load only)", value: 1 },
   ]);
-  if (!asked) return;
+  if (!asked) return null;
   const { start, mode, baud, ...printer } = asked;
   lsSet(JOB_KEY, JSON.stringify({ ...printer, mode, baud }));
   for (const k of Object.keys(printer)) if (typeof printer[k] !== "number") delete printer[k];
-  const job = { name: path, script: text, printer, start: Number(start) !== 0, mode: mode === "free" ? "free" : "paced", baud: Number(baud) || 115200 };
-  repl.note("device: sending job " + path + " (" + text.length + " chars) …");
-  publishLog();
-  rightOpen = true;
-  rightViews.add("printer");
-  rightViews.add("log");
-  applyLayout();
+  return { printer, start: Number(start) !== 0, mode: mode === "free" ? "free" : "paced", baud: Number(baud) || 115200 };
+}
+/** v94: a job answered 202 (the board restarts to compile it on a fresh heap): wait for the result */
+async function waitRestart(bootId) {
+  const until = Date.now() + 60000;
+  await new Promise((r) => setTimeout(r, 2000));
+  while (Date.now() < until) {
+    try {
+      const s = await device.status();
+      const done = restartDone(s, bootId);
+      if (done) {
+        lastStatus = s;
+        renderPrinter("");
+        repl.note((done.ok ? "device: " : "err device job ") + done.text);
+        if (!done.ok) repl.note("  tip: Send G-code makes the G-code here and streams it from the board's flash (no compile on the board)");
+        return;
+      }
+    } catch {
+      /* rebooting */
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  repl.note("err device: no result 60 s after the restart (Printer panel: last job)");
+}
+/**
+ * v94 Send G-code: run the script here, take what it prints (stream / downloadGcode / show3D, with the form's
+ * printer settings as printer()), make the G-code and upload it into the board's flash (PUT /gcode/<name>.gcode);
+ * the board streams it from flash (paced or free) — no compile on the board, any size that fits in flash.
+ */
+btnSendGcode.onClick(async () => {
+  if (!ensureAddress()) return;
+  const { path } = currentScript();
+  const asked = await askPrint("Send G-code to ");
+  if (!asked) return;
+  repl._capture = { base: asked.printer };
+  let ok = false;
+  let cap = null;
   try {
-    const r = await device.job(job);
-    for (const line of r.log || []) repl.note("  device: " + line);
-    repl.note("device: job " + r.id + " compiled in " + r.ms + " ms (" + r.cursor + ")" + (r.started ? (r.started.error ? ", not started: " + r.started.error : ", printing " + job.mode) : ", loaded (GET /start to print)"));
+    ok = await runScript();
+  } finally {
+    cap = repl._capture;
+    repl._capture = null;
+  }
+  if (!ok) {
+    repl.note("err G-code: the script failed here (see above); nothing sent");
+    publishLog();
+    return;
+  }
+  const pick = cap && (cap.queued || cap.preview);
+  if (!pick) {
+    repl.note("err G-code: the script printed nothing — end it with stream(part, printer()) (or downloadGcode / show3D)");
+    publishLog();
+    return;
+  }
+  let body;
+  let lines = 0;
+  try {
+    const all = [...gcodeLines(pick.block, pick.printer)];
+    lines = all.length;
+    body = gcodeText(all);
   } catch (err) {
-    const body = err.body || {};
-    for (const line of body.log || []) repl.note("  device: " + line);
-    repl.note("err device job: " + (body.error ? formatJobError(body.error) : err.message));
+    repl.note("err G-code: " + (err.message || String(err)));
+    publishLog();
+    return;
+  }
+  const name = (deviceName(path).split("/").pop() || "part").replace(/\.gcode$/i, "");
+  const kbs = Math.round(body.length / 1024);
+  const flash = (r) => (r.total > 0 ? "; flash " + Math.round(r.used / 1024) + " of " + Math.round(r.total / 1024) + " KB used" : "");
+  repl.note("device: uploading " + name + ".gcode (" + lines + " lines, " + kbs + " KB, from " + pick.via + ") …");
+  publishLog();
+  showPrinter();
+  const t0 = Date.now();
+  try {
+    const r = await device.putGcode(name, new Blob([body], { type: "text/plain" }), { start: asked.start ? 1 : 0, mode: asked.mode, baud: asked.baud }, uploadTimeout(body.length));
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    repl.note("device: " + r.name + " in flash (" + r.lines + " lines, " + kbs + " KB in " + secs + " s" + flash(r) + ")" + (r.started ? (r.started.error ? ", not started: " + r.started.error : ", printing " + asked.mode) : ", loaded (GET /start to print)"));
+  } catch (err) {
+    const b = err.body || {};
+    repl.note("err device G-code: " + (b.error ? (typeof b.error === "string" ? b.error : formatJobError(b.error)) : err.message));
   }
   publishLog();
   schedulePoll(0);

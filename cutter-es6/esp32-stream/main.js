@@ -16,6 +16,8 @@
  *      &baud=115200&n=4, /stop — started once, as soon as there is an IP
  *      v91: /app/ (the Drawing app from flash). v92: POST /job (compile a script here, stream its block),
  *      GET /scripts, GET|PUT|DELETE /scripts/<name>.js (LittleFS), CORS for localhost (http-body.js)
+ *      v94: GET /gcode, PUT|POST|DELETE /gcode/<name>.gcode (the app's G-code in flash, streamed by file-ring.js);
+ *      a job that does not fit the heap is saved to flash and compiled after a restart (fresh heap)
  *   5. if config autostart=paced|free: start streaming at once (else wait for /start)
  * Streaming: es6-cb/cutter-cursor (pull rows) -> es6-cb/gcode-ring (resumable byte emitter, 2 KB ring)
  * -> es6-cb/uart-stream (free = backpressure only, paced = "ok" handshake, N lines in flight).
@@ -45,7 +47,8 @@ import Resource from "Resource";
 import { makeAppRoute } from "app-route";
 import { DrawingRepl } from "es6/drawing-repl";
 import { printerDefaults } from "es6/gcode";
-import { makeJobRunner } from "job-runner";
+import { makeJobRunner, compileNeed, memoryError } from "job-runner";
+import { fileRing } from "file-ring";
 import { jobCursor } from "job-cursor";
 import { makeScriptStore } from "script-store";
 import { fsFile } from "fs-file";
@@ -101,6 +104,11 @@ const cfg = {
   wifiPreDisconnect: config.wifiPreDisconnect === "1" ? 1 : 0, wifiLog: config.wifiLog === "1" ? 1 : 0, wifiAttemptMs: num(config.wifiAttemptMs, 0), wifiRetryMs: num(config.wifiRetryMs, 0),
   ackTimeoutMs: num(config.ackTimeoutMs, 5000), stuckMs: num(config.stuckMs, 60000),
   scriptRoot: config.scriptRoot || "/", corsOrigins: config.corsOrigins || "", maxJob: num(config.maxJob, 24576), jobMinFree: num(config.jobMinFree, 32768),
+  // v94: the boot latency tests build the built-in duck (~48 KB of XS slots on the ESP32). The XS heaps never give
+  // memory back to the system heap, which is where the job compiler works, so they are off unless bootTests=1.
+  bootTests: config.bootTests === "1",
+  // v94: compile pre-check margin, "compile with a fresh heap" (restart; jobFresh=0: never), G-code upload limit
+  jobMargin: num(config.jobMargin, 8192), jobFresh: config.jobFresh !== "0", maxGcode: num(config.maxGcode, 1572864),
 };
 // Changes on every boot. Diagnostic URLs must carry &boot=<this id> (the page reads it from /status): a browser
 // that retries a GET after the board crashed and rebooted sends the old id and is refused instead of crashing it again.
@@ -121,10 +129,11 @@ function buildBuiltin() {
 }
 function releaseBuiltin() { job = printer = st = cursor = null; }
 const builtinCursor = () => ({ kind: "cutter-cb", cursor, next: cursorNext, reset() { cursorReset(cursor); } });
-{
+if (cfg.bootTests) {
   const b = buildBuiltin();
   log(`esp32-stream: build ${b.tBuild} ms, cutterCbState ${b.tState} ms, heap ${JSON.stringify(sampleHeap())}`);
 }
+else log(`esp32-stream: built-in duck not built at boot (bootTests=1 to run the boot tests), heap ${JSON.stringify(sampleHeap())}`);
 /** what /start streams: {name, block, printer, jc: jobCursor(...)}; null = the built-in duck (rebuilt on demand) */
 let loaded = null;
 let compiling = null;          // name of the job being compiled
@@ -239,7 +248,7 @@ function startStream(mode, baud, inflight, q) {
   openPortFor(uartOpts(baud, q));
   const L = ensureLoaded();
   L.jc.reset();
-  ring = gcodeRing(L.printer, L.jc.cursor, { ring: cfg.ring, now: ms, next: L.jc.next });
+  ring = L.makeRing ? L.makeRing() : gcodeRing(L.printer, L.jc.cursor, { ring: cfg.ring, now: ms, next: L.jc.next });
   streamJob = { name: L.name, source: L.source || "job", cursor: L.jc.kind };
   startHeap = heap();
   sampleGc();
@@ -273,7 +282,7 @@ function status() {
   const d = port ? port.diag : {};
   const h = sampleHeap();
   const ended = !!streamEnd && stream && stream.state !== RUNNING;     // v87: frozen when the stream ends
-  return { bootId, ...s, job: jobStatus(), memdiag: MemDiag.info(), baud: port ? port.baud : cfg.baud, maxLoopGapMs: ended ? streamEnd.maxLoopGapMs : beat.maxGap,
+  return { bootId, ...s, job: jobStatus(), memdiag: { ...MemDiag.info(), xs: MemDiag.xs(), stackFree: MemDiag.stack() }, baud: port ? port.baud : cfg.baud, maxLoopGapMs: ended ? streamEnd.maxLoopGapMs : beat.maxGap,
     gcDuringStream: ended ? streamEnd.gcDuringStream : (startHeap ? gcState.total - startHeap.gcAcc : undefined),
     maxLoopGapSinceStreamEndMs: ended ? beat.maxGap : undefined, gcSinceStreamEnd: ended ? gcState.total - streamEnd.endGc : undefined,
     onWritable: s.onWritable, lastWritable: s.lastWritable,
@@ -425,7 +434,76 @@ try {
   const i = store.info();
   log(`scripts: ${i.scripts} in ${cfg.scriptRoot} (${i.bytes} B; flash ${i.used} of ${i.total} B used)`);
 } catch (e) { store = null; log(`scripts: store unavailable: ${e}`); }
-const runner = makeJobRunner({ DrawingRepl, printerDefaults, store, log, now: ms, maxScript: cfg.maxJob });
+// v94: the app's G-code (PUT /gcode/<name>.gcode), one file at a time, streamed from flash by file-ring.js
+let gstore = null;
+const GMETA = "gcode-meta.json";      // {name: {lines, size}} of the stored G-code (counted while it arrived)
+let gmeta = {};
+try {
+  gstore = makeScriptStore(fsFile(cfg.scriptRoot), { ext: ".gcode", maxScript: cfg.maxGcode, single: true });
+  try { gmeta = JSON.parse(fsFile(cfg.scriptRoot).read(GMETA)) || {}; } catch (e) { gmeta = {}; }
+  const l = gstore.list();
+  if (l.length) log(`gcode: ${l.map((e) => e.name + ".gcode " + e.size + " B").join(", ")}`);
+} catch (e) { gstore = null; log(`gcode: store unavailable: ${e}`); }
+function saveGmeta() {
+  const fs = fsFile(cfg.scriptRoot);
+  const keep = {};
+  for (const e of gstore.list()) if (gmeta[e.name]) keep[e.name] = gmeta[e.name];
+  gmeta = keep;
+  fs.remove(GMETA);
+  const w = fs.open(GMETA);
+  w.write(new Uint8Array(ArrayBuffer.fromString(JSON.stringify(gmeta))));
+  w.close();
+}
+function dropGcode() {
+  if (!loaded || loaded.source !== "gcode") return;
+  if (loaded.reader) { try { loaded.reader.close(); } catch (e) {} }
+  loaded = null;
+}
+/** load a stored G-code file as what /start streams (no compile: file-ring.js reads it in 1 KB pieces) */
+function loadGcode(name) {
+  const n = gstore.name(name);
+  let size = -1;
+  for (const e of gstore.list()) if (e.name === n) size = e.size;
+  if (size < 0) throw httpError(404, "no G-code " + JSON.stringify(n + ".gcode"));
+  releaseBuiltin();
+  dropGcode();
+  const meta = gmeta[n] || {};
+  const file = gstore.file(n), fs = fsFile(cfg.scriptRoot);
+  const jc = { kind: "gcode-file", reset() {} };
+  loaded = {
+    id: ++jobSeq, name: n + ".gcode", source: "gcode", via: "uploaded G-code", printer: null, jc,
+    expect: meta.lines > 0 ? { lines: meta.lines } : undefined, size,
+    reader: null,
+    makeRing() {
+      if (this.reader) { try { this.reader.close(); } catch (e) {} }
+      this.reader = fs.reader(file);
+      return fileRing(this.reader, { ring: cfg.ring, now: ms });
+    },
+  };
+  return loaded;
+}
+// v94: compile memory. XS compiles in the system heap (an arena of 4 KB chunks, ~12 KB + 19 B per character on
+// the ESP32, job-runner.js compileNeed), and the XS heaps never give back what they grew to, so the heap a compile
+// can use is what a fresh boot has, minus what jobs before it left the XS heaps holding.
+const kb1 = (n) => (n / 1024).toFixed(1) + " KB";
+const xsHeld = (x) => x.slotHeld + x.chunkHeld;
+let readyXs = null;            // MemDiag.xs() when boot was done (after()): the "fresh heap" baseline
+function memCheck(chars, what) {
+  const i = MemDiag.info();
+  if (!(i.free >= 0)) return null;                         // no system heap numbers (host without simFree)
+  const need = compileNeed(chars);
+  if (i.free >= need + cfg.jobMargin && i.largest >= 4200) return null;   // the arena takes 4 KB blocks
+  return { message: `not enough memory to compile the ${what} (${chars} characters): needs ~${kb1(need)} + ${kb1(cfg.jobMargin)} margin, system heap has ${kb1(i.free)} free (largest block ${kb1(i.largest)})`,
+    need, margin: cfg.jobMargin, free: i.free, largest: i.largest, chars };
+}
+/** the system heap free after a restart (what the XS heaps grew since boot comes back), or -1 if unknown */
+function freshFree() {
+  const i = MemDiag.info();
+  if (!(i.free >= 0) || !readyXs) return -1;
+  return i.free + Math.max(0, xsHeld(MemDiag.xs()) - xsHeld(readyXs));
+}
+const PENDING = "pending-job.json";
+const runner = makeJobRunner({ DrawingRepl, printerDefaults, store, log, now: ms, maxScript: cfg.maxJob, memCheck });
 const streamBusy = () => (stream && stream.state === RUNNING ? "a stream is running; GET /stop first" : null);
 function jobStatus() {
   return {
@@ -458,6 +536,7 @@ async function postJob(body) {
   const id = ++jobSeq;
   const name = typeof req.name === "string" && req.name ? req.name.slice(0, 64) : "job " + id;
   compiling = name;
+  dropGcode();
   loaded = null;
   releaseBuiltin();                    // the duck's cutter-cb state is ~30 KB; rebuilt on demand
   // v93: the finished stream still holds the previous job (ring -> cursor -> state) and the port holds the stream:
@@ -466,14 +545,21 @@ async function postJob(body) {
   closePort();
   stream = ring = null;
   Debug.gc();
-  const before = MemDiag.info();
-  // compiling allocates the parser's tables from the system heap; XS aborts (reboots) if that runs out
-  if (before.free >= 0 && before.free < cfg.jobMinFree) {
-    compiling = null;
-    lastJob = { id, name, ok: false, at: ms(), error: { phase: "memory", message: "system heap " + before.free + " B free < jobMinFree " + cfg.jobMinFree + " B" }, mem: { before } };
-    log(`job ${id} "${name}": refused, ${lastJob.error.message}`);
-    return { status: 503, body: lastJob };
+  const before = { ...MemDiag.info(), xs: MemDiag.xs() };
+  // v94: refuse (or restart for a fresh heap) before the parser runs out: XS aborts (reboots) if a parser chunk
+  // malloc fails, and a failed code malloc is the "invalid script" of v93
+  let pre = null;
+  if (before.free >= 0 && before.free < cfg.jobMinFree)
+    pre = memoryError(`system heap ${kb1(before.free)} free < jobMinFree ${kb1(cfg.jobMinFree)}`, { free: before.free });
+  else if (typeof req.script === "string") {
+    const m = memCheck(req.script.length, "job");
+    if (m) pre = memoryError(m.message, m);
   }
+  if (pre) {
+    compiling = null;
+    return memoryReply(req, id, name, pre, { before });
+  }
+  MemDiag.parserPeak();
   MemDiag.windowStart();
   let r;
   try { r = await runner.run(req); }
@@ -485,8 +571,12 @@ async function postJob(body) {
   }
   const peakExtra = MemDiag.windowStop();
   Debug.gc();
-  const mem = { before, after: MemDiag.info(), peakExtra };
+  const mem = { before, after: { ...MemDiag.info(), xs: MemDiag.xs() }, peakExtra, parser: MemDiag.parserPeak(), stackFree: MemDiag.stack() };
   lastJob = { id, name, ok: r.ok, at: ms(), ms: r.ms, via: r.via, cursor: jc ? jc.kind : undefined, error: r.error, devScripts: r.devScripts, mem };
+  if (!r.ok && r.error.phase === "memory") {
+    if (r.error.free === undefined) Object.assign(r.error, { free: before.free, minFree: mem.after.minFree, peakExtra, message: r.error.message + memLine(before, peakExtra) });
+    return memoryReply(req, id, name, r.error, mem, r.log);
+  }
   if (!r.ok) {
     log(`job ${id} "${name}": ${r.error.phase} error: ${r.error.message}${r.error.line ? " (line " + r.error.line + ")" : ""}`);
     return { status: 400, body: { ...lastJob, log: r.log } };
@@ -499,6 +589,120 @@ async function postJob(body) {
     started = startStream(req.mode === "free" ? "free" : "paced", num(req.baud, cfg.baud), num(req.inflight, cfg.inflight), {});
   }
   return { status: 200, body: { ...lastJob, log: r.log, started, status: status() } };
+}
+const memLine = (before, peakExtra) => before.free >= 0 ? ` (system heap ${kb1(before.free)} free before, ${peakExtra >= 0 ? kb1(peakExtra) + " taken at the peak, " : ""}low-water ${kb1(MemDiag.info().minFree)} since boot)` : "";
+/**
+ * A job that does not fit: if a restart would give the compile enough heap (jobFresh, not already after a restart,
+ * the XS heaps grew since boot), save it to flash, answer 202 and restart; after() compiles it again on the fresh
+ * heap (job.last in /status). Otherwise 503 with the numbers.
+ */
+function memoryReply(req, id, name, error, mem, jobLog) {
+  const fresh = freshFree();
+  const need = error.need ? error.need + cfg.jobMargin : 0;
+  const helps = fresh >= 0 && (!need || fresh >= need) && fresh - MemDiag.info().free >= 4096;
+  if (cfg.jobFresh && !req.afterRestart && helps && store) {
+    try {
+      const fs = fsFile(cfg.scriptRoot);
+      fs.remove(PENDING);
+      const w = fs.open(PENDING);
+      w.write(new Uint8Array(ArrayBuffer.fromString(JSON.stringify({ ...req, afterRestart: true, restartOf: { id, bootId } }))));
+      w.close();
+      lastJob = { id, name, ok: false, pending: true, at: ms(), error: { ...error, message: error.message + `; restarting to compile on a fresh heap (~${kb1(fresh)} free)` }, mem };
+      log(`job ${id} "${name}": ${lastJob.error.message}`);
+      Timer.set(() => { log("job: restart (fresh heap)"); MemDiag.restart(); }, 700);
+      return { status: 202, body: { ...lastJob, restarting: true, freshFree: fresh, bootId, log: jobLog } };
+    } catch (e) { log(`job ${id}: cannot save the job for a restart: ${e}`); }
+  }
+  const hint = req.afterRestart ? " (already on a fresh heap: make the script smaller, or send its G-code)"
+    : fresh >= 0 ? ` (a restart would give ~${kb1(fresh)}: not enough; send the G-code instead)` : "";
+  lastJob = { id, name, ok: false, at: ms(), error: { ...error, message: error.message + hint }, mem };
+  log(`job ${id} "${name}": memory: ${lastJob.error.message}`);
+  return { status: 503, body: { ...lastJob, log: jobLog } };
+}
+/** after(): a job saved before a restart (memoryReply) is compiled now, once (the file is removed first) */
+function runPendingJob() {
+  let text;
+  try { const fs = fsFile(cfg.scriptRoot); text = fs.read(PENDING); fs.remove(PENDING); } catch (e) { return; }
+  log(`job: compiling the job saved before the restart (${text.length} B), heap ${JSON.stringify(MemDiag.info())}`);
+  postJob(text).then((r) => log(`job: after the restart: HTTP ${r.status}${r.body && r.body.ok ? " ok" : ""}`), (e) => log(`job: after the restart: ${e && e.message}`));
+}
+/**
+ * v94: the app's G-code in flash.
+ *   GET    /gcode                         {ok, files: [{name, size, lines}], total, used, maxBytes}
+ *   PUT    /gcode/<name>.gcode[?start=1&mode=paced|free&baud=&n=]   upload (replaces every stored G-code file),
+ *                                         load it as the job; start=1 also starts the stream
+ *   POST   /gcode/<name>.gcode[?mode=&baud=&n=]   load the stored file and start the stream
+ *   DELETE /gcode/<name>.gcode
+ * Uploads are refused (409) while a stream runs or a job compiles: flash writes stall the event loop.
+ */
+function gcodeRoute(request, hdrs) {
+  const m = request.method, p = request.path;
+  if (!gstore) return jsonRoute(503, { ok: false, error: "G-code store unavailable (see the boot log)" }, hdrs);
+  const listing = () => {
+    const i = gstore.info();
+    return { ok: true, files: gstore.list().map((e) => ({ ...e, lines: gmeta[e.name] ? gmeta[e.name].lines : undefined })), total: i.total, used: i.used, maxBytes: gstore.maxScript };
+  };
+  if (p === "/gcode" || p === "/gcode/") {
+    if (m !== "GET") return jsonRoute(405, { ok: false, error: "GET /gcode" }, hdrs);
+    return jsonRoute(200, listing(), hdrs);
+  }
+  const raw = decodeURIComponent(p.slice("/gcode/".length));
+  if (!/\.gcode$/i.test(raw)) return jsonRoute(404, { ok: false, error: "use /gcode/<name>.gcode" }, hdrs);
+  let name;
+  try { name = gstore.name(raw); } catch (e) { return jsonRoute(400, { ok: false, error: e.message }, hdrs); }
+  const q = query(request.query);
+  const start = () => startStream(q.mode === "free" ? "free" : "paced", num(q.baud, cfg.baud), num(q.n, cfg.inflight), {});
+  if (m === "DELETE") {
+    if (streamBusy()) return jsonRoute(409, { ok: false, error: streamBusy() }, hdrs);
+    if (!gstore.exists(name)) return jsonRoute(404, { ok: false, error: "no G-code " + JSON.stringify(name + ".gcode") }, hdrs);
+    dropGcode();
+    gstore.remove(name);
+    saveGmeta();
+    log(`gcode: deleted ${name}.gcode`);
+    return jsonRoute(200, { ...listing(), deleted: name }, hdrs);
+  }
+  if (m === "POST") {
+    if (streamBusy()) return jsonRoute(409, { ok: false, error: streamBusy() }, hdrs);
+    if (compiling) return jsonRoute(409, { ok: false, error: "compiling a job" }, hdrs);
+    try { loadGcode(name); } catch (e) { return jsonRoute(e.status || 400, { ok: false, error: e.message }, hdrs); }
+    const started = q.start === "0" ? undefined : start();
+    return jsonRoute(200, { ok: true, name: name + ".gcode", started, status: status() }, hdrs);
+  }
+  if (m === "PUT") {
+    return bodyRoute(request, {
+      maxBytes: gstore.maxScript,
+      begin(length) {
+        if (streamBusy()) throw httpError(409, streamBusy());
+        if (compiling) throw httpError(409, "compiling a job");
+        dropGcode();   // its file is about to be replaced
+        let w;
+        try { w = gstore.begin(name, length); } catch (e) { throw httpError(/full/.test(e.message) ? 507 : 400, e.message); }
+        const t0 = ms();
+        let lines = 0, last = 10;
+        log(`gcode: receiving ${name}.gcode (${length} B)`);
+        return {
+          chunk(view) {
+            for (let i = 0, n = view.length; i < n; i++) if (view[i] === 10) lines++;
+            if (view.length) last = view[view.length - 1];
+            w.write(view);
+          },
+          end() {
+            const r = w.commit();
+            if (last !== 10 && r.size) lines++;
+            gmeta[name] = { lines, size: r.size };
+            saveGmeta();
+            const el = ms() - t0;
+            log(`gcode: saved ${name}.gcode (${r.size} B, ${lines} lines) in ${el} ms`);
+            loadGcode(name);
+            const started = q.start === "1" ? start() : undefined;
+            return { status: 200, body: { ok: true, name: name + ".gcode", size: r.size, lines, ms: el, started, ...listing(), status: status() } };
+          },
+          abort() { w.abort(); },
+        };
+      },
+    }, hdrs);
+  }
+  return jsonRoute(405, { ok: false, error: "PUT, POST or DELETE /gcode/<name>.gcode" }, hdrs);
 }
 function storeOrThrow() { if (!store) throw httpError(503, "script store unavailable (see the boot log)"); return store; }
 function scriptsRoute(request, hdrs) {
@@ -552,7 +756,7 @@ function apiRoute(request) {
   const hdrs = c || [];
   const m = request.method;
   const p = request.path;
-  const api = p === "/job" || p === "/scripts" || p.startsWith("/scripts/") || p === "/status";
+  const api = p === "/job" || p === "/scripts" || p.startsWith("/scripts/") || p === "/status" || p === "/gcode" || p.startsWith("/gcode/");
   if (m === "OPTIONS") {
     if (!api || !c) return textRoute(403, "text/plain", "origin not allowed (config corsOrigins)\n");
     return textRoute(204, "text/plain", "", [...c, ...PREFLIGHT]);
@@ -574,6 +778,7 @@ function apiRoute(request) {
     }, hdrs);
   }
   if (p === "/scripts" || p.startsWith("/scripts/")) return scriptsRoute(request, hdrs);
+  if (p === "/gcode" || p.startsWith("/gcode/")) return gcodeRoute(request, hdrs);
   if (p === "/status" && m === "GET" && c) return jsonRoute(200, status(), hdrs);
   return undefined;
 }
@@ -608,6 +813,11 @@ function handleRoute(request) {
   if (p === "/stop") { if (stream) stream.stop(); stopUartTest(); dumpRx("stop"); diag.stop(); return json(status()); }
   if (p === "/start") {
     const q = query(request.query);
+    if (q.gcode !== undefined) {   // v94: /start?gcode=<name>&mode=paced: stream a stored G-code file
+      if (stream && stream.state === RUNNING) return json({ error: "running", ...status() });
+      if (!gstore) return json({ error: "G-code store unavailable" });
+      try { loadGcode(q.gcode); } catch (e) { return json({ error: e.message }); }
+    }
     const mode = q.mode === "free" ? "free" : "paced";
     const r = startStream(mode, num(q.baud, cfg.baud), num(q.n, cfg.inflight), q);
     return json({ ...r, ...status() });
@@ -653,7 +863,7 @@ function startHttpOnce() {
   startHttp();
 }
 function runWifiUpTestsThen(done) {
-  if (wifiTestsRan) { if (done) done(); return; }
+  if (wifiTestsRan || !cfg.bootTests) { wifiTestsRan = true; if (done) done(); return; }
   if (stream && stream.state === RUNNING) {
     log("wifi: up; deferring wifi-up tests until the stream finishes");
     if (done) done();
@@ -681,6 +891,8 @@ function after() {
   if (afterRan) return;
   afterRan = true;
   if (wifiInfo.state === "up") startHttpOnce();
+  readyXs = MemDiag.xs();
+  runPendingJob();
   log(`ready: heap ${JSON.stringify(sampleHeap())} peak ${JSON.stringify({ chunk: peak.chunk, slot: peak.slot, minFree: peak.minFree === Infinity ? -1 : peak.minFree })}`);
   if (cfg.mode === "paced" || cfg.mode === "free") startStream(cfg.mode, cfg.baud, cfg.inflight);
   else if (cfg.mode === "uarttest") startUartTest(cfg.baud);
@@ -726,6 +938,7 @@ function cycleWiFi(extra) {
 // ---- boot chain ----
 const TESTBYTES = num(config.testBytes, 96 * 1024);
 Timer.set(guard(() => {
+  if (!cfg.bootTests) { wifiHandle = beginWiFi({}); return; }
   gcTest("no-wifi");
   genTest("no-wifi", TESTBYTES, () => {
     wifiHandle = beginWiFi({});

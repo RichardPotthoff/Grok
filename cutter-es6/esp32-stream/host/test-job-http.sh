@@ -41,7 +41,7 @@ chk "/status job.last shows the syntax error" "$(curl -s $U/status > $T/s; js $T
 chk "POST /job runtime error -> 400 runtime" "$(code -X POST $J --data-binary @$T/fx/job-runtime.json $U/job)/$(js $T/r "['error']['phase']")/$(js $T/r "['error']['message']")" "400/runtime/cannot coerce null to object"
 chk "POST /job that prints nothing -> 400 result" "$(code -X POST $J --data-binary @$T/fx/job-nothing.json $U/job)/$(js $T/r "['error']['phase']")" "400/result"
 chk "POST /job start:false compiles only" "$(code -X POST $J --data-binary @$T/fx/job-full.json $U/job)/$(js $T/r "['cursor']")/$(js $T/r "['via']")" "200/cutter-cb/show3D"
-echo "     spine example: compile $(js $T/r "['ms']") ms, heap peak +$(js $T/r "['mem']['peakExtra']") B (host malloc, 64-bit)"
+echo "     spine example: compile $(js $T/r "['ms']") ms, heap peak +$(js $T/r "['mem']['peakExtra']") B, parser arena $(js $T/r "['mem']['parser']") B (host malloc, 64-bit)"
 chk "state still idle" "$(curl -s $U/status > $T/s; js $T/s "['state']")" idle
 
 # CORS
@@ -55,7 +55,7 @@ chk "GET /status from localhost has allow-origin" "$(code -H 'Origin: http://127
 
 # the job that uses the saved library, streamed (paced)
 chk "POST /job (uses device script duck) -> 200, started" "$(code -X POST $J --data-binary @$T/fx/job-lib.json $U/job)/$(js $T/r "['devScripts']")/$(js $T/r "['started'].get('error')")" "200/['duck']/None"
-echo "     library job: compile $(js $T/r "['ms']") ms, heap peak +$(js $T/r "['mem']['peakExtra']") B; log: $(js $T/r "['log']")"
+echo "     library job: compile $(js $T/r "['ms']") ms, heap peak +$(js $T/r "['mem']['peakExtra']") B, parser arena $(js $T/r "['mem']['parser']") B; log: $(js $T/r "['log']")"
 chk "while streaming: POST /job -> 409" "$(code -X POST $J --data-binary @$T/fx/job-nothing.json $U/job)" 409
 chk "while streaming: PUT -> 409" "$(code -X PUT --data-binary @$T/fx/duck.js $U/scripts/duck2.js)" 409
 chk "while streaming: DELETE -> 409" "$(code -X DELETE $U/scripts/duck.js)" 409
