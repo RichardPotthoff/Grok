@@ -10,11 +10,6 @@
  * `fs` is injected (fs-file.js = Moddable `file` module on the ESP32 / Linux host; an in-memory one in tests):
  *   fs.list() -> [{file, size}], fs.read(file) -> string, fs.remove(file) -> bool,
  *   fs.open(file) -> {write(view), close()}, fs.rename(fromFile, toFile), fs.info() -> {total, used} | null
- *
- * v94: the same store holds the app's uploaded G-code: makeScriptStore(fs, {ext: ".gcode", maxScript: <bytes>,
- * single: true}) — names end in ".gcode" instead of ".js" (the two never see each other's files), and `single`
- * deletes every other file of the store before an upload starts (one G-code file of ~1 MB at a time: the flash
- * has room for one, not for an old and a new copy side by side).
  */
 export const MAX_NAME = 64;
 export const MAX_SCRIPT = 32768;
@@ -22,9 +17,8 @@ export const MAX_SCRIPT = 32768;
 const SEGMENT = /^[A-Za-z0-9 _.\-]+$/;
 
 /** normalized name, or throws Error("bad script name: …") */
-export function scriptName(name, ext = ".js") {
-  let n = String(name == null ? "" : name).replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-  if (n.toLowerCase().endsWith(ext)) n = n.slice(0, -ext.length);
+export function scriptName(name) {
+  const n = String(name == null ? "" : name).replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").replace(/\.js$/i, "");
   if (!n || n.length > MAX_NAME) throw new Error("bad script name: 1.." + MAX_NAME + " characters");
   for (const seg of n.split("/")) {
     if (!seg || seg === "." || seg === ".." || !SEGMENT.test(seg) || seg.trim() !== seg)
@@ -32,45 +26,39 @@ export function scriptName(name, ext = ".js") {
   }
   return n;
 }
-export const fileOf = (name, ext = ".js") => encodeURIComponent(name) + ext;
-export function nameOf(file, ext = ".js") {
-  if (!file.endsWith(ext)) return null;
-  try { return scriptName(decodeURIComponent(file.slice(0, -ext.length)), ext); } catch (e) { return null; }
+export const fileOf = (name) => encodeURIComponent(name) + ".js";
+export function nameOf(file) {
+  if (!file.endsWith(".js")) return null;
+  try { return scriptName(decodeURIComponent(file.slice(0, -3))); } catch (e) { return null; }
 }
 
 export function makeScriptStore(fs, opts) {
   const maxScript = (opts && opts.maxScript) || MAX_SCRIPT;
-  const ext = (opts && opts.ext) || ".js";
-  const single = !!(opts && opts.single);
-  const norm = (name) => scriptName(name, ext);
-  const fileOfName = (name) => fileOf(norm(name), ext);
   function list() {
     const out = [];
     for (const e of fs.list()) {
-      const name = nameOf(e.file, ext);
+      const name = nameOf(e.file);
       if (name !== null) out.push({ name, size: e.size });
     }
     out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return out;
   }
   function exists(name) {
-    const f = fileOfName(name);
+    const f = fileOf(scriptName(name));
     for (const e of fs.list()) if (e.file === f) return true;
     return false;
   }
   return {
-    maxScript, ext,
+    maxScript,
     list,
     exists,
-    name: norm,
-    file: fileOfName,
     /** text, or undefined if there is no such script */
     read(name) {
-      const f = fileOfName(name);
+      const f = fileOf(scriptName(name));
       for (const e of fs.list()) if (e.file === f) return e.size ? fs.read(f) : "";
       return undefined;
     },
-    remove(name) { return fs.remove(fileOfName(name)); },
+    remove(name) { return fs.remove(fileOf(scriptName(name))); },
     info() {
       const i = fs.info();
       const l = list();
@@ -80,14 +68,12 @@ export function makeScriptStore(fs, opts) {
     },
     /** streaming upload: writer for `length` bytes (Content-Length), committed when all have arrived */
     begin(name, length) {
-      const n = norm(name);
+      const n = scriptName(name);
       if (!(length >= 0)) throw new Error("length required");
-      if (length > maxScript) throw new Error((ext === ".js" ? "script" : "file") + " too large: " + length + " > " + maxScript + " bytes");
-      if (single) for (const e of list()) if (e.name !== n) fs.remove(fileOf(e.name, ext));
+      if (length > maxScript) throw new Error("script too large: " + length + " > " + maxScript + " bytes");
       const i = fs.info();
       if (i && i.total > 0 && i.total - i.used < length + 8192) throw new Error("flash store full (" + i.used + " of " + i.total + " bytes used)");
-      const f = fileOf(n, ext), tmp = f + ".tmp";
-      if (single) fs.remove(f);      // no room for the old and the new copy side by side
+      const f = fileOf(n), tmp = f + ".tmp";
       fs.remove(tmp);
       const h = fs.open(tmp);
       let got = 0, open = true;

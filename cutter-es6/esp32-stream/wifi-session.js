@@ -98,7 +98,7 @@ export function startWiFi(options) {
     log("wifi: no ssid (mcconfig ... ssid=NAME password=SECRET)");
     info.state = "off";
     if (callbacks.onTimeout) callbacks.onTimeout();
-    return { info: info, close: function () {} };
+    return { info: info, close: function () {}, leave: function () {} };
   }
 
   const t0 = now();
@@ -108,6 +108,7 @@ export function startWiFi(options) {
   let retryTimer = null, readyTimer = null, attemptTimer = null, wifi = null;
   let everCalledConnect = false, sawConnecting = false, associatedThis = false;
   let didPreDisconnect = false;
+  let leaving = false;           // v95: leave() before a restart: no more retries
   const diagBuf = new Uint8Array(DIAG_WORDS * 4);
   if (!info.attemptsLog) info.attemptsLog = [];
   if (!info.events) info.events = [];
@@ -194,7 +195,7 @@ export function startWiFi(options) {
   }
 
   function scheduleRetry() {
-    if (retryTimer) return;
+    if (retryTimer || leaving) return;
     phase = "waiting";
     let wait;
     if (!firstRetryDone) {
@@ -360,6 +361,16 @@ export function startWiFi(options) {
 
   return {
     info: info,
+    /** v95: before a restart: stop retrying and disconnect, so the access point sees the station leave */
+    leave: function () {
+      leaving = true;
+      clearRetry();
+      clearAttemptTimer();
+      if (readyTimer && Timer.clear) Timer.clear(readyTimer);
+      readyTimer = null;
+      try { if (wifi && wifi.disconnect) { wifi.disconnect(); log("wifi: disconnected before the restart"); } }
+      catch (e) { log("wifi: disconnect before the restart failed (" + e + ")"); }
+    },
     close: function () {
       clearRetry();
       clearAttemptTimer();

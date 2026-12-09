@@ -4,7 +4,7 @@
  *
  *   defaultBase(location)        the board's own origin when the app was served from it (http://10.0.0.39/app/), else ""
  *   normBase("10.0.0.39")        "http://10.0.0.39"
- *   makeDevice({fetch, base})    {status, list, read, save, remove, job, stop, gcodeList, putGcode, printGcode, removeGcode};
+ *   makeDevice({fetch, base})    {status, list, read, save, remove, job, stop};
  *                                 rejects with a DeviceError
  *                                 (.unreachable for network errors / timeouts, .status and .body for HTTP errors)
  *   checkSyntax(src)             null, or {message, line?} (line only where the engine reports one: Safari, Firefox)
@@ -12,9 +12,7 @@
  *   formatJobError(error)        one line for the log
  *   statusView(status)           rows [{key, value, warn?}] for the Printer panel
  *   treeNodes(list, state)       file-tree nodes for the read-only Device folder
- *   v94: gcodeText(lines)        the G-code file the app uploads ("Send G-code"): one "\n" after every line
- *        uploadTimeout(bytes)    ms to allow for an upload into the board's flash (generous: ~15 KB/s + 30 s)
- *        restartDone(s, bootId)  after a 202 "restarting to compile on a fresh heap": the job result once the board
+ *   v94: restartDone(s, bootId)  after a 202 "restarting to compile on a fresh heap": the job result once the board
  *                                is back (null while it is not), {ok, text} for the log
  */
 export const DEVICE_KEY = "cutter.device";
@@ -77,11 +75,6 @@ export function makeDevice({ fetch, base, timeoutMs = 6000, pageProtocol = "" })
     return data;
   }
   const enc = (name) => "/scripts/" + encodeURIComponent(name) + ".js";
-  const genc = (name) => "/gcode/" + encodeURIComponent(name) + ".gcode";
-  const qs = (q) => {
-    const parts = Object.entries(q || {}).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => k + "=" + encodeURIComponent(v));
-    return parts.length ? "?" + parts.join("&") : "";
-  };
   return {
     base: b,
     status: () => req("GET", "/status", { timeout: 4000 }),
@@ -92,12 +85,6 @@ export function makeDevice({ fetch, base, timeoutMs = 6000, pageProtocol = "" })
     /** resolves with the job reply ({ok: true, ...}); a script error rejects with .body = {ok: false, error, log} */
     job: (job) => req("POST", "/job", { body: JSON.stringify(job), type: "application/json", timeout: 60000 }),
     stop: () => req("GET", "/stop"),
-    // v94: the app's G-code in the board's flash (one file at a time), streamed from there
-    gcodeList: () => req("GET", "/gcode"),
-    /** body: string or Blob; q: {start: 1, mode, baud, n} */
-    putGcode: (name, body, q, timeout) => req("PUT", genc(name) + qs(q), { body, type: "text/plain", timeout: timeout || 180000 }),
-    printGcode: (name, q) => req("POST", genc(name) + qs(q)),
-    removeGcode: (name) => req("DELETE", genc(name)),
   };
 }
 
@@ -121,12 +108,6 @@ export function checkSyntax(src) {
   }
 }
 
-export function gcodeText(lines) {
-  const parts = [];
-  for (const line of lines) parts.push(line, "\n");
-  return parts.join("");
-}
-export const uploadTimeout = (bytes) => 30000 + Math.ceil((bytes / 15000) * 1000);
 export function restartDone(s, bootId) {
   if (!s || !s.bootId || s.bootId === bootId) return null;
   const job = s.job || {};

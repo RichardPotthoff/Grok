@@ -4,7 +4,7 @@
 function hostEnv(name) @ "xs_host_getenv";
 const keys = ["ssid", "password", "baud", "inflight", "autostart", "sliceMs", "ring", "hash", "httpPort",
   "txPin", "rxPin", "serialDevice", "exitWhenDone", "testBytes",
-  "scriptRoot", "corsOrigins", "maxJob", "jobMinFree", "bootTests", "jobMargin", "jobFresh", "maxGcode"];
+  "scriptRoot", "corsOrigins", "maxJob", "jobMinFree", "bootTests", "jobMargin", "jobFresh"];
 const config = {};
 for (const k of keys) { const v = hostEnv("ESP32_STREAM_" + k); if (v !== undefined) config[k] = v; }
 // v92: the flash script store is a directory here (must exist; host/run-host.sh and the tests create one)

@@ -352,7 +352,6 @@ export const API_HELP = [
   "show(b, {at, heading, stroke, width, fill, name})  page. call again to add",
   "show3D(b, printer?)  3D tube of the same path",
   "showGcode(source, printer?)  3D preview from G-code stream/File/text (width from E)",
-  "stream(b, printer?)  print b: on the board (job) it streams; in the app it downloads the G-code",
   "size(w, h)          Fit window in world units. omit to fit the path",
   "line(from, to, extra?)     turn-line-turn",
   "biarc(from, to, p=1, extra?)  G1 biarc",
@@ -377,10 +376,6 @@ export class DrawingRepl {
     this._quiet = false;
     this._replaceOnShow = false;
     this.viewSize = null;
-    // v94 "Send G-code": while _capture is {base?}, what the (non-quiet) script prints is recorded instead:
-    // _capture.queued = {block, printer, via} from stream / downloadGcode, _capture.preview from show3D;
-    // printer(over) adds over to _capture.base (the job settings), as on the board (esp32-stream/job-runner.js)
-    this._capture = null;
   }
 
   reset() {
@@ -669,10 +664,6 @@ export class DrawingRepl {
       },
       show3D(b, printer) {
         if (self._quiet) return null;
-        if (self._capture) {
-          if (b) self._capture.preview = { block: asBlock(b), printer: printer || printerDefaults(self._capture.base), via: "show3D" };
-          return null;
-        }
         const mesh = tubeMesh(asBlock(b), printer);
         const hook = typeof window !== "undefined" && window.drawingRepl && window.drawingRepl.show3d;
         if (hook) hook(mesh);
@@ -707,7 +698,7 @@ export class DrawingRepl {
         self.note(args.map(describe).join(" "));
       },
       printer(over) {
-        return printerDefaults(self._capture ? { ...(self._capture.base || {}), ...(over || {}) } : over);
+        return printerDefaults(over);
       },
       gcode(block, printer) {
         return gcodeLines(asBlock(block), printer);
@@ -719,26 +710,13 @@ export class DrawingRepl {
         return tubeMesh(asBlock(block), printer);
       },
       downloadGcode(name, block, printer) {
-        if (self._capture) {
-          if (!self._quiet) self._capture.queued = { block: asBlock(block), printer: printer || printerDefaults(self._capture.base), via: "downloadGcode", name };
-          return "queued";
-        }
         return downloadLines(name || "part.gcode", gcodeLines(asBlock(block), printer));
-      },
-      /** v92 on the board: print this; in the app: download its G-code (Send G-code: upload it to the board) */
-      stream(block, printer) {
-        if (self._capture) {
-          if (!self._quiet) self._capture.queued = { block: asBlock(block), printer: printer || printerDefaults(self._capture.base), via: "stream" };
-          return "queued";
-        }
-        return downloadLines((self._scriptName || "part").split("/").pop() + ".gcode", gcodeLines(asBlock(block), printer));
       },
       preview3d(block, printer) {
         return this.show3D(block, printer);
       },
       form(title, fields) {
-        // Send G-code (_capture): the defaults, as in a job on the board
-        const hook = !self._capture && typeof window !== "undefined" && window.drawingRepl && window.drawingRepl.form;
+        const hook = typeof window !== "undefined" && window.drawingRepl && window.drawingRepl.form;
         if (!hook) return Promise.resolve(Object.fromEntries((fields || []).map((f) => [f.key, f.value])));
         return hook(title, fields);
       },

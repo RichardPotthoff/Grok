@@ -14,8 +14,18 @@
  * config key `corsOrigins` (comma separated, "*" = any). POST /job requires content-type application/json,
  * so a cross-origin page cannot send a job as a "simple" request without the preflight that the allow-list refuses.
  */
-export function corsAllowed(origin, extra) {
+/** v95: the Origin is the board itself (the app served from http://10.0.0.39/app/ sends Origin http://10.0.0.39 on
+ *  POST): its host[:port] equals the request's Host header, or the board's own IP address */
+export function sameOrigin(origin, host, ip) {
+  const m = /^https?:\/\/([^\/]+)$/i.exec(String(origin || ""));
+  if (!m) return false;
+  const norm = (x) => String(x).toLowerCase().replace(/:(80|443)$/, "");
+  const h = norm(m[1]);
+  return (!!host && h === norm(host)) || (!!ip && (h === norm(ip) || h.split(":")[0] === norm(ip)));
+}
+export function corsAllowed(origin, extra, host, ip) {
   if (!origin) return false;
+  if (sameOrigin(origin, host, ip)) return true;
   if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return true;
   if (!extra) return false;
   for (const o of String(extra).split(",")) {
@@ -24,8 +34,8 @@ export function corsAllowed(origin, extra) {
   }
   return false;
 }
-export function cors(origin, extra) {
-  if (!corsAllowed(origin, extra)) return null;
+export function cors(origin, extra, host, ip) {
+  if (!corsAllowed(origin, extra, host, ip)) return null;
   return [["access-control-allow-origin", origin], ["vary", "origin"]];
 }
 export const PREFLIGHT = Object.freeze([

@@ -44,8 +44,7 @@
 			"./job-cursor",
 			"./script-store",
 			"./fs-file",
-			"./http-body",
-			"./file-ring"
+			"./http-body"
 		],
 		"wifi-local": "./wifi-local",
 		"es6/*": [
@@ -93,7 +92,6 @@
 		"script-store",
 		"fs-file",
 		"http-body",
-		"file-ring",
 		"memdiag"
 	],
 	"data": {

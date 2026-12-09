@@ -19,11 +19,6 @@ export function fsFile(root) {
       const h = new File(p(f));
       try { return h.read(String); } finally { h.close(); }
     },
-    /** v94: sequential reads of a big file (the G-code store): {size, read(n) -> ArrayBuffer, close()} */
-    reader(f) {
-      let h = new File(p(f));
-      return { size: h.length, read(n) { return h.read(ArrayBuffer, n); }, close() { if (h) { h.close(); h = null; } } };
-    },
     remove(f) { try { return File.delete(p(f)); } catch (e) { return false; } },
     open(f) {
       const h = new File(p(f), true);

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import {
   defaultBase, normBase, makeDevice, checkSyntax, deviceName, formatJobError, statusView, treeNodes, isDevicePath,
-  gcodeText, uploadTimeout, restartDone,
+  restartDone,
 } from "../../es6/device-client.js";
 
 let n = 0;
@@ -99,23 +99,7 @@ await t("treeNodes", () => {
   assert.equal(nodes[2].parent, "Device/lib");
   assert.equal(treeNodes([]).at(-1).id, "dev:!");
 });
-await t("v94 G-code: requests, text, timeout, restart result, panel rows", async () => {
-  const calls = [];
-  const fetch = async (url, o) => { calls.push([o.method, url, o.headers && o.headers["content-type"], o.body]); return json(200, { ok: true }); };
-  const d = makeDevice({ fetch, base: "10.0.0.39" });
-  await d.gcodeList();
-  await d.putGcode("my part", "G1 X1\n", { start: 1, mode: "paced", baud: 115200, n: undefined });
-  await d.printGcode("spine", { mode: "free" });
-  await d.removeGcode("spine");
-  assert.deepEqual(calls, [
-    ["GET", "http://10.0.0.39/gcode", undefined, undefined],
-    ["PUT", "http://10.0.0.39/gcode/my%20part.gcode?start=1&mode=paced&baud=115200", "text/plain", "G1 X1\n"],
-    ["POST", "http://10.0.0.39/gcode/spine.gcode?mode=free", undefined, undefined],
-    ["DELETE", "http://10.0.0.39/gcode/spine.gcode", undefined, undefined],
-  ]);
-  assert.equal(gcodeText(["G28", "G1 X1"]), "G28\nG1 X1\n");
-  assert.equal(gcodeText([]), "");
-  assert.ok(uploadTimeout(1117699) > 100000 && uploadTimeout(0) === 30000);
+await t("v94 restart result, panel rows", async () => {
   const err = { phase: "memory", name: "RangeError", message: "out of memory: compile needs ~66 KB" };
   assert.equal(formatJobError(err).includes("out of memory"), true);
   assert.equal(restartDone(null, "a"), null);

@@ -521,7 +521,24 @@ Flash v81, then on the Pi: `python3 pi/printer_sim.py --expect 2f230e05` on `/de
 page set `driver=idf` and **start paced**. Progress should show `acks` rising with `lines`, and the
 simulator should finish with checksum `2f230e05`.
 
-## v94: why "invalid script", and how the compile now fits (or the G-code goes to flash)
+## v95: restart after a print, same-origin CORS, G-code upload removed
+
+* **Restart after a job's print** (`jobFresh`, default on): when a job's stream ends (done or stopped), the board saves the last job and stream
+  result to `last-result.json` in flash, disconnects Wi-Fi (so the access point sees the station leave and does not reject the rejoin), and restarts
+  about 2 s later. It comes back with a fresh heap (~90 KB free). Streams of the built-in duck (`GET /start`) do not restart. The 202 path
+  (compile on a fresh heap) disconnects Wi-Fi the same way.
+* **A new `POST /job` while a previous job is still loaded** (a compile-only job with `start: false`, or anything left over) takes the same 202 path:
+  the job is saved and compiled after the restart, instead of compiling on the heap that still holds the previous design (v94: a second job with
+  ~45 KB free passed `jobMinFree` and hit `XS abort: memory full`).
+* **`/status` after the restart** still shows the last job and the last stream (state, lines, checksum) from before it: restored from
+  `last-result.json` at boot (the file is removed after reading).
+* **CORS**: an `Origin` whose host[:port] equals the request's `Host` header or the board's own IP is allowed, so the app served from
+  `http://10.0.0.39/app/` can `POST /job` (it sends `Origin: http://10.0.0.39`; v94 answered 403 "origin not allowed").
+* **Removed**: the v94 G-code-to-flash upload (`/gcode` endpoints, `file-ring.js`, the app's **Send G-code** button, the client methods).
+  `partitions.csv` is unchanged from v94 (no re-format of storage when flashing v95 over v94).
+* Service worker `sw.js`: `cutter-offline-v95-20261209`.
+
+## v94: why "invalid script", and how the compile now fits
 
 v93 on the board: both the spine example and the duck-library job failed with `SyntaxError: invalid script`
 (`peakExtra 61864`, `minFree 860/712`), and the very first run aborted with `XS abort: native stack overflow` and a reboot.
@@ -562,19 +579,10 @@ was ready because the boot built the built-in duck once (about +33 KB), and the 
   When a restart would be enough (`freshFree` from the XS growth since boot), the board saves the job to `pending-job.json`, answers **202**
   `{restarting: true, freshFree}`, restarts (700 ms later) and compiles it once on the fresh heap (the file is removed first, so no boot loop).
   `/status` `job.last` shows the result; the app waits for the new `bootId`. After a restart, a job that still does not fit gets the 503 with the hint
-  "already on a fresh heap: make the script smaller, or send its G-code".
-* **G-code in flash (the fallback; works at any script size)**: `PUT /gcode/<name>.gcode[?start=1&mode=paced|free&baud=…]` streams the body
-  (chunked, as `/scripts`) into LittleFS (one file at a time, up to `maxGcode` = 1.5 MB, `<file>.tmp` + rename), counts the lines and stores
-  `{lines, size}`; `GET /gcode` lists, `POST /gcode/<name>.gcode[?mode=…]` and `GET /start?gcode=<name>` stream it, `DELETE` removes it.
-  The stream reads the file sequentially (`file-ring.js`, same interface and same bytes as `gcodeRing`; a last `"\n"` is added if missing)
-  on the same paced / free path, so `/status` shows `job.loaded {via: "uploaded G-code", cursor: "gcode-file", expect.lines}` and the
-  Printer panel the progress %. 409 while streaming or compiling.
-* **App**: **Send G-code** (editor bar): runs the script in the app (`stream()`, `downloadGcode()` or `show3D()` mark the block; `printer()` gets the form's
-  settings; the 3D preview and the "save?" form are skipped), makes the G-code and uploads it (`device.putGcode`, timeout 30 s + ~15 KB/s). A job that is
-  refused with a memory error suggests it. A 202 is followed until the board is back (`restartDone`). The Printer panel row **heap** also shows the XS
-  heaps and the spare stack; **last job** shows "restarting …".
-* `partitions.csv`: app partition 0x240000 (2.25 MB; the v94 firmware is 1,965,232 B = 83 %), `storage` 0x250000 + 0x1B0000 (1.69 MB; holds the 1.07 MB spine
-  G-code). **Flashing this table re-formats the storage partition: copy your device scripts first** (`curl http://10.0.0.39/scripts/<name>.js`).
+  "already on a fresh heap: make the script smaller, or split off a library script on the device".
+* **App**: a job answered 202 is followed until the board is back (`restartDone`). The Printer panel row **heap** also shows the XS
+  heaps and the spare stack; **last job** shows "restarting …". (v94 also had a **Send G-code** button that uploaded G-code to flash; v95 removed it.)
+* `partitions.csv`: app partition 0x240000 (2.25 MB; the v94 firmware is 1,965,232 B = 83 %), `storage` 0x250000 + 0x1B0000 (1.69 MB). **Flashing this table re-formats the storage partition: copy your device scripts first** (`curl http://10.0.0.39/scripts/<name>.js`).
 * New natives in `memdiag`: `parserPeak()`, `stack()`, `xs()`, `restart()`; `/status` `memdiag` gets `xs {chunkUsed, chunkHeld, slotUsed, slotHeld}` and `stackFree`;
   every job reply has `mem.parser` (the parser's peak arena, with instruments) and `stackFree`.
 
@@ -585,10 +593,9 @@ was ready because the boot built the built-in duck once (about +33 KB), and the 
 | v93 | 62.8 KB | fails (invalid script) | fails |
 | v94 fresh boot (bootTests off, stack +6 KB) | ≈ 62.8 + 32.7 − 6 ≈ **89 KB** | fits, ~12 KB spare | fits, ~20 KB spare |
 | v94 after one job (heaps stay grown, ≈ 57 KB) | ≈ 57 KB | 503 or 202 restart (a restart gives the 89 KB) | 202 restart |
-| any, any size | | `PUT /gcode`: nothing compiled on the board | |
 
-The 4 KB `largest` block is also required; with a first compile the margin is thin: if your board says 503 "needs ~X", send the G-code (or save the
-big script's library part on the device and keep the job small). Library scripts saved on the device (`lib/x.js`) are smaller jobs, but they run
+The 4 KB `largest` block is also required; with a first compile the margin is thin: if your board says 503 "needs ~X", save the
+big script's library part on the device and keep the job small. Library scripts saved on the device (`lib/x.js`) are smaller jobs, but they run
 in the same heap.
 
 ### Not done (and why)
@@ -613,23 +620,18 @@ mcconfig -i -m -p esp32/nodemcu -t build  ssid="YourSSID" password="$WIFI_PW"
 mcconfig -i -m -p esp32/nodemcu -t deploy ssid="YourSSID" password="$WIFI_PW"
 sh pi/job-smoke.sh 10.0.0.39                    # store + compile checks with the memory numbers (a 202 waits for the restart)
 python3 pi/printer_sim.py --port /dev/gcode-uart --buffer 4 --speed 20000 --idle 30 &
-sh pi/job-smoke.sh 10.0.0.39 --print            # also streams the duck job and a 1 MB G-code file from flash
+sh pi/job-smoke.sh 10.0.0.39 --print            # also streams the duck job
 ```
 
-Config keys (all optional, on the `mcconfig` line): `bootTests=1` (old boot tests), `jobMargin=8192`, `jobFresh=0` (never restart for a job),
-`maxGcode=1572864`.
+Config keys (all optional, on the `mcconfig` line): `bootTests=1` (old boot tests), `jobMargin=8192`, `jobFresh=0` (never restart for a job).
 
 ### Tests (host)
 
-`node host/test-job.js` (11: memory errors, `compileNeed`, invalid-script mapping, pre-check, G-code store), `node host/test-file-ring.js` (5: the spine
-G-code 1,117,699 B / 35,084 lines / 6b7c6f19 through the file ring, odd sizes, the paced `uart-stream`), `node host/test-device-client.js` (8),
-`sh host/test-gcode-http.sh` (real HTTP server: PUT / list / POST / DELETE, paced and free stream from flash = 6b7c6f19, 409s, 503 with simulated free heap
-(`ESP32_STREAM_simFree`), 202 + restart (`execv`) + compile after the restart, the printer's bytes = the uploaded file),
-`sh host/test-job-http.sh`, `sh host/test-app-browser.sh` (now also **Send G-code**: 35,080 lines uploaded and streamed to done), and the v93 tests unchanged
-(`run-host.sh free|paced` 9bf68209, `test-app-http.sh`, `test-app-route.js`, the other `host/test-*.js`).
+`node host/test-job.js` (memory errors, `compileNeed`, invalid-script mapping, pre-check, CORS), `node host/test-device-client.js`,
+`sh host/test-job-http.sh`, `sh host/test-app-browser.sh`, and the v93 tests (`run-host.sh free|paced` 9bf68209, `test-app-http.sh`, `test-app-route.js`).
 `es6-cb/run-xs.sh` prints 2097e510 / 35,086 lines for the `duck` bench case with stock xst on v93 and on v94 alike: that case is a different G-code
 (bench printer settings) from the board's built-in duck (9bf68209, 35,089 lines); the Node value for the built-in duck is 6b7c6f19.
-The host upload of 1.1 MB takes ~15 s only because the Linux socket module polls every 20 ms; lwIP on the board is event driven.
+
 
 ###  v83: free mode with driver=idf, "output full", and a tio disconnect
 
@@ -1144,7 +1146,8 @@ curl -H content-type:application/json -d '{"script":"stream(await load(\"myparts
   * a paced stream of the duck loaded from the saved `duck.js`, with 409 for job / PUT / DELETE while streaming;
   * the device checksum 9bf68209 and 35,089 lines, then DELETE and a job that now fails.
 * The existing tests all pass unchanged: `run-host.sh free|paced` (9bf68209), `test-app-http.sh`, `test-app-route.js`, and
-  the other `host/test-*.js`. `es6-cb/bench-compare.js` gives 6b7c6f19 under Node and 9bf68209 under xst.
+  the other `host/test-*.js`. `es6-cb/bench-compare.js` gives 6b7c6f19 under Node for the built-in duck; `es6-cb/run-xs.sh` (stock xst) prints
+  2097e510 / 35,086 lines for its `duck` bench case, which uses different printer settings than the board's built-in duck (9bf68209, 35,089 lines).
 
 ## v93: the app's Device folder, Send job, and the Printer panel
 
@@ -1179,7 +1182,7 @@ The app half of GB-10, on top of v92. The board side is unchanged except for two
   * **Stop** asks for confirmation, then sends `GET /stop`.
 * **load() in the app** finds app scripts first. If none matches, the app runs the device's copy, the same longest-prefix
   rule as on the board. So a job script that uses `load("duck/outline")` also runs in the app before you send it.
-* **Service worker:** none in the single-file bundle (v92). `sw.js` is `cutter-offline-v94-20261208` (v93: `-v93-20261207`) and precaches
+* **Service worker:** none in the single-file bundle (v92). `sw.js` is `cutter-offline-v95-20261209` (v94: `-v94-20261208`) and precaches
   `es6/device-client.js`.
 
 ### Cross-origin use (downloaded copy on Pythonista's http.server)

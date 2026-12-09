@@ -1,6 +1,6 @@
 # esp32-stream v94: 4 MB ESP-WROOM-32. The app partition is 2.25 MB (the v94 firmware is ~1.95 MB) to make a
-# 1.69 MB LittleFS "storage" partition for /scripts and the app's uploaded G-code (/gcode: one file, e.g. the
-# spine example's 1.07 MB; LittleFS gives every file at least one 4 KB block). v92/v93 had 0x390000 + 0x060000.
+# 1.69 MB LittleFS "storage" partition for /scripts (LittleFS gives every file at least one 4 KB block; v95 removed the
+# v94 G-code upload, the layout is unchanged so flashing v95 does not re-format storage). v92/v93 had 0x390000 + 0x060000.
 # Flashing this table re-formats the storage partition on first boot (the old LittleFS is not at the new offset;
 # the file module formats it): the saved device scripts are lost — copy them first (curl .../scripts/<name>.js).
 # Name,   Type, SubType, Offset,   Size, Flags

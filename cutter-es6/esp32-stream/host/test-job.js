@@ -150,6 +150,13 @@ await t("http-body: CORS allow-list", () => {
   assert.ok(corsAllowed("http://any", "*"));
   assert.deepEqual(cors("http://localhost:8000"), [["access-control-allow-origin", "http://localhost:8000"], ["vary", "origin"]]);
   assert.equal(cors("http://evil.example"), null);
+  // v95: the app served from the board itself (http://10.0.0.39/app/) sends Origin http://10.0.0.39
+  assert.ok(corsAllowed("http://10.0.0.39", "", "10.0.0.39"));
+  assert.ok(corsAllowed("http://10.0.0.39", "", "10.0.0.39:80"));     // Host header with the port
+  assert.ok(corsAllowed("http://10.0.0.39", undefined, undefined, "10.0.0.39"));   // the board's own IP
+  assert.ok(!corsAllowed("http://evil.example", "", "10.0.0.39", "10.0.0.39"));
+  assert.ok(!corsAllowed("http://10.0.0.39", "", undefined, undefined));
+  assert.deepEqual(cors("http://10.0.0.39", "", "10.0.0.39"), [["access-control-allow-origin", "http://10.0.0.39"], ["vary", "origin"]]);
 });
 await t("http-body: body route (chunks, 411 / 413, async result, errors)", async () => {
   const fake = (headers, body, opts, chunk = 5) => new Promise((resolve) => {
@@ -202,20 +209,5 @@ await t("v94 memory: compileNeed, 'invalid script' is out of memory, pre-check r
   assert.deepEqual(seen, ["job:" + job.length, "device script duck:" + lib.length]);
   r = await makeJobRunner({ DrawingRepl, printerDefaults, store: st, memCheck: check(/^$/) }).run({ script: job });
   assert.equal(r.ok, true);
-});
-await t("v94 G-code store: .gcode names beside .js scripts, single file, sizes", () => {
-  const fs = memFs(1 << 22), scripts = makeScriptStore(fs), g = makeScriptStore(fs, { ext: ".gcode", maxScript: 3 << 20, single: true });
-  put(scripts, "duck", "x");
-  put(g, "a.gcode", "G1 X1\n");
-  assert.deepEqual(g.list(), [{ name: "a", size: 6 }]);
-  assert.deepEqual(scripts.list(), [{ name: "duck", size: 1 }]);
-  assert.equal(g.file("a.gcode"), "a.gcode");
-  assert.equal(g.name("dir/b.GCODE"), "dir/b");
-  put(g, "b", "G1 X2\n");                         // single: the other file goes
-  assert.deepEqual(g.list(), [{ name: "b", size: 6 }]);
-  assert.deepEqual(scripts.list(), [{ name: "duck", size: 1 }]);
-  assert.throws(() => g.begin("c", 4 << 20), /file too large/);
-  assert.equal(nameOf("a.gcode"), null);            // the script store does not see G-code
-  assert.equal(nameOf("a.js", ".gcode"), null);
 });
 console.log(`job: all ${n} tests passed`);

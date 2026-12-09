@@ -56,6 +56,13 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## Restart after a print, same-origin CORS, no G-code upload (v95)
+
+- Board: when a job's stream ends (done / stopped) the board saves the last job / stream result to `last-result.json`, disconnects Wi-Fi and restarts (fresh heap, ~90 KB). A new `POST /job` while a previous job is still loaded (compile-only job) takes the 202 restart-and-compile path. `/status` after the restart shows the restored last result. The built-in duck's `/start` does not restart.
+- CORS: an Origin whose host equals the request's `Host` header or the board's IP is allowed (the app served from `http://10.0.0.39/app/`).
+- Removed the v94 G-code-to-flash upload (`/gcode`, `file-ring.js`, app **Send G-code**, client methods). `partitions.csv` unchanged from v94.
+- SW `cutter-offline-v95-20261209`.
+
 ## Compile fits the ESP32; Send G-code (v94)
 
 - Root cause of "invalid script" on the board: the XS parser arena (spine example 61,440 B for 2,968 chars; the byte code `malloc` happens while the arena is alive) against 62.8 KB free; XS heaps never shrink and the boot built a duck (+33 KB). Details and numbers: `esp32-stream/README.md` "v94".
