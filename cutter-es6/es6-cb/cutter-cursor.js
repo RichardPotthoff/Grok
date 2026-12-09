@@ -30,7 +30,7 @@ export function cutterCursor(st) {
     st, ph: OP, k: -1, count: 0,
     i: 0,                                   // ROWS index
     pass: 0, hi: 0, l: 0,                   // HELIX (integer pass; layer = pass*hl)
-    bi: 0, zNow: 0, b: null, sp: null, P: null, o: null,   // spine
+    bi: 0, zNow: 0, sp: null, P: null, Lay: null, o: null, it: null, bx: 0, bz: 0, bw: 0,   // spine (v97: bricks streamed by `it`)
     d: 0, Lo: 0, R: 0, Ro: 0, total: 0, hlFull: 0, m0: 0, m1: 0, m2: 0, i0: 0, f0: 0,
     u: 0, j: 0, guard: 0,                   // PIECE
     q: 0, nc: 0, ua: 0, s: 0, th: 0, u1: 0, // CUT
@@ -74,9 +74,9 @@ function travelSetup(c, cur, to, zFrom, zTo, next) {
 
 /** Start the body of bead c.b (after its travel), or skip it; sets the phase. */
 function beadBody(c) {
-  const b = c.b, sp = c.sp, o = c.o, st = c.st;
-  c.zNow = b.z;
-  const d = b.x;
+  const sp = c.sp, o = c.o, st = c.st;
+  c.zNow = c.bz;
+  const d = c.bx;
   const Lo = sp.offsetLength(d);
   if (!(Lo > 0)) { c.bi++; c.ph = BEAD; return; }
   c.d = d; c.Lo = Lo;
@@ -102,9 +102,9 @@ export function cursorNext(c) {
         const op = ops[c.k];
         if (op.kind === "rows") { c.i = 0; c.ph = ROWS; }
         else if (op.kind === "spine") {
-          const sp = op.sp, P = sp.plan();
+          const sp = op.sp, P = sp.table();
           if (!(P.n > 0) || !(P.Ln > 0)) break;
-          c.sp = sp; c.P = P; c.o = sp.opts;
+          c.sp = sp; c.P = P; c.Lay = sp.layout(); c.o = sp.opts; c.it = sp.bricks();
           const cur = st.cur; cur[0] = 0; cur[1] = 0; cur[2] = 0;
           c.zNow = 0; c.bi = 0; c.ph = BEAD;
         } else {
@@ -151,12 +151,13 @@ export function cursorNext(c) {
         return row;
       }
       case BEAD: {
-        const P = c.P, beads = P.beads;
-        if (c.bi >= beads.length) { c.ph = BLADE; break; }
-        const b = beads[c.bi];
-        c.b = b;
-        seamPoseCb(st, P, b.x, b.seam, st.start);
-        travelSetup(c, st.cur, st.start, c.zNow, b.z, PIECE);   // PIECE here means: then beadBody()
+        const P = c.P, nx = c.it.next();
+        if (nx.done || nx.value[3] >= c.Lay.stop) { c.it = null; c.ph = BLADE; break; }
+        const r = nx.value, o = c.o, Ln = P.Ln;
+        c.bx = r[0]; c.bz = r[1]; c.bw = r[2];
+        const seam = Ln > 0 ? (((o.seam0 + c.bi * o.jog) % Ln) + Ln) % Ln : 0;   // bead index c.bi
+        seamPoseCb(st, P, c.bx, seam, st.start);
+        travelSetup(c, st.cur, st.start, c.zNow, c.bz, PIECE);   // PIECE here means: then beadBody()
         break;
       }
       case TRAVEL: {
@@ -207,16 +208,16 @@ export function cursorNext(c) {
         break;
       }
       case CUT: {
-        const extra = st.spineEx, b = c.b, s = c.s, th = c.th, ua = c.ua;
+        const extra = st.spineEx, s = c.s, th = c.th, ua = c.ua;
         const ub = st.cuts[c.q];
         const frac = s > 1e-12 ? (ub - ua) / s : 1;
         const ss = s > 1e-12 ? s * frac : 0;
         const tt = th * frac;
         const h0 = hlAt(ua, c.R, c.Lo, c.Ro, c.hlFull);
         const h1 = hlAt(ub, c.R, c.Lo, c.Ro, c.hlFull);
-        extra.width = b.w; extra.dw = 0;
+        extra.width = c.bw; extra.dw = 0;
         extra.hl = 0.5 * (h0 + h1); extra.dhl = h1 - h0;
-        extra.dz = 0; extra.z = b.z; extra.speed = c.o.speed;
+        extra.dz = 0; extra.z = c.bz; extra.speed = c.o.speed;
         row[0] = ss; row[1] = tt; row[2] = extra;
         stepArc(st.cur, ss, tt);
         c.ua = ub;
@@ -225,9 +226,9 @@ export function cursorNext(c) {
         return row;
       }
       case BLADE: {
-        const P = c.P;
-        if (P.blade) {
-          const to = seamPoseCb(st, P, 0, P.bladeSeam, st.to);
+        const P = c.P, Lay = c.Lay;
+        if (Lay.blade) {
+          const to = seamPoseCb(st, P, 0, Lay.bladeSeam, st.to);
           travelSetup(c, st.cur, to, c.zNow, c.zNow, OP);
         } else c.ph = OP;
         break;

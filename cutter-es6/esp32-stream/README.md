@@ -521,6 +521,16 @@ Flash v81, then on the Pi: `python3 pi/printer_sim.py --expect 2f230e05` on `/de
 page set `driver=idf` and **start paced**. Progress should show `acks` rising with `lines`, and the
 simulator should finish with checksum `2f230e05`.
 
+## v97: the spine is streamed brick by brick; the block trees are released after setup
+
+* `SpineBrickwork` no longer keeps the bead list (84 objects for the duck) or a copy of the brick rows: a counting pass finds the stop layer,
+  the bead count and the blade, and printing streams the bricks again from the brick generator (cross-section captured once as a Float64Array,
+  `flatArrange`); the outline is a Float64Array table. `cutter-cb` / `cutter-cursor` use the same stream.
+* `job-cursor.js`: once the cursor is set up, the spine's `outline` / `cross` and the helix `outline` (block trees) are released for the GC.
+* G-code unchanged (host `9bf68209`, xst duck `2097e510`). Host measurement (forced GC, slots x 16 B for the ESP32): live after compile
+  −40 KB, at stream start −39 KB, at the end of the example script −12 KB; the cursor drain is ~4 ms slower per full stream (xst), setup faster.
+* Service worker `sw.js`: `cutter-offline-v97-20261209`.
+
 ## v96: GET /run for a saved script, 503 while restarting, short stream-end log
 
 * **`GET /run?name=<saved script>`** runs `/scripts/<name>.js` from flash as the main job, exactly as if its text had been POSTed to `/job`
@@ -1205,7 +1215,7 @@ The app half of GB-10, on top of v92. The board side is unchanged except for two
   * **Stop** asks for confirmation, then sends `GET /stop`.
 * **load() in the app** finds app scripts first. If none matches, the app runs the device's copy, the same longest-prefix
   rule as on the board. So a job script that uses `load("duck/outline")` also runs in the app before you send it.
-* **Service worker:** none in the single-file bundle (v92). `sw.js` is `cutter-offline-v96-20261209` (v95: `-v95-20261209`) and precaches
+* **Service worker:** none in the single-file bundle (v92). `sw.js` is `cutter-offline-v97-20261209` (v96: `-v96-20261209`) and precaches
   `es6/device-client.js`.
 
 ### Cross-origin use (downloaded copy on Pythonista's http.server)

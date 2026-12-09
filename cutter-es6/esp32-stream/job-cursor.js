@@ -16,6 +16,12 @@ export function jobCursor(block, deps) {
   try {
     const st = deps.cutterCbState(block);
     const c = deps.cutterCursor(st);
+    // v97: printing needs only the tables cutterCbState captured (outline S/T/C, the flat cross-section,
+    // the helix rows); let the block trees go so the GC can free them before the stream starts
+    for (const op of st.ops) {
+      if (op.sp) { op.sp.outline = null; op.sp.cross = null; }
+      if (op.hx) op.hx.outline = null;
+    }
     return { kind: "cutter-cb", cursor: c, next: deps.cursorNext, reset() { deps.cursorReset(c); } };
   } catch (e) {
     why = String(e && e.message ? e.message : e);

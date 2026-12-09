@@ -56,6 +56,13 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## Spine streamed brick by brick, block trees released (v97)
+
+- `SpineBrickwork` (es6/brickwork.js) keeps no bead list: `table()` (outline S/T/C as Float64Array), `layout()` (one counting pass over the brick generator: stop layer, bead count, blade, blade seam, zEnd), `bricks()` (a fresh brick stream for every drain; the cross-section is captured once by the new `flatArrange()`, a Float64Array of walkArrange rows). `arcs()` streams the bricks a second time; seam = seam0 + k·jog. `plan()` / `beads()` still work but build the list on demand (not cached).
+- es6-cb `cutterCbState` / `spineArcsCb` / `cutterCursor`: the same brick stream instead of `plan().beads`. `esp32-stream/job-cursor.js`: after setup the spine's `outline` / `cross` and the helix `outline` are released.
+- Travel and ramp/overlap/wipe arithmetic unchanged (an ata connector / Slice would change the G-code). G-code byte-identical: xst duck `2097e510`, host firmware `9bf68209`, Node `6b7c6f19`; generator = callback = cursor rows (bench-compare).
+- Host, forced GC: live slots after compile 5,710 → 3,173 (−40 KB on the ESP32), at stream start 7,653 → 5,240 (−39 KB), end of the example script 7,160 → 6,432 (−12 KB). SW `cutter-offline-v97-20261209`.
+
 ## /run for saved scripts, 503 while restarting, short stream-end log (v96)
 
 - `GET /run?name=<saved script>[&temp=&bed=&filament=&nozzle=&mode=&baud=&inflight=&start=0]`: the saved `/scripts/<name>.js` as the main job (same path as POST /job). 409 busy, 404 missing, 403 for a foreign Origin.

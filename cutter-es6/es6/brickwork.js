@@ -107,6 +107,16 @@ export function* extrusionOrder(n) {
  */
 export function* walkArrange(block, start) {
   const row = [0, 0, 0, 0, 0];
+  if (block && block.type === "flatArrange") {
+    // v97: the same rows, read back from flatArrange() (no block tree, no arc generators)
+    const t = block.rows;
+    for (let i = 0; i < block.m; i++) {
+      const k = 5 * i;
+      row[0] = t[k]; row[1] = t[k + 1]; row[2] = t[k + 2]; row[3] = t[k + 3]; row[4] = t[k + 4];
+      yield row;
+    }
+    return;
+  }
   let x = start ? start[0] : 0;
   let y = start ? start[1] : 0;
   let th = start ? start[2] || 0 : 0;
@@ -128,6 +138,25 @@ export function* walkArrange(block, start) {
     y += chord * Math.sin(th + h);
     th += d;
   }
+}
+
+/**
+ * v97: walkArrange(block) captured once as a Float64Array of [x, y, θ, s, dθ] rows. walkArrange,
+ * spansAt, topOf and brickGenerator accept the result instead of the block and see the same numbers,
+ * so the block tree (e.g. a spine cross-section) need not stay reachable while the bricks are streamed.
+ * @param {Block} block
+ * @returns {{type: "flatArrange", rows: Float64Array, m: number}}
+ */
+export function flatArrange(block) {
+  let m = 0;
+  for (const r of walkArrange(block)) m++;
+  const rows = new Float64Array(5 * m);
+  let k = 0;
+  for (const r of walkArrange(block)) {
+    rows[k] = r[0]; rows[k + 1] = r[1]; rows[k + 2] = r[2]; rows[k + 3] = r[3]; rows[k + 4] = r[4];
+    k += 5;
+  }
+  return { type: "flatArrange", rows, m };
 }
 
 /**
@@ -507,62 +536,121 @@ export class SpineBrickwork extends Block {
       speed: opts.speed == null ? undefined : Number(opts.speed),
       blade: opts.blade || null,
     };
-    this._plan = null;
+    // v97: a one-shot iterable of brick rows is kept as an array (the bricks are walked twice)
+    if (!isBlockLike(crossSection) && crossSection != null && !Array.isArray(crossSection)) {
+      this.cross = Array.from(crossSection, (r) => Array.from(r));
+    }
+    this._table = null;   // {n, S, T, C, Ln, clamped}: the neutral outline (Float64Arrays)
+    this._bricksSrc = null; // flatArrange(cross) or the brick-row array
+    this._layout = null;  // {stop, nBeads, blade, bladeSeam, zEnd}
   }
 
   /**
-   * Neutral outline and the bead list. Cached.
-   * @returns {{n:number, S:number[], T:number[], C:number[], Ln:number,
+   * v97: the neutral outline as Float64Arrays: S (lengths), T (turns), C (cumulative length, n+1). Cached.
+   * @returns {{n:number, S:Float64Array, T:Float64Array, C:Float64Array, Ln:number, clamped:number}}
+   */
+  table() {
+    if (this._table) return this._table;
+    let n = 0;
+    for (const row of this.outline.arcs()) n++;
+    const S = new Float64Array(n), T = new Float64Array(n), C = new Float64Array(n + 1);
+    let i = 0;
+    for (const row of this.outline.arcs()) {
+      S[i] = row[0];
+      T[i] = row[1] || 0;
+      i++;
+    }
+    C[0] = 0;
+    for (let j = 0; j < n; j++) C[j + 1] = C[j] + S[j];
+    this._table = { n, S, T, C, Ln: C[n], clamped: 0 };
+    return this._table;
+  }
+
+  /**
+   * v97: a fresh stream of brick rows [x, z_top, width, layer, span, brick] (one reused row), in print
+   * order: brickGenerator over the cross-section (captured once with flatArrange), or the given rows.
+   */
+  bricks() {
+    const o = this.opts;
+    if (!this._bricksSrc) this._bricksSrc = isBlockLike(this.cross) ? flatArrange(this.cross) : this.cross || [];
+    const src = this._bricksSrc;
+    return src.type === "flatArrange"
+      ? brickGenerator(src, { hl: o.hl, wmin: o.wmin, wmax: o.wmax, z0: o.z0, z1: o.z1, stagger: o.stagger })
+      : src[Symbol.iterator]();
+  }
+
+  /**
+   * v97: one counting pass over bricks(): where the beads stop (first single-brick layer), how many
+   * beads there are, the blade and its seam. No bead list is kept. Cached.
+   * @returns {{stop:number, nBeads:number, blade:object|null, bladeSeam:number, zEnd:number}}
+   */
+  layout() {
+    if (this._layout) return this._layout;
+    const o = this.opts;
+    const Ln = this.table().Ln;
+    let stop = Infinity;
+    let blade = null;
+    let nBeads = 0, zEnd = 0, any = false;
+    // the layer being read: its brick count, its first brick, its extent; the bricks before it
+    let layer = NaN, cnt = 0, fx = 0, fz = 0, fw = 0, a = Infinity, b = -Infinity, lastZ = 0, before = 0, zBefore = 0;
+    const closeLayer = () => {
+      if (o.stopAtSingle && cnt === 1 && stop === Infinity) {
+        stop = layer;
+        blade = { layer, width: fw, x: fx, z: fz - o.hl };
+        nBeads = before;
+        zEnd = zBefore;
+        return true;
+      }
+      return false;
+    };
+    let done = false;
+    for (const r of this.bricks()) {
+      any = true;
+      if (r[3] !== layer) {
+        if (cnt > 0 && closeLayer()) { done = true; break; }
+        before += cnt;
+        if (cnt > 0) zBefore = lastZ;
+        layer = r[3]; cnt = 0; a = Infinity; b = -Infinity;
+        fx = r[0]; fz = r[1]; fw = r[2];
+      }
+      cnt++;
+      a = Math.min(a, r[0] - 0.5 * r[2]);
+      b = Math.max(b, r[0] + 0.5 * r[2]);
+      lastZ = r[1];
+    }
+    if (!done && !(cnt > 0 && closeLayer())) {
+      nBeads = before + cnt;
+      zEnd = cnt > 0 ? lastZ : zBefore;
+      if (o.blade && any) {
+        // no single-brick layer: the blade goes on top of the last layer
+        const bo = typeof o.blade === "object" ? o.blade : {};
+        blade = { layer: layer + 1, width: bo.ew_bottom ?? Math.min(o.wmax, b - a), x: 0, z: lastZ };
+      }
+    }
+    const bladeSeam = Ln > 0 ? (((o.seam0 + nBeads * o.jog) % Ln) + Ln) % Ln : 0;
+    if (blade) blade.seam = bladeSeam;
+    this._layout = { stop, nBeads, blade, bladeSeam, zEnd };
+    return this._layout;
+  }
+
+  /**
+   * Neutral outline and the bead list, built on demand (v97: not cached, nothing uses it while printing).
+   * @returns {{n:number, S:Float64Array, T:Float64Array, C:Float64Array, Ln:number,
    *   beads:object[], blade:object|null, bladeSeam:number, zEnd:number, clamped:number}}
    */
   plan() {
-    if (this._plan) return this._plan;
+    const t = this.table();
+    const L = this.layout();
+    return { n: t.n, S: t.S, T: t.T, C: t.C, Ln: t.Ln, beads: this.beads(), blade: L.blade, bladeSeam: L.bladeSeam, zEnd: L.zEnd, clamped: t.clamped };
+  }
+
+  /** Bead table [{k, x, z, w, layer, span, brick, seam}], fresh objects. */
+  beads() {
     const o = this.opts;
-    const S = [], T = [];
-    for (const row of this.outline.arcs()) {
-      S.push(row[0]);
-      T.push(row[1] || 0);
-    }
-    const n = S.length;
-    const C = new Array(n + 1);
-    C[0] = 0;
-    for (let i = 0; i < n; i++) C[i + 1] = C[i] + S[i];
-    const Ln = C[n];
-    const rows = [];
-    const src = isBlockLike(this.cross)
-      ? brickGenerator(this.cross, { hl: o.hl, wmin: o.wmin, wmax: o.wmax, z0: o.z0, z1: o.z1, stagger: o.stagger })
-      : this.cross;
-    for (const r of src) rows.push(Array.from(r));
-    const perLayer = new Map();
-    for (const r of rows) perLayer.set(r[3], (perLayer.get(r[3]) || 0) + 1);
-    let stop = Infinity;
-    let blade = null;
-    if (o.stopAtSingle) {
-      const layers = [...perLayer.keys()].sort((a, b) => a - b);
-      for (const k of layers) {
-        if (perLayer.get(k) === 1) {
-          stop = k;
-          const r = rows.find((q) => q[3] === k);
-          blade = { layer: k, width: r[2], x: r[0], z: r[1] - o.hl };
-          break;
-        }
-      }
-    }
-    if (!blade && o.blade && rows.length) {
-      // no single-brick layer: the blade goes on top of the last layer
-      const top = rows[rows.length - 1][3];
-      let a = Infinity, b = -Infinity;
-      for (const r of rows) {
-        if (r[3] !== top) continue;
-        a = Math.min(a, r[0] - 0.5 * r[2]);
-        b = Math.max(b, r[0] + 0.5 * r[2]);
-      }
-      const bo = typeof o.blade === "object" ? o.blade : {};
-      blade = { layer: top + 1, width: bo.ew_bottom ?? Math.min(o.wmax, b - a), x: 0, z: rows[rows.length - 1][1] };
-    }
+    const Ln = this.table().Ln;
+    const stop = this.layout().stop;
     const beads = [];
-    let zEnd = 0;
-    for (const r of rows) {
+    for (const r of this.bricks()) {
       if (r[3] >= stop) break;
       const k = beads.length;
       beads.push({
@@ -575,22 +663,13 @@ export class SpineBrickwork extends Block {
         brick: r[5],
         seam: Ln > 0 ? (((o.seam0 + k * o.jog) % Ln) + Ln) % Ln : 0,
       });
-      zEnd = r[1];
     }
-    const bladeSeam = Ln > 0 ? (((o.seam0 + beads.length * o.jog) % Ln) + Ln) % Ln : 0;
-    if (blade) blade.seam = bladeSeam;
-    this._plan = { n, S, T, C, Ln, beads, blade, bladeSeam, zEnd, clamped: 0 };
-    return this._plan;
-  }
-
-  /** Bead table [{k, x, z, w, layer, span, brick, seam}], copies. */
-  beads() {
-    return this.plan().beads.map((b) => ({ ...b }));
+    return beads;
   }
 
   /** Length of the outline offset by d, as it is printed (degenerate arcs count 0). */
   offsetLength(d) {
-    const P = this.plan();
+    const P = this.table();
     let L = 0;
     for (let i = 0; i < P.n; i++) L += Math.max(0, offsetLength(P.S[i], P.T[i], d));
     return L;
@@ -602,7 +681,7 @@ export class SpineBrickwork extends Block {
    * toward the side where offset() shortens a left turn.
    */
   seamPose(d, a, out = [0, 0, 0]) {
-    const P = this.plan();
+    const P = this.table();
     const { n, S, T, C, Ln } = P;
     let i0 = 0;
     let f0 = 0;
@@ -680,20 +759,27 @@ export class SpineBrickwork extends Block {
   }
 
   *arcs(_ctx = {}) {
-    const P = this.plan();
+    const P = this.table();
+    const L = this.layout();
     const o = this.opts;
-    const { n, S, T } = P;
-    if (!(n > 0) || !(P.Ln > 0)) return;
+    const { n, S, T, Ln } = P;
+    if (!(n > 0) || !(Ln > 0)) return;
     const extra = { width: 0, dw: 0, hl: 0, dhl: 0, dz: 0, z: 0, speed: undefined };
     const row = [0, 0, extra];
     const cur = [0, 0, 0];
     const start = [0, 0, 0];
     let zNow = 0;
-    for (const b of P.beads) {
-      const d = b.x;
-      this.seamPose(d, b.seam, start);
-      yield* this._travel(cur, start, zNow, b.z, extra, row);
-      zNow = b.z;
+    // v97: the bricks are streamed (a second pass of the brick generator), the seam advances by `jog`
+    let k = 0;
+    for (const r of this.bricks()) {
+      if (r[3] >= L.stop) break;
+      const bx = r[0], bz = r[1], bw = r[2];
+      const seam = Ln > 0 ? (((o.seam0 + k * o.jog) % Ln) + Ln) % Ln : 0;
+      k++;
+      const d = bx;
+      this.seamPose(d, seam, start);
+      yield* this._travel(cur, start, zNow, bz, extra, row);
+      zNow = bz;
 
       const Lo = this.offsetLength(d);
       if (!(Lo > 0)) continue;
@@ -752,12 +838,12 @@ export class SpineBrickwork extends Block {
           const tt = th * frac;
           const h0 = hlAt(ua);
           const h1 = hlAt(ub);
-          extra.width = b.w;
+          extra.width = bw;
           extra.dw = 0;
           extra.hl = 0.5 * (h0 + h1);
           extra.dhl = h1 - h0;
           extra.dz = 0;
-          extra.z = b.z;
+          extra.z = bz;
           extra.speed = o.speed;
           row[0] = ss;
           row[1] = tt;
@@ -768,8 +854,8 @@ export class SpineBrickwork extends Block {
         u = u1;
       }
     }
-    if (P.blade) {
-      const to = this.seamPose(0, P.bladeSeam, [0, 0, 0]);
+    if (L.blade) {
+      const to = this.seamPose(0, L.bladeSeam, [0, 0, 0]);
       yield* this._travel(cur, to, zNow, zNow, extra, row);
     }
   }
@@ -777,7 +863,7 @@ export class SpineBrickwork extends Block {
   computeInterface(_ctx) {
     let acc = { dx: 0, dy: 0, dtheta: 0, dz: 0 };
     for (const [s, da] of this.arcs()) acc = composeIface(acc, arcIface(s, da));
-    acc.dz = this.plan().zEnd;
+    acc.dz = this.layout().zEnd;
     return acc;
   }
 }
@@ -800,11 +886,12 @@ export function spineBrickwork(outline, crossSection, opts = {}) {
  */
 export function spineWithBlade(outline, crossSection, opts = {}) {
   const spine = new SpineBrickwork(outline, crossSection, { ...opts, blade: opts.blade || true });
-  const P = spine.plan();
+  const P = spine.layout();
   if (!P.blade) return spine;
   const bo = opts.blade || {};
   const hl = bo.hl ?? spine.opts.hl;
-  const lap = new Slice(spine.outline, P.bladeSeam, P.bladeSeam + P.Ln);
+  const Ln = spine.table().Ln;
+  const lap = new Slice(spine.outline, P.bladeSeam, P.bladeSeam + Ln);
   const helix = new Helix(lap, { hl, H: bo.H ?? 10, ew_bottom: P.blade.width, ew_top: bo.ew_top ?? 0.5 });
   const out = new Seq([spine, helix]);
   out.spine = spine;

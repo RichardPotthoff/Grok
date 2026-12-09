@@ -58,12 +58,14 @@
  * and each helix outline (one pass of its Slice) as a Float64Array. The spine
  * offset path is computed live, exactly like SpineBrickwork.arcs, with the
  * per-piece arrays/closures replaced by locals and a reused Float64Array.
+ * v97: no bead list; the bricks are streamed from sp.bricks() (the outline
+ * table, the layout and the captured cross-section come from setup).
  */
 import { walkCtx, pose3, composeInto, helixPassCount, helixBeadHl } from "../es6/blocks.js";
 
 // Parts are recognised by Block.type, not instanceof: xst does not collapse ".." in
 // module paths, so ../es6 reached by two different relative paths can load twice.
-const isSpine = (b) => !!b && b.type === "spine" && typeof b.plan === "function";
+const isSpine = (b) => !!b && b.type === "spine" && typeof b.layout === "function";
 const isHelix = (b) => !!b && b.type === "helix" && !!b.outline;
 
 const SEAM_EPS = 1e-9;
@@ -102,7 +104,9 @@ export function cutterCbState(job) {
   const ops = []; // [{kind:"rows", S, DA, EX} | {kind:"spine", sp} | {kind:"helix", hx, L, hs, m}]
   const c = walkCtx({});
   const addPart = (b) => {
-    if (isSpine(b)) { b.plan(); ops.push({ kind: "spine", sp: b }); return; }
+    // v97: only the outline table, the layout (stop layer, bead count, blade) and the captured cross-section;
+    // the bricks are streamed from sp.bricks() while printing, no bead list
+    if (isSpine(b)) { const T = b.table(), Lay = b.layout(); b.bricks(); ops.push({ kind: "spine", sp: b, T, Lay }); return; }
     const L = b.outline.length(c);
     const tmp = [];
     for (const a of b.outline.arcs(c)) tmp.push(a[0], a[1]);
@@ -200,22 +204,28 @@ function travelCb(st, emit, cur, to, zFrom, zTo, extra, row) {
  * R, Lo, Lo+Ro; hl ramps 0→full→0 (see ../es6/brickwork.js for the rules).
  */
 export function spineArcsCb(sp, emit, st) {
-  const P = sp.plan(), o = sp.opts;
-  const n = P.n, S = P.S, T = P.T;
-  if (!(n > 0) || !(P.Ln > 0)) return;
+  const P = sp.table(), Lay = sp.layout(), o = sp.opts;
+  const n = P.n, S = P.S, T = P.T, Ln = P.Ln;
+  if (!(n > 0) || !(Ln > 0)) return;
   const extra = st.spineEx;
   extra.width = 0; extra.dw = 0; extra.hl = 0; extra.dhl = 0; extra.dz = 0; extra.z = 0; extra.speed = undefined;
   const row = st.row; row[2] = extra;
   const cur = st.cur, start = st.start, cuts = st.cuts;
   cur[0] = 0; cur[1] = 0; cur[2] = 0;
   let zNow = 0;
-  const beads = P.beads;
-  for (let bi = 0; bi < beads.length; bi++) {
-    const b = beads[bi];
-    const d = b.x;
-    seamPoseCb(st, P, d, b.seam, start);
-    travelCb(st, emit, cur, start, zNow, b.z, extra, row); if (st.stop) return;
-    zNow = b.z;
+  // v97: bricks streamed from the generator (was: the plan's bead list); seam = seam0 + k*jog
+  const it = sp.bricks();
+  for (let k = 0; ; k++) {
+    const nx = it.next();
+    if (nx.done) break;
+    const r = nx.value;
+    if (r[3] >= Lay.stop) break;
+    const bx = r[0], bz = r[1], bw = r[2];
+    const seam = Ln > 0 ? (((o.seam0 + k * o.jog) % Ln) + Ln) % Ln : 0;
+    const d = bx;
+    seamPoseCb(st, P, d, seam, start);
+    travelCb(st, emit, cur, start, zNow, bz, extra, row); if (st.stop) return;
+    zNow = bz;
     const Lo = sp.offsetLength(d);
     if (!(Lo > 0)) continue;
     const R = Math.min(Math.max(0, o.rampLen), 0.5 * Lo);
@@ -254,9 +264,9 @@ export function spineArcsCb(sp, emit, st) {
         const tt = th * frac;
         const h0 = hlAt(ua, R, Lo, Ro, hlFull);
         const h1 = hlAt(ub, R, Lo, Ro, hlFull);
-        extra.width = b.w; extra.dw = 0;
+        extra.width = bw; extra.dw = 0;
         extra.hl = 0.5 * (h0 + h1); extra.dhl = h1 - h0;
-        extra.dz = 0; extra.z = b.z; extra.speed = o.speed;
+        extra.dz = 0; extra.z = bz; extra.speed = o.speed;
         row[0] = ss; row[1] = tt;
         if (put(emit, st, row)) return;
         stepArc(cur, ss, tt);
@@ -265,8 +275,8 @@ export function spineArcsCb(sp, emit, st) {
       u = u1;
     }
   }
-  if (P.blade) {
-    const to = seamPoseCb(st, P, 0, P.bladeSeam, st.to);
+  if (Lay.blade) {
+    const to = seamPoseCb(st, P, 0, Lay.bladeSeam, st.to);
     travelCb(st, emit, cur, to, zNow, zNow, extra, row);
   }
 }
