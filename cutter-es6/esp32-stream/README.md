@@ -521,6 +521,29 @@ Flash v81, then on the Pi: `python3 pi/printer_sim.py --expect 2f230e05` on `/de
 page set `driver=idf` and **start paced**. Progress should show `acks` rising with `lines`, and the
 simulator should finish with checksum `2f230e05`.
 
+## v96: GET /run for a saved script, 503 while restarting, short stream-end log
+
+* **`GET /run?name=<saved script>`** runs `/scripts/<name>.js` from flash as the main job, exactly as if its text had been POSTed to `/job`
+  (its `show3D` / `stream` picks the print; same restart-first / 202 path, same error replies, same JSON answer).
+  Optional query parameters: printer settings `temp`, `bed`, `filament` (or `filamentDiameter`), `nozzle` (as the app's job form sends them),
+  `mode=paced|free`, `baud`, `inflight`, `start` (default 1; `start=0` compiles and loads only).
+  409 while a stream runs or a job compiles; 404 if the script is not saved; 400 without `name`.
+  Because it is a GET that starts a job, a request with an `Origin` header that is not the board's own origin (or in `corsOrigins`) gets 403.
+  Examples (Safari, curl):
+  ```
+  http://10.0.0.39/run?name=duck                      run the saved duck.js and print it
+  http://10.0.0.39/run?name=duck&start=0              compile and load only
+  curl "http://10.0.0.39/run?name=duck&mode=paced&nozzle=0.4&temp=205"
+  ```
+* **503 while a restart is pending** (after a 202, after a job's stream ended, or when the board has booted with a saved job not compiled yet):
+  further `POST /job` and `GET /run` get `503 {"ok": false, "error": {"phase": "restarting", ...}}`, and the first saved job is kept
+  (v95: each new request overwrote the saved pending job, so job-smoke's error jobs and the spine job replaced each other).
+* **Stream-end log**: the console line `stream done:` / `stream stopped:` is now a short line with state, lines, bytes, acks, fnv, memdiag
+  (free, largest, minFree), XS slot/chunk, heap, peak and the job names; the rx dump is not printed there (nor by `/stop` before a restart).
+  v95 printed the whole `/status` JSON plus the rx dump at stream end, and the board's memdiag minFree went to 60 B.
+* `pi/job-smoke.sh`: the syntax and runtime error jobs go through `job()`, so a 202 waits for the new boot and shows `job.last`; a `GET /run` step.
+* Service worker `sw.js`: `cutter-offline-v96-20261209`.
+
 ## v95: restart after a print, same-origin CORS, G-code upload removed
 
 * **Restart after a job's print** (`jobFresh`, default on): when a job's stream ends (done or stopped), the board saves the last job and stream
@@ -1182,7 +1205,7 @@ The app half of GB-10, on top of v92. The board side is unchanged except for two
   * **Stop** asks for confirmation, then sends `GET /stop`.
 * **load() in the app** finds app scripts first. If none matches, the app runs the device's copy, the same longest-prefix
   rule as on the board. So a job script that uses `load("duck/outline")` also runs in the app before you send it.
-* **Service worker:** none in the single-file bundle (v92). `sw.js` is `cutter-offline-v95-20261209` (v94: `-v94-20261208`) and precaches
+* **Service worker:** none in the single-file bundle (v92). `sw.js` is `cutter-offline-v96-20261209` (v95: `-v95-20261209`) and precaches
   `es6/device-client.js`.
 
 ### Cross-origin use (downloaded copy on Pythonista's http.server)

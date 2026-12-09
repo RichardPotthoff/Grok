@@ -8,6 +8,8 @@
 # would give it enough, 202 + a restart: this script then waits for the new boot and shows job.last.
 # Leaves duck.js on the board (DELETE: curl -X DELETE http://<board>/scripts/duck.js).
 # v95: after a job's stream ends the board restarts (fresh heap); the last job / stream result is kept in /status.
+# v96: the error jobs go through job() too (a 202 waits for the new boot); GET /run?name=jobscript&start=0 runs a saved job script.
+# Leaves jobscript.js on the board too.
 set -u
 cd "$(dirname "$0")/.."
 B=${1:?board address, e.g. 10.0.0.39}; U=http://$B; PRINT=${2:-}
@@ -15,8 +17,12 @@ T=$(mktemp -d); python3 host/job-fixtures.py $T
 J='-H content-type:application/json'
 show() { python3 -c "import json,sys; d=json.load(open('$T/r')); print('   ', sys.argv[1], json.dumps({k: d.get(k) for k in sys.argv[2].split(',')}))" "$@"; }
 # POST a job; on 202 (restarting to compile on a fresh heap) wait for the new boot and show its job.last
-job() { # job <label> <json file> <fields>
-  code=$(curl -s -o $T/r -w '%{http_code}' -X POST $J --data-binary @$2 $U/job); show "$3" "${4:-ok,ms,cursor,mem,error}"
+job() { # job <label> <request: json file for POST /job, or a /run?... path> <fields>
+  case "$2" in
+    /run*) code=$(curl -s -o $T/r -w '%{http_code}' "$U$2") ;;
+    *)     code=$(curl -s -o $T/r -w '%{http_code}' -X POST $J --data-binary @$2 $U/job) ;;
+  esac
+  show "$3" "${4:-ok,ms,cursor,mem,error}"
   if [ "$code" = 202 ]; then
     old=$(python3 -c "import json; print(json.load(open('$T/r')).get('bootId'))")
     echo "    HTTP 202: the board restarts to compile on a fresh heap; waiting for the new boot ..."
@@ -29,14 +35,17 @@ curl -s -m 5 -o /dev/null $U/status || { echo "cannot reach $U/status (board add
 echo "status:";        curl -s -o $T/r $U/status; show status state,memdiag,heap
 echo "PUT duck.js:";   curl -s -o $T/r -X PUT --data-binary @$T/duck.js $U/scripts/duck.js; show put ok,name,size,total,used,error
 echo "GET /scripts:";  curl -s -o $T/r $U/scripts; show list scripts,total,used
-echo "syntax error:";  curl -s -o $T/r -X POST $J --data-binary @$T/job-syntax.json $U/job; show job ok,error
-echo "runtime error:"; curl -s -o $T/r -X POST $J --data-binary @$T/job-runtime.json $U/job; show job ok,error
+echo "syntax error:";  job syntax $T/job-syntax.json job ok,error
+echo "runtime error:"; job runtime $T/job-runtime.json job ok,error
 echo "spine example (compile only):"; job spine $T/job-full.json job
 python3 - "$T/job-lib.json" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p)); d["start"] = False; json.dump(d, open(p.replace(".json", "-nostart.json"), "w"))
 PY
 echo "duck via device library (compile only):"; job duck $T/job-lib-nostart.json job ok,ms,cursor,devScripts,mem,error
+python3 -c "import json,sys; open(sys.argv[2],'w').write(json.load(open(sys.argv[1]))['script'])" $T/job-lib-nostart.json $T/jobscript.js
+echo "PUT jobscript.js:"; curl -s -o $T/r -X PUT --data-binary @$T/jobscript.js $U/scripts/jobscript.js; show put ok,name,size,error
+echo "GET /run jobscript.js (compile only):"; job run "/run?name=jobscript&start=0" run ok,ms,cursor,error
 if [ "$PRINT" = --print ]; then
   echo "duck via device library (paced stream):"; job duck $T/job-lib.json job ok,started,error
   for i in $(seq 1 3600); do curl -s -o $T/r $U/status; [ "$(python3 -c "import json; print(json.load(open('$T/r'))['state'])")" != running ] && break; sleep 2; done

@@ -50,7 +50,7 @@ import { DrawingRepl } from "es6/drawing-repl";
 import { printerDefaults } from "es6/gcode";
 import { makeJobRunner, compileNeed, memoryError } from "job-runner";
 import { jobCursor } from "job-cursor";
-import { makeScriptStore } from "script-store";
+import { makeScriptStore, scriptName } from "script-store";
 import { fsFile } from "fs-file";
 import MemDiag from "memdiag";
 import { bodyRoute, jsonRoute, textRoute, cors, PREFLIGHT } from "http-body";
@@ -186,7 +186,7 @@ function genTest(label, bytes, done) {
 const results = {};
 
 // ---- streaming ----
-let port = null, stream = null, ring = null, last = null, lastLog = 0, startHeap = null, streamEnd = null, streamJob = null, lastStats = null;
+let port = null, stream = null, ring = null, lastLog = 0, startHeap = null, streamEnd = null, streamJob = null, lastStats = null;
 let portKey = "";
 /** o: {baud, port, transmit, receive, driver, route, callbacks?, rxPollMs?}; reopened when anything changes */
 function openPortFor(o) {
@@ -265,9 +265,7 @@ function startStream(mode, baud, inflight, q) {
       sampleGc();
       streamEnd = { maxLoopGapMs: beat.maxGap, gcDuringStream: gcState.total - gcStream0, endGc: gcState.total };
       resetGap();
-      last = status();
-      log(`stream ${s.state}: ${JSON.stringify(last)}`);
-      dumpRx(s.state);
+      log(streamEndLine(s.state));   // v96: a short line (was the whole /status JSON + the rx dump: minFree 60 B on the board)
       if (cfg.device && config.exitWhenDone === "1") Timer.set(guard(() => platformExit(0)), 2000);   // let the pty drain
       // v95: a job's stream is over (done / stopped): restart for a fresh heap (~90 KB) for the next job
       else if (cfg.jobFresh && streamJob && streamJob.source === "job") restartSoon(`stream ${s.state}: restart (fresh heap for the next job)`, 1500);
@@ -278,6 +276,17 @@ function startStream(mode, baud, inflight, q) {
   stream.start();
   log(`stream start: mode=${mode} baud=${baud}${mode === "paced" ? " inflight=" + inflight : ""} ring=${cfg.ring} slice=${cfg.sliceMs} ms uart${port.portNo} tx=GPIO${port.tx} rx=GPIO${port.rx} driver=${port.driver} route=${port.route} txoe=${port.diag.txoe}`);
   return { ok: true };
+}
+/** v96: the console line when a stream ends: the /status and smoke-test fields only, built in pieces (little allocation) */
+function streamEndLine(state) {
+  const s = stream ? stream.stats() : lastStats || {};
+  const h = sampleHeap(), md = MemDiag.info(), xs = MemDiag.xs();
+  const j = jobStatus();
+  const l = j.last ? `${JSON.stringify(j.last.name)} ${j.last.ok ? "ok" : "error"}` : "none";
+  return `stream ${state}: state=${s.state} lines=${s.lines} bytes=${s.bytes} acks=${s.acks} fnv=${s.fnv}` +
+    ` memdiag free=${md.free} largest=${md.largest} minFree=${md.minFree} xs slot=${xs.slotUsed}/${xs.slotHeld} chunk=${xs.chunkUsed}/${xs.chunkHeld}` +
+    ` heap free=${h.free} peak slot=${peak.slot} chunk=${peak.chunk} job loaded=${JSON.stringify(j.loaded && j.loaded.name)} last=${l}` +
+    (j.streaming ? ` streaming=${JSON.stringify(j.streaming.name)}` : "");
 }
 function status() {
   const s = stream ? stream.stats() : lastStats || { state: "idle" };
@@ -484,9 +493,13 @@ function utf8Collector(limit) {
 async function postJob(body) {
   if (streamBusy()) throw httpError(409, streamBusy());
   if (compiling) throw httpError(409, "already compiling job " + JSON.stringify(compiling));
-  let req;
-  try { req = JSON.parse(body); } catch (e) { throw httpError(400, "body is not JSON: " + (e && e.message)); }
+  let req = body;
+  if (typeof body === "string") {   // v96: /run passes the request object (no second copy of the script as JSON text)
+    try { req = JSON.parse(body); } catch (e) { throw httpError(400, "body is not JSON: " + (e && e.message)); }
+  }
   if (!req || typeof req !== "object") throw httpError(400, "body must be a JSON object");
+  if (req.afterRestart) savedJobPending = false;
+  else if (restarting()) return restartingReply();   // v96: a restart (with or without a saved job) is coming: keep the saved job
   const id = ++jobSeq;
   const name = typeof req.name === "string" && req.name ? req.name.slice(0, 64) : "job " + id;
   // v95: a previous job's design is still loaded (compile-only job, or anything left over): do not compile on that
@@ -586,6 +599,7 @@ function restartForJob(req, id, name, error, mem, jobLog) {
     const fresh = freshFree();
     lastJob = { id, name, ok: false, pending: true, at: ms(), error: { ...error, message: error.message + `; restarting to compile on a fresh heap${fresh >= 0 ? ` (~${kb1(fresh)} free)` : ""}` }, mem };
     log(`job ${id} "${name}": ${lastJob.error.message}`);
+    savedJobPending = true;
     restartSoon("job: restart (fresh heap)", 700);
     return { status: 202, body: { ...lastJob, restarting: true, freshFree: fresh, bootId, log: jobLog } };
   } catch (e) { log(`job ${id}: cannot save the job for a restart: ${e}`); return null; }
@@ -613,6 +627,7 @@ function restoreLastResult() {
   } catch (e) { log(`restart: bad ${LAST}: ${e}`); }
 }
 let restartArmed = false;
+let savedJobPending = false;   // v96: a job is saved in pending-job.json (restart coming, or booted and not compiled yet)
 /** v95: restart cleanly: save the last result, disconnect Wi-Fi (the access point sees the station leave), then esp_restart */
 function restartSoon(why, delayMs) {
   if (restartArmed) return;
@@ -623,10 +638,17 @@ function restartSoon(why, delayMs) {
     Timer.set(() => { log(why); MemDiag.restart(); }, 500);
   }, delayMs);
 }
+// v96: a job saved before the restart: from module start (HTTP can be up before after()) until it is compiled, new
+// /job and /run requests are refused (503 restarting), so they cannot overwrite it
+try { savedJobPending = fsFile(cfg.scriptRoot).list().some((e) => e.file === PENDING); } catch (e) {}
+const restarting = () => restartArmed || savedJobPending;
+const restartingReply = () => ({ status: 503, body: { ok: false, error: { phase: "restarting",
+  message: "the board is restarting" + (savedJobPending ? " to compile the saved job" : "") + "; try again after the new boot" }, bootId } });
 /** after(): a job saved before a restart (memoryReply) is compiled now, once (the file is removed first) */
 function runPendingJob() {
   let text;
-  try { const fs = fsFile(cfg.scriptRoot); text = fs.read(PENDING); fs.remove(PENDING); } catch (e) { return; }
+  try { const fs = fsFile(cfg.scriptRoot); text = fs.read(PENDING); fs.remove(PENDING); } catch (e) { savedJobPending = false; return; }
+  savedJobPending = false;   // this call compiles it
   log(`job: compiling the job saved before the restart (${text.length} B), heap ${JSON.stringify(MemDiag.info())}`);
   postJob(text).then((r) => log(`job: after the restart: HTTP ${r.status}${r.body && r.body.ok ? " ok" : ""}`), (e) => log(`job: after the restart: ${e && e.message}`));
 }
@@ -676,13 +698,60 @@ function scriptsRoute(request, hdrs) {
   }
   return jsonRoute(405, { ok: false, error: "GET, PUT or DELETE /scripts/<name>.js" }, hdrs);
 }
+/** v96: a JSON reply whose status/body come from a promise ({status, body} or a thrown Error with .status) */
+function asyncJsonRoute(promise, headers) {
+  let data = null, pos = 0;
+  return {
+    onResponse(response) {
+      const conn = this;
+      const send = (st, obj) => {
+        data = ArrayBuffer.fromString(JSON.stringify(obj));
+        response.status = st;
+        response.headers.set("content-type", "application/json");
+        response.headers.set("content-length", data.byteLength);
+        response.headers.set("cache-control", "no-store");
+        if (headers) for (const [k, v] of headers) response.headers.set(k, v);
+        conn.respond(response);
+      };
+      promise.then((v) => send((v && v.status) || 200, v && v.body !== undefined ? v.body : v),
+        (e) => send((e && e.status) || 500, { ok: false, error: String(e && e.message !== undefined ? e.message : e) }));
+    },
+    onWritable(count) {
+      const n = Math.min(count, data.byteLength - pos);
+      if (n > 0) { this.write(new Uint8Array(data, pos, n)); pos += n; }
+    },
+  };
+}
+const RUN_PRINTER = { temp: "temp", bed: "bed", filament: "filament", filamentDiameter: "filament", nozzle: "nozzle" };
+/** v96: GET /run?name=<saved script>[&temp=&bed=&filament=&nozzle=&mode=paced|free&baud=&inflight=&start=0]
+ *  runs /scripts/<name>.js as the main job, as if its text had been POSTed to /job */
+function runRoute(request, hdrs) {
+  if (request.method !== "GET") return jsonRoute(405, { ok: false, error: "GET /run?name=<saved script>" }, hdrs);
+  const q = query(request.query);
+  if (!q.name) return jsonRoute(400, { ok: false, error: "use /run?name=<saved script>" }, hdrs);
+  if (streamBusy()) return jsonRoute(409, { ok: false, error: streamBusy() }, hdrs);
+  if (compiling) return jsonRoute(409, { ok: false, error: "already compiling job " + JSON.stringify(compiling) }, hdrs);
+  if (restarting()) { const r = restartingReply(); return jsonRoute(r.status, r.body, hdrs); }
+  const s = storeOrThrow();
+  const text = s.read(q.name);
+  if (text === undefined) return jsonRoute(404, { ok: false, error: "no script " + JSON.stringify(q.name) }, hdrs);
+  const req = { name: scriptName(q.name), script: text, start: !(q.start === "0" || q.start === "false") };
+  const printer = {};
+  for (const k in RUN_PRINTER) if (q[k] !== undefined && q[k] !== "" && Number.isFinite(Number(q[k]))) printer[RUN_PRINTER[k]] = Number(q[k]);
+  if (Object.keys(printer).length) req.printer = printer;
+  if (q.mode !== undefined) req.mode = q.mode;
+  if (q.baud !== undefined) req.baud = q.baud;
+  if (q.inflight !== undefined) req.inflight = q.inflight;
+  log(`run: ${req.name}.js (${text.length} B) as a job${req.start ? "" : ", compile only"}`);
+  return asyncJsonRoute(postJob(req), hdrs);
+}
 function apiRoute(request) {
   const origin = request.headers.get("origin");
   const c = cors(origin, cfg.corsOrigins, request.headers.get("host"), wifiInfo.ip);   // v95: same-origin (/app/) allowed
   const hdrs = c || [];
   const m = request.method;
   const p = request.path;
-  const api = p === "/job" || p === "/scripts" || p.startsWith("/scripts/") || p === "/status";
+  const api = p === "/job" || p === "/run" || p === "/scripts" || p.startsWith("/scripts/") || p === "/status";
   if (m === "OPTIONS") {
     if (!api || !c) return textRoute(403, "text/plain", "origin not allowed (config corsOrigins)\n");
     return textRoute(204, "text/plain", "", [...c, ...PREFLIGHT]);
@@ -702,6 +771,10 @@ function apiRoute(request) {
         return { chunk: body.chunk, end: () => postJob(body.text()) };
       },
     }, hdrs);
+  }
+  if (p === "/run") {   // v96: a GET that starts a job: only no Origin, or an allowed Origin (same origin / corsOrigins)
+    if (origin && !c) return jsonRoute(403, { ok: false, error: "origin " + origin + " not allowed (config corsOrigins)" });
+    return runRoute(request, hdrs);
   }
   if (p === "/scripts" || p.startsWith("/scripts/")) return scriptsRoute(request, hdrs);
   if (p === "/status" && m === "GET" && c) return jsonRoute(200, status(), hdrs);
@@ -735,7 +808,7 @@ function handleRoute(request) {
   if (p === "/") return route("text/html", PAGE);
   if (p === "/app" || p === "/app/" || p === "/app/download") return appRoute.handle(request);
   if (p === "/status") return json(status());
-  if (p === "/stop") { if (stream) stream.stop(); stopUartTest(); dumpRx("stop"); diag.stop(); return json(status()); }
+  if (p === "/stop") { if (stream) stream.stop(); stopUartTest(); if (!restartArmed) dumpRx("stop"); diag.stop(); return json(status()); }   // v96: no rx dump before a restart
   if (p === "/start") {
     const q = query(request.query);
     const mode = q.mode === "free" ? "free" : "paced";

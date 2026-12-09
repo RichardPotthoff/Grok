@@ -56,6 +56,13 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## /run for saved scripts, 503 while restarting, short stream-end log (v96)
+
+- `GET /run?name=<saved script>[&temp=&bed=&filament=&nozzle=&mode=&baud=&inflight=&start=0]`: the saved `/scripts/<name>.js` as the main job (same path as POST /job). 409 busy, 404 missing, 403 for a foreign Origin.
+- While a restart is pending (restart armed, or a saved pending job not compiled yet after boot): `/job` and `/run` → 503 `error.phase: "restarting"`; the saved job is kept.
+- Stream end: short console line instead of the full `/status` JSON; no rx dump there (v95 hardware: minFree 60 B).
+- `pi/job-smoke.sh`: error jobs through `job()`; `/run` step. SW `cutter-offline-v96-20261209`.
+
 ## Restart after a print, same-origin CORS, no G-code upload (v95)
 
 - Board: when a job's stream ends (done / stopped) the board saves the last job / stream result to `last-result.json`, disconnects Wi-Fi and restarts (fresh heap, ~90 KB). A new `POST /job` while a previous job is still loaded (compile-only job) takes the 202 restart-and-compile path. `/status` after the restart shows the restored last result. The built-in duck's `/start` does not restart.
