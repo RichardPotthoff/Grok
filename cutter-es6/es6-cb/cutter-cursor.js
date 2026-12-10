@@ -16,13 +16,14 @@
  *   - a travel move is computed up front (its 1..5 rows are stored in c.tS/tA/tZ) and `cur` is moved to
  *     the target at once; nothing reads `cur` between those rows;
  *   - every row writes all of its `extra` fields (the push version writes the travel fields once).
+ * v98: phases END (step in to offset 0 at z = hs) and TAIL (the neutral outline back to its start) replace BLADE.
  * DRAWBACK: a third copy of the spine/helix walk to keep in sync (with ../es6/brickwork.js and cutter-cb.js).
  */
 import { wrapAngle, offsetLength, stepArc, hlAt, seamPoseCb } from "./cutter-cb.js";
 import { helixPassCount, helixBeadHl } from "../es6/blocks.js";
 
 // phases
-const OP = 0, ROWS = 1, HELIX = 2, BEAD = 3, TRAVEL = 4, PIECE = 5, CUT = 6, BLADE = 7, DONE = 9;
+const OP = 0, ROWS = 1, HELIX = 2, BEAD = 3, TRAVEL = 4, PIECE = 5, CUT = 6, END = 7, TAIL = 8, DONE = 9;
 
 /** @param {object} st cutterCbState(job) (shared with cutterArcsCb; do not drain both at once) */
 export function cutterCursor(st) {
@@ -30,7 +31,8 @@ export function cutterCursor(st) {
     st, ph: OP, k: -1, count: 0,
     i: 0,                                   // ROWS index
     pass: 0, hi: 0, l: 0,                   // HELIX (integer pass; layer = pass*hl)
-    bi: 0, zNow: 0, sp: null, P: null, Lay: null, o: null, it: null, bx: 0, bz: 0, bw: 0,   // spine (v97: bricks streamed by `it`)
+    bi: 0, zNow: 0, sp: null, P: null, hs: 0, o: null, it: null, bx: 0, bz: 0, bw: 0,   // spine (v97: bricks streamed by `it`)
+    seam: 0, adv: 0, ti: 0, tf: 0,         // v98: running seam; END/TAIL: outline index/fraction of the tail
     d: 0, Lo: 0, R: 0, Ro: 0, total: 0, hlFull: 0, m0: 0, m1: 0, m2: 0, i0: 0, f0: 0,
     u: 0, j: 0, guard: 0,                   // PIECE
     q: 0, nc: 0, ua: 0, s: 0, th: 0, u1: 0, // CUT
@@ -104,7 +106,8 @@ export function cursorNext(c) {
         else if (op.kind === "spine") {
           const sp = op.sp, P = sp.table();
           if (!(P.n > 0) || !(P.Ln > 0)) break;
-          c.sp = sp; c.P = P; c.Lay = sp.layout(); c.o = sp.opts; c.it = sp.bricks();
+          c.sp = sp; c.P = P; c.hs = op.hs; c.o = sp.opts; c.it = sp.bricks();
+          c.adv = sp.seamAdvance(); c.seam = ((c.o.seam0 % P.Ln) + P.Ln) % P.Ln; c.bw = c.o.wmin;
           const cur = st.cur; cur[0] = 0; cur[1] = 0; cur[2] = 0;
           c.zNow = 0; c.bi = 0; c.ph = BEAD;
         } else {
@@ -152,11 +155,11 @@ export function cursorNext(c) {
       }
       case BEAD: {
         const P = c.P, nx = c.it.next();
-        if (nx.done || nx.value[3] >= c.Lay.stop) { c.it = null; c.ph = BLADE; break; }
-        const r = nx.value, o = c.o, Ln = P.Ln;
+        if (nx.done) { c.it = null; c.ph = END; break; }
+        const r = nx.value;
         c.bx = r[0]; c.bz = r[1]; c.bw = r[2];
-        const seam = Ln > 0 ? (((o.seam0 + c.bi * o.jog) % Ln) + Ln) % Ln : 0;   // bead index c.bi
-        seamPoseCb(st, P, c.bx, seam, st.start);
+        seamPoseCb(st, P, c.bx, c.seam, st.start);   // v98: running seam
+        c.seam = (c.seam + c.adv) % P.Ln;
         travelSetup(c, st.cur, st.start, c.zNow, c.bz, PIECE);   // PIECE here means: then beadBody()
         break;
       }
@@ -225,13 +228,29 @@ export function cursorNext(c) {
         c.count++;
         return row;
       }
-      case BLADE: {
-        const P = c.P, Lay = c.Lay;
-        if (Lay.blade) {
-          const to = seamPoseCb(st, P, 0, Lay.bladeSeam, st.to);
-          travelSetup(c, st.cur, to, c.zNow, c.zNow, OP);
-        } else c.ph = OP;
+      case END: {   // v98: offset 0 at z = hs (the next seam), then TAIL: the neutral outline to its end
+        const P = c.P, Ln = P.Ln;
+        const to = seamPoseCb(st, P, 0, c.seam, st.to);
+        c.ti = st.i0; c.tf = st.f0;
+        const tail = c.seam > 1e-9 && c.seam < Ln - 1e-9;   // SEAM_EPS
+        travelSetup(c, st.cur, to, c.zNow, c.hs, tail ? TAIL : OP);
         break;
+      }
+      case TAIL: {
+        const P = c.P, n = P.n, i = c.ti;
+        if (i >= n) { c.ph = OP; break; }
+        const gl = i === c.ti && c.tf > 0 ? 1 - c.tf : 1;
+        c.tf = 0; c.ti = i + 1;
+        if (!(gl > 1e-12)) break;
+        const ss = P.S[i] * gl, tt = P.T[i] * gl;
+        if (ss <= 1e-12 && Math.abs(tt) < 1e-12) break;
+        const extra = st.spineEx;
+        extra.width = c.bw; extra.dw = 0; extra.hl = 0; extra.dhl = 0;
+        extra.dz = 0; extra.z = c.hs; extra.speed = c.o.speed;
+        row[0] = ss; row[1] = tt; row[2] = extra;
+        stepArc(st.cur, ss, tt);
+        c.count++;
+        return row;
       }
       default:
         return null;

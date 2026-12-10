@@ -7,10 +7,16 @@
  *
  * radii elements may be a number, [rPos, rNeg], 0, or ±Infinity.
  * Tiny lengths are left as computed; the caller decides.
+ *
+ * ata(from, to, r0, r1, rt, extra) (v98) — the drawing REPL's ata, same arguments as connector.js ata:
+ *   oo (undefined, ±Infinity) for r0 or r1 is a TRUE straight side. With a finite fillet rt ≠ 0 the
+ *   line–fillet–arc, arc–fillet–line (and line–fillet–line) are solved directly: no 1e6 radius, no
+ *   rt range scan, no flattening. Everything else (rt omitted, rt ±0 = rtmax / rtmin, all radii
+ *   finite) is connector.js ata unchanged.
  */
 
-import { Arc, Seq } from "./blocks.js";
-import { asPose } from "./connector.js";
+import { Arc, Seq, Paint } from "./blocks.js";
+import { asPose, ata as ataConnector, paintOf } from "./connector.js";
 import { intersectCircleCircle, intersectCircleLine, intersectLineLine, isZero, isInf } from "./intersect.js";
 
 function rel(from, to) {
@@ -108,27 +114,28 @@ function circleLine(rx, ry, dh, r0, rt, r1, buf) {
   const n = intersectCircleLine(cx, cy, absR, lpx, lpy, ldx, ldy, buf);
   if (!n) return null;
 
-  // Reference angle of the arc’s start point, measured at the center.
-  const startAng = Math.atan2(-cy, -cx);
+  // v98: heading of the circle at the hit (point = c + R·(sin φ, −cos φ)); the arc turns from the
+  // start heading 0 to φ (arc first) or from φ to dh (line first), the hinge takes up the rest.
   let best = null;
   for (let i = 0; i < n; i++) {
     const px = buf[i * 4], py = buf[i * 4 + 1];
     const tLine = buf[i * 4 + 3];                 // signed, 0 at the line’s reference point
-    const hitAng = Math.atan2(py - cy, px - cx);
-    let turn = wrap(hitAng - startAng);
+    const phi = Math.atan2((px - cx) / R, -(py - cy) / R);
+    let turn = wrap(startIsLine ? dh - phi : phi);
     if (R > 0 && turn < 0) turn += 2 * Math.PI;
     if (R < 0 && turn > 0) turn -= 2 * Math.PI;
     const sArc = R * turn;
+    const hinge = wrap(startIsLine ? phi : dh - phi);
     // line reference is the end pose when the line is the end side,
     // so length from junction to end pose is -tLine
     const sLine = startIsLine ? tLine : -tLine;
-    const curv = Math.abs(turn);
-    if (!best || curv < best.curv) best = { turn, sArc, sLine, curv };
+    const curv = Math.abs(turn) + Math.abs(hinge);
+    if (!best || curv < best.curv) best = { turn, sArc, sLine, curv, hinge };
   }
   if (!best) return null;
   return startIsLine
-    ? new Seq([new Arc(best.sLine, 0), new Arc(0, 0), new Arc(best.sArc, best.turn)])
-    : new Seq([new Arc(best.sArc, best.turn), new Arc(0, 0), new Arc(best.sLine, 0)]);
+    ? new Seq([new Arc(best.sLine, 0), new Arc(0, best.hinge), new Arc(best.sArc, best.turn)])
+    : new Seq([new Arc(best.sArc, best.turn), new Arc(0, best.hinge), new Arc(best.sLine, 0)]);
 }
 
 function buildFromMiddle(mx, my, rt, rx, ry, dh, r0, r1, c0x, c0y, c1x, c1y) {
@@ -208,4 +215,101 @@ export function ataArcsBuf(from, to, r0, rt, r1, buf) {
     buf[i++] = da;
   }
   return i / 2;
+}
+
+/* ------------------------------------------------------------------------- *
+ * v98: the REPL ata (connector.js argument order).
+ * ------------------------------------------------------------------------- */
+
+function posTurn(delta, r) {
+  let t = wrap(delta);
+  if (r > 0 && t < 0) t += TAU;
+  if (r < 0 && t > 0) t -= TAU;
+  return Math.abs(t) < 1e-12 ? 0 : t;
+}
+
+function unitScaled(dx, dy, scale) {
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-9 || Math.abs(scale) < 1e-9) return null;
+  const k = Math.sign(scale) / len;
+  return [dx * k, dy * k];
+}
+
+function verified(arcs, rx, ry, dh) {
+  const block = new Seq(arcs);
+  const got = block.interface();
+  return Math.hypot(got[0] - rx, got[1] - ry) + Math.abs(wrap(got[2] - dh)) > 1e-6 ? null : block;
+}
+
+/** Straight start (heading 0 from the origin), fillet rt, end arc r1. The fillet centre (t, rt) is |rt − r1| from the end centre. */
+function lineFilletArc(rx, ry, dh, rt, r1) {
+  const c1x = rx - r1 * Math.sin(dh), c1y = ry + r1 * Math.cos(dh);
+  const D = rt - r1, e = rt - c1y;
+  const k2 = D * D - e * e;
+  if (k2 < -1e-12) return null;
+  const k = Math.sqrt(Math.max(0, k2));
+  let best = null;
+  for (const t of k > 1e-12 ? [c1x - k, c1x + k] : [c1x]) {
+    if (t < -1e-9) continue;
+    const left1 = unitScaled(t - c1x, rt - c1y, rt - r1);
+    if (!left1) continue;
+    const phi1 = Math.atan2(-left1[0], left1[1]);
+    const turnM = posTurn(phi1, rt), turn1 = posTurn(dh - phi1, r1);
+    const sm = rt * turnM, s1 = r1 * turn1;
+    if (sm < -1e-9 || s1 < -1e-9) continue;
+    const cost = Math.max(0, t) + sm + s1;
+    if (best && cost >= best.cost) continue;
+    const block = verified([new Arc(Math.max(0, t), 0), new Arc(sm, turnM), new Arc(s1, turn1)], rx, ry, dh);
+    if (block) best = { cost, block };
+  }
+  return best && best.block;
+}
+
+/** Start arc r0, fillet rt, straight end (heading dh into (rx, ry)). The fillet centre is P + rt·left − s1·dir. */
+function arcFilletLine(rx, ry, dh, r0, rt) {
+  const cd = Math.cos(dh), sd = Math.sin(dh);
+  const qx = rx - rt * sd, qy = ry + rt * cd - r0;   // P + rt·left − c0
+  const D = rt - r0;
+  const b = qx * cd + qy * sd;
+  const disc = b * b - (qx * qx + qy * qy) + D * D;
+  if (disc < -1e-12) return null;
+  const r = Math.sqrt(Math.max(0, disc));
+  let best = null;
+  for (const s1 of r > 1e-12 ? [b - r, b + r] : [b]) {
+    if (s1 < -1e-9) continue;
+    const left0 = unitScaled(qx - s1 * cd, qy - s1 * sd, rt - r0);
+    if (!left0) continue;
+    const phi0 = Math.atan2(-left0[0], left0[1]);
+    const turn0 = posTurn(phi0, r0), turnM = posTurn(dh - phi0, rt);
+    const s0 = r0 * turn0, sm = rt * turnM;
+    if (s0 < -1e-9 || sm < -1e-9) continue;
+    const cost = s0 + sm + Math.max(0, s1);
+    if (best && cost >= best.cost) continue;
+    const block = verified([new Arc(s0, turn0), new Arc(sm, turnM), new Arc(Math.max(0, s1), 0)], rx, ry, dh);
+    if (block) best = { cost, block };
+  }
+  return best && best.block;
+}
+
+/** The REPL's ata (see the header). Falls back to connector.js ata when there is no direct solution. */
+export function ata(from, to, r0, r1, rt, extra) {
+  if (rt && typeof rt === "object") {
+    extra = rt;
+    rt = extra.rt;
+  }
+  const i0 = r0 == null || !Number.isFinite(Number(r0));
+  const i1 = r1 == null || !Number.isFinite(Number(r1));
+  const R = Number(rt);
+  if (i0 !== i1 && rt != null && Number.isFinite(R) && R !== 0) {
+    const rf = Number(i0 ? r1 : r0);
+    if (Math.abs(rf) > 1e-9) {
+      const [rx, ry, dh] = rel(from, to);
+      const block = i0 ? lineFilletArc(rx, ry, dh, R, rf) : arcFilletLine(rx, ry, dh, rf, R);
+      if (block) {
+        const p = paintOf(extra);
+        return p ? new Paint(block, p) : block;
+      }
+    }
+  }
+  return ataConnector(from, to, r0, r1, rt, extra);
 }

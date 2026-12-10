@@ -5,6 +5,8 @@
  * compiled with `new Function(...apiNames, body)`, the API injected as parameters): seg, turn, seq, ata,
  * biarc, place, arrange, helix, spokeMesh, printer, store, load, print, …, and `await load("brickwork")`.
  * What it prints (first that applies):
+ *   return {print(p) → block, printer?, …}   v98: only print() is called (render3D / render2D / info are for
+ *                               the app); p = printer(result.printer) on top of job.printer
  *   stream(block, p)            v92, device only (in the app it is the same as downloadGcode)
  *   downloadGcode(name, block, p)
  *   show3D(block, p)            the preview of a print script, so the app's print scripts run unchanged
@@ -70,6 +72,7 @@ export function makeJobRunner({ DrawingRepl, printerDefaults, store = null, log 
       this.queued = null;
       this.preview = null;
       this.ranDevice = new Set();
+      this.consumeResult = false;   // v98: the job runner calls only result.print()
     }
     api() {
       const a = super.api();
@@ -140,9 +143,20 @@ export function makeJobRunner({ DrawingRepl, printerDefaults, store = null, log 
       const error = e && e.deviceScript && !e.memory ? { phase: "library", name: e.name, message: e.message, script: e.deviceScript } : errorInfo(e, "runtime");
       return { ok: false, error, log: repl.log.slice(-20), ms: now() - t0 };
     }
-    const pick = repl.queued || repl.preview;
+    let pick = null;
+    const res = repl.result;
+    if (res && typeof res.print === "function") {
+      // v98: the script returned {print, …}: the block comes from print(p); nothing else is called
+      const printer = printerDefaults({ ...(job.printer || {}), ...(res.printer || {}) });
+      try {
+        pick = { block: await res.print(printer), printer, via: "print" };
+      } catch (e) {
+        return { ok: false, error: errorInfo(e, "runtime"), log: repl.log.slice(-20), ms: now() - t0 };
+      }
+    }
+    pick = pick || repl.queued || repl.preview;
     const done = { log: repl.log.slice(-20), ms: now() - t0, devScripts: [...repl.ranDevice] };
-    if (!pick) return { ok: false, error: { phase: "result", message: "the script printed nothing: call stream(block, printer(...)) (or downloadGcode / show3D)" }, ...done };
+    if (!pick) return { ok: false, error: { phase: "result", message: "the script printed nothing: return {print: (p) => block} or call stream(block, printer(...)) (or downloadGcode / show3D)" }, ...done };
     if (!pick.block || typeof pick.block.arcs !== "function") return { ok: false, error: { phase: "result", message: pick.via + ": not a block" }, ...done };
     return { ok: true, block: pick.block, printer: pick.printer, via: pick.via, ...done };
   }

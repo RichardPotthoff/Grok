@@ -1,7 +1,7 @@
 /**
  * Row source for gcodeRing (v92) for ANY Block a job script produces.
  *
- *   - spineWithBlade / SpineBrickwork / Helix (optionally inside arrange/place), the cookie cutters:
+ *   - stack(spine, blade) / spineWithBlade / SpineBrickwork / Helix (optionally inside arrange/place), the cookie cutters:
  *     es6-cb/cutter-cb + cutter-cursor, allocation-free per row (bit-identical rows, bench-compare.js);
  *   - everything else: the block's own generator `block.arcs()` (allocates per row in XS, so the GC runs
  *     during the stream; same rows as gcodeLines in the browser).

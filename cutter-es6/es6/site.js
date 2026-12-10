@@ -62,11 +62,14 @@ add("brickwork/extrusionOrder", brickwork.extrusionOrder,
   "extrusionOrder(n) — print order of n lines side by side");
 add("brickwork/MinHeap", brickwork.MinHeap, "MinHeap — numbers in a Float64Array: push, pop, peek, clear, length");
 add("brickwork/SpineBrickwork", brickwork.SpineBrickwork,
-  "new SpineBrickwork(outline, crossSection, {hl, wmin, wmax, z0, z1, rampLen, overlap, wipe, jog, seam0, speed, stopAtSingle, blade}) — printable beads of every brick, one lap each");
+  "new SpineBrickwork(outline, crossSection, {hl, wmin, wmax, z0, z1, rampLen, overlap, wipe, transition, seam0, speed}) — printable beads of every brick, one lap each; ends at the outline start, z = z1");
 add("brickwork/spineBrickwork", brickwork.spineBrickwork,
   "spineBrickwork(outline, crossSection, opts) — the spine block alone");
 add("brickwork/spineWithBlade", brickwork.spineWithBlade,
-  "spineWithBlade(outline, crossSection, {…spine opts, blade:{H, ew_top, hl}}) — spine, then a Helix blade from the same seam");
+  "spineWithBlade(outline, crossSection, {…spine opts, blade:{H, ew_bottom, ew_top, hl}}) — stack(spine, blade), with .spine and .helix");
+add("brickwork/spine", brickwork.spine, "spine(outline, crossSection, opts) — the spine part (v98)");
+add("brickwork/blade", brickwork.blade, "blade(outline, {H=10, ew_bottom=1.0, ew_top=0.5, hl}) — the helix part on the outline (v98)");
+add("brickwork/printInfo", brickwork.printInfo, "printInfo(block, printer) — {volume mm³, minutes, rate} without walking the rows (v98)");
 
 /** Module bag for load("brickwork") */
 site.set("brickwork", {
@@ -82,6 +85,9 @@ site.set("brickwork", {
   SpineBrickwork: brickwork.SpineBrickwork,
   spineBrickwork: brickwork.spineBrickwork,
   spineWithBlade: brickwork.spineWithBlade,
+  spine: brickwork.spine,
+  blade: brickwork.blade,
+  printInfo: brickwork.printInfo,
 });
 
 export function siteHas(key) {

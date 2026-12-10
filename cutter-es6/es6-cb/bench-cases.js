@@ -2,9 +2,10 @@
 //   buildDuck()  = Examples/duckCookieCutter (SPINE_PRINT_SCRIPT in ../../es6/drawing-repl.js)
 //   buildSpoke() = Examples/spokeCam (SPOKE_CAM_SCRIPT), H = 10
 import { Arc, Seq, Scale, Reverse, Mirror, Repeat, Offset } from "../es6/blocks.js";
-import { ata, biarc } from "../es6/connector.js";
-import { arrange, place, plateCenter } from "../es6/place.js";
-import { spineWithBlade } from "../es6/brickwork.js";
+import { biarc } from "../es6/connector.js";
+import { ata } from "../es6/ata.js"; // v98: the REPL's ata (oo = true straight side)
+import { arrange, place, plateCenter, stack } from "../es6/place.js";
+import { spine as spinePart, blade } from "../es6/brickwork.js";
 import { printerDefaults } from "../es6/gcode.js";
 
 const deg = Math.PI / 180, oo = Infinity;
@@ -38,10 +39,10 @@ export function buildDuck() {
   const spineVoid = mirror(seq(voidHalf, reverse(voidHalf)));
   const spineBeam = repeat(seq(seg(0.25), turn(90 * deg), seg(hs - 2.2 * w), turn(90 * deg), seg(0.25)), 2);
   const spine = arrange([place(spineOutline, [0, 0, 0]), place(spineVoid, [0, w, 180 * deg]), place(spineBeam, [0, w, 0])]);
-  const cutter = spineWithBlade(duck, spine, {
-    hl, wmin: 0.5, wmax: 1.0, z0: 0, z1: hs,
-    rampLen: 10, overlap: 10, wipe: 5, jog: 25, blade: { H: 10, ew_top: 0.5 },
-  });
+  const cutter = stack(
+    spinePart(duck, spine, { hl, wmin: 0.5, wmax: 1.0, z0: 0, z1: hs, rampLen: 10, overlap: 10, wipe: 5, transition: 5 }),
+    blade(duck, { hl, H: 10, ew_bottom: 1.0, ew_top: 0.5 }),
+  );
   const printer = printerDefaults({ tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 });
   return { block: arrange([place(cutter, plateCenter(duck))]), printer, cutter };
 }

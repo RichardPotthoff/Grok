@@ -17,8 +17,9 @@
  * if you want to keep it.
  */
 
-import { Arc, Block, Helix, Seq, Slice, Paint, asBlock, composeIface, arcIface } from "./blocks.js";
-import { place, arrange } from "./place.js";
+import { Arc, Block, Helix, Seq, Paint, asBlock, pose3 } from "./blocks.js";
+import { place, arrange, stack } from "./place.js";
+import { printerDefaults } from "./gcode.js";
 
 const TAU = 2 * Math.PI;
 
@@ -489,10 +490,16 @@ function stepArc(pose, s, th) {
  *   [Lo, Lo + Ro]     hl falls full → 0          (covers the start again)
  *   [Lo + Ro, +W]     hl 0: wipe, no flow, print speed
  * Over the overlap the two ramps add up to one full bead, so the volume of a
- * bead is exactly width * hl * Lo. Then a pen-up jog (width 0) to the next
- * bead, whose start seam is `jog` further along the neutral outline (the seam
- * keeps advancing over all beads of all layers, in neutral-axis length, so
- * the seams of one layer are staggered).
+ * bead is exactly width * hl * Lo. Then a pen-up move to the next bead.
+ *
+ * v98 seams: a running neutral-axis position, advanced by overlap + wipe + transition after every
+ * bead while printing (so the next bead starts `transition` mm after the previous one ended); no
+ * bead count is needed ahead of time.
+ * v98 end: after the last bead the nozzle steps in to offset 0 at z = z1 (hs) at the next seam
+ * position and follows the neutral outline (zero flow, like the wipe) to its end, i.e. back to the
+ * outline's start. So endPose() is the outline's end pose at z1, which is where a Helix on the same
+ * outline starts: stack(spine, helix) needs no move between them.
+ * The layers go up to z1 (all of them; v97's stopAtSingle and the blade counting pass are gone).
  *
  * Widths set the speed in the exporter (printer nominalWidth, nominalSpeed,
  * maxSpeed); the block only sets `extra.speed` when opts.speed is given.
@@ -500,19 +507,14 @@ function stepArc(pose, s, th) {
  * Offset convention: the bead x > 0 goes to the side offset(outline, +x) goes.
  * Not meant to sit under reverse / mirror / offset / scale.
  *
- * With `stopAtSingle` (default) the layers stop at the first layer that is a
- * single brick: that is where the blade starts. plan().blade has its width and
- * the neutral seam the blade continues at (see spineWithBlade). With no single
- * brick layer, opts.blade (an object or true) puts the blade on top of the last
- * layer, its bottom width opts.blade.ew_bottom or min(wmax, width of the last layer).
- *
  * @param {Block} outline closed neutral-axis outline of the cutter
  * @param {Block|Iterable} crossSection the brickGenerator input (outline +
  *   voids + beams) or an iterable of brick rows [x, z_top, width, layer, span, brick]
  * @param {{hl?:number, wmin?:number, wmax?:number, z0?:number, z1?:number,
  *   stagger?:boolean, rampLen?:number, overlap?:number, wipe?:number,
- *   jog?:number, seam0?:number, stopAtSingle?:boolean, speed?:number, blade?:object|boolean}} [opts]
- *   rampLen 10, overlap = rampLen, wipe 5, jog 25 (mm); speed in mm/min.
+ *   transition?:number, seam0?:number, speed?:number}} [opts]
+ *   rampLen 10, overlap = rampLen, wipe 5, transition 5 (mm); speed in mm/min.
+ *   z1 (hs) is the spine height; default the top of the cross-section.
  */
 export class SpineBrickwork extends Block {
   constructor(outline, crossSection, opts = {}, fields = {}) {
@@ -530,11 +532,9 @@ export class SpineBrickwork extends Block {
       rampLen,
       overlap: Number(opts.overlap ?? rampLen),
       wipe: Number(opts.wipe ?? 5),
-      jog: Number(opts.jog ?? 25),
+      transition: Number(opts.transition ?? 5),
       seam0: Number(opts.seam0 ?? 0),
-      stopAtSingle: opts.stopAtSingle !== false,
       speed: opts.speed == null ? undefined : Number(opts.speed),
-      blade: opts.blade || null,
     };
     // v97: a one-shot iterable of brick rows is kept as an array (the bricks are walked twice)
     if (!isBlockLike(crossSection) && crossSection != null && !Array.isArray(crossSection)) {
@@ -542,7 +542,7 @@ export class SpineBrickwork extends Block {
     }
     this._table = null;   // {n, S, T, C, Ln, clamped}: the neutral outline (Float64Arrays)
     this._bricksSrc = null; // flatArrange(cross) or the brick-row array
-    this._layout = null;  // {stop, nBeads, blade, bladeSeam, zEnd}
+    this._zTop = null;
   }
 
   /**
@@ -579,92 +579,67 @@ export class SpineBrickwork extends Block {
       : src[Symbol.iterator]();
   }
 
-  /**
-   * v97: one counting pass over bricks(): where the beads stop (first single-brick layer), how many
-   * beads there are, the blade and its seam. No bead list is kept. Cached.
-   * @returns {{stop:number, nBeads:number, blade:object|null, bladeSeam:number, zEnd:number}}
-   */
-  layout() {
-    if (this._layout) return this._layout;
+  /** v98: the spine height hs = z1 (or the top of the cross-section / of the given rows). */
+  zTop() {
+    if (this._zTop != null) return this._zTop;
     const o = this.opts;
-    const Ln = this.table().Ln;
-    let stop = Infinity;
-    let blade = null;
-    let nBeads = 0, zEnd = 0, any = false;
-    // the layer being read: its brick count, its first brick, its extent; the bricks before it
-    let layer = NaN, cnt = 0, fx = 0, fz = 0, fw = 0, a = Infinity, b = -Infinity, lastZ = 0, before = 0, zBefore = 0;
-    const closeLayer = () => {
-      if (o.stopAtSingle && cnt === 1 && stop === Infinity) {
-        stop = layer;
-        blade = { layer, width: fw, x: fx, z: fz - o.hl };
-        nBeads = before;
-        zEnd = zBefore;
-        return true;
-      }
-      return false;
-    };
-    let done = false;
-    for (const r of this.bricks()) {
-      any = true;
-      if (r[3] !== layer) {
-        if (cnt > 0 && closeLayer()) { done = true; break; }
-        before += cnt;
-        if (cnt > 0) zBefore = lastZ;
-        layer = r[3]; cnt = 0; a = Infinity; b = -Infinity;
-        fx = r[0]; fz = r[1]; fw = r[2];
-      }
-      cnt++;
-      a = Math.min(a, r[0] - 0.5 * r[2]);
-      b = Math.max(b, r[0] + 0.5 * r[2]);
-      lastZ = r[1];
+    let z = Number(o.z1);
+    if (!Number.isFinite(z)) {
+      this.bricks();
+      const src = this._bricksSrc;
+      if (src.type === "flatArrange") z = topOf(src);
+      else { z = o.z0; for (const r of src) if (r[1] > z) z = r[1]; }
     }
-    if (!done && !(cnt > 0 && closeLayer())) {
-      nBeads = before + cnt;
-      zEnd = cnt > 0 ? lastZ : zBefore;
-      if (o.blade && any) {
-        // no single-brick layer: the blade goes on top of the last layer
-        const bo = typeof o.blade === "object" ? o.blade : {};
-        blade = { layer: layer + 1, width: bo.ew_bottom ?? Math.min(o.wmax, b - a), x: 0, z: lastZ };
-      }
-    }
-    const bladeSeam = Ln > 0 ? (((o.seam0 + nBeads * o.jog) % Ln) + Ln) % Ln : 0;
-    if (blade) blade.seam = bladeSeam;
-    this._layout = { stop, nBeads, blade, bladeSeam, zEnd };
-    return this._layout;
+    this._zTop = z;
+    return z;
   }
 
-  /**
-   * Neutral outline and the bead list, built on demand (v97: not cached, nothing uses it while printing).
-   * @returns {{n:number, S:Float64Array, T:Float64Array, C:Float64Array, Ln:number,
-   *   beads:object[], blade:object|null, bladeSeam:number, zEnd:number, clamped:number}}
-   */
+  /** v98: how far (neutral length) the seam moves from one bead to the next. */
+  seamAdvance() {
+    const o = this.opts;
+    return Math.max(0, o.overlap) + Math.max(0, o.wipe) + Math.max(0, o.transition);
+  }
+
+  /** Part interface (see place.js stack): starts at the outline start, z set by its own rows. */
+  startPose() {
+    return [0, 0, 0, null];
+  }
+
+  /** Part interface: the outline's end pose (= its start) at z1. Direct, no walk. */
+  endPose() {
+    const p = pose3(this.outline.interface());
+    return [p[0], p[1], p[2], this.zTop()];
+  }
+
+  zRange() {
+    return [this.opts.z0, this.zTop()];
+  }
+
+  /** Neutral outline and the bead list, built on demand (nothing uses it while printing). */
   plan() {
     const t = this.table();
-    const L = this.layout();
-    return { n: t.n, S: t.S, T: t.T, C: t.C, Ln: t.Ln, beads: this.beads(), blade: L.blade, bladeSeam: L.bladeSeam, zEnd: L.zEnd, clamped: t.clamped };
+    return { n: t.n, S: t.S, T: t.T, C: t.C, Ln: t.Ln, beads: this.beads(), zEnd: this.zTop(), clamped: t.clamped };
   }
 
-  /** Bead table [{k, x, z, w, layer, span, brick, seam}], fresh objects. */
+  /** Bead table [{k, x, z, w, layer, span, brick, seam}], fresh objects (render2D / checks only). */
   beads() {
-    const o = this.opts;
     const Ln = this.table().Ln;
-    const stop = this.layout().stop;
+    const adv = this.seamAdvance();
+    let seam = Ln > 0 ? ((this.opts.seam0 % Ln) + Ln) % Ln : 0;
     const beads = [];
     for (const r of this.bricks()) {
-      if (r[3] >= stop) break;
-      const k = beads.length;
-      beads.push({
-        k,
-        x: r[0],
-        z: r[1],
-        w: r[2],
-        layer: r[3],
-        span: r[4],
-        brick: r[5],
-        seam: Ln > 0 ? (((o.seam0 + k * o.jog) % Ln) + Ln) % Ln : 0,
-      });
+      beads.push({ k: beads.length, x: r[0], z: r[1], w: r[2], layer: r[3], span: r[4], brick: r[5], seam });
+      if (Ln > 0) seam = (seam + adv) % Ln;
     }
     return beads;
+  }
+
+  /** v98: extruded volume (mm³): Σ width · hl · offset length over the bricks (no G-code walk). */
+  volume() {
+    const hl = this.opts.hl;
+    let v = 0;
+    for (const r of this.bricks()) v += r[2] * hl * this.offsetLength(r[0]);
+    return v;
   }
 
   /** Length of the outline offset by d, as it is printed (degenerate arcs count 0). */
@@ -760,7 +735,6 @@ export class SpineBrickwork extends Block {
 
   *arcs(_ctx = {}) {
     const P = this.table();
-    const L = this.layout();
     const o = this.opts;
     const { n, S, T, Ln } = P;
     if (!(n > 0) || !(Ln > 0)) return;
@@ -769,17 +743,18 @@ export class SpineBrickwork extends Block {
     const cur = [0, 0, 0];
     const start = [0, 0, 0];
     let zNow = 0;
-    // v97: the bricks are streamed (a second pass of the brick generator), the seam advances by `jog`
-    let k = 0;
+    // v98: running seam (neutral length), advanced by overlap + wipe + transition per bead
+    const adv = this.seamAdvance();
+    let seam = ((o.seam0 % Ln) + Ln) % Ln;
+    let wLast = o.wmin;
     for (const r of this.bricks()) {
-      if (r[3] >= L.stop) break;
       const bx = r[0], bz = r[1], bw = r[2];
-      const seam = Ln > 0 ? (((o.seam0 + k * o.jog) % Ln) + Ln) % Ln : 0;
-      k++;
       const d = bx;
       this.seamPose(d, seam, start);
+      seam = (seam + adv) % Ln;
       yield* this._travel(cur, start, zNow, bz, extra, row);
       zNow = bz;
+      wLast = bw;
 
       const Lo = this.offsetLength(d);
       if (!(Lo > 0)) continue;
@@ -854,17 +829,31 @@ export class SpineBrickwork extends Block {
         u = u1;
       }
     }
-    if (L.blade) {
-      const to = this.seamPose(0, L.bladeSeam, [0, 0, 0]);
-      yield* this._travel(cur, to, zNow, zNow, extra, row);
+    // v98 end: step in to offset 0 at z1 (the next seam), then follow the neutral outline to its end
+    const hs = this.zTop();
+    const to = this.seamPose(0, seam, start);
+    yield* this._travel(cur, to, zNow, hs, extra, row);
+    if (seam > SEAM_EPS && seam < Ln - SEAM_EPS) {
+      const i0 = to.i0, f0 = to.f0;
+      for (let i = i0; i < n; i++) {
+        const gl = i === i0 ? 1 - f0 : 1;
+        if (!(gl > 1e-12)) continue;
+        const ss = S[i] * gl, tt = T[i] * gl;
+        if (ss <= 1e-12 && Math.abs(tt) < 1e-12) continue;
+        extra.width = wLast; extra.dw = 0; extra.hl = 0; extra.dhl = 0;
+        extra.dz = 0; extra.z = hs; extra.speed = o.speed;
+        row[0] = ss;
+        row[1] = tt;
+        yield row;
+        stepArc(cur, ss, tt);
+      }
     }
   }
 
+  /** v98: direct (outline end, dz = z1), no walk of the rows. */
   computeInterface(_ctx) {
-    let acc = { dx: 0, dy: 0, dtheta: 0, dz: 0 };
-    for (const [s, da] of this.arcs()) acc = composeIface(acc, arcIface(s, da));
-    acc.dz = this.layout().zEnd;
-    return acc;
+    const e = this.endPose();
+    return { dx: e[0], dy: e[1], dtheta: e[2], dz: e[3] };
   }
 }
 
@@ -877,24 +866,55 @@ export function spineBrickwork(outline, crossSection, opts = {}) {
   return new SpineBrickwork(outline, crossSection, opts);
 }
 
+/** v98: spine(outline, cross, opts) — the spine part (same as spineBrickwork). */
+export const spine = spineBrickwork;
+
 /**
- * Spine followed by the tapering blade: the layers up to the first
- * single-brick layer, then a Helix on the neutral axis (offset 0) that
- * starts at the seam where the spine ended, with that layer's width as
- * its bottom width. Returns a Seq with .spine and .helix attached.
- * @param {{H?:number, ew_top?:number, hl?:number}} [opts.blade]
+ * v98: the blade part — a Helix on the neutral outline (offset 0, no seams), from the outline's start;
+ * in stack(spine, helix) it starts where the spine ended (z = hs) and rises to hs + H. Its widths are
+ * its own (ew_bottom default 1.0, ew_top 0.5), independent of the spine's wmin / wmax.
+ */
+export function blade(outline, o = {}) {
+  return new Helix(outline, { hl: o.hl ?? 0.2, H: o.H ?? 10, ew_bottom: o.ew_bottom ?? 1.0, ew_top: o.ew_top ?? 0.5 });
+}
+
+/**
+ * Compat (v98): stack(spine(outline, cross, opts), blade(outline, opts.blade)), with .spine and .helix.
+ * opts.jog / stopAtSingle are ignored (seams: overlap + wipe + transition; layers up to z1);
+ * opts.blade: {H, ew_bottom, ew_top, hl} (hl defaults to the spine's), false = spine only.
  */
 export function spineWithBlade(outline, crossSection, opts = {}) {
-  const spine = new SpineBrickwork(outline, crossSection, { ...opts, blade: opts.blade || true });
-  const P = spine.layout();
-  if (!P.blade) return spine;
-  const bo = opts.blade || {};
-  const hl = bo.hl ?? spine.opts.hl;
-  const Ln = spine.table().Ln;
-  const lap = new Slice(spine.outline, P.bladeSeam, P.bladeSeam + Ln);
-  const helix = new Helix(lap, { hl, H: bo.H ?? 10, ew_bottom: P.blade.width, ew_top: bo.ew_top ?? 0.5 });
-  const out = new Seq([spine, helix]);
-  out.spine = spine;
+  const { blade: bo0, ...so } = opts;
+  const sp = new SpineBrickwork(outline, crossSection, so);
+  if (bo0 === false) return sp;
+  const bo = bo0 && typeof bo0 === "object" ? bo0 : {};
+  const helix = blade(sp.outline, { ...bo, hl: bo.hl ?? sp.opts.hl });
+  const out = stack(sp, helix);
+  out.spine = sp;
   out.helix = helix;
   return out;
+}
+
+/**
+ * v98: {volume (mm³), minutes, rate (mm³/min)} of a print job without walking its rows: spine bricks
+ * (Σ w·hl·offset length), helix (outline length · H · mean width), through stack / arrange / place.
+ * minutes = volume / the printer's flow rate (nominalSpeed · nominalWidth · layer, or speed · width · layer
+ * when nominalSpeed is 0); travel and wipes are not counted.
+ */
+export function printInfo(block, printer = {}) {
+  let volume = 0;
+  const visit = (b) => {
+    if (!b) return;
+    if (b.type === "spine" && typeof b.volume === "function") volume += b.volume();
+    else if (b.type === "helix" && b.outline) volume += b.outline.length() * b.H * 0.5 * (b.ew_bottom + b.ew_top);
+    else if (b.type === "stack") b.parts.forEach(visit);
+    else if (b.type === "arrange") b.places.forEach(visit);
+    else if (b.type === "place") visit(b.of);
+  };
+  visit(block);
+  const p = printerDefaults(printer || {});
+  const rate = p.nominalSpeed > 0
+    ? p.nominalSpeed * 60 * (p.nominalWidth > 0 ? p.nominalWidth : p.width) * p.layer
+    : p.speed * p.width * p.layer;
+  return { volume, minutes: rate > 0 ? volume / rate : NaN, rate };
 }

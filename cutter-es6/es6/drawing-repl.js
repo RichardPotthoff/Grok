@@ -24,13 +24,19 @@ import {
   asBlock,
   isBlock,
 } from "./blocks.js";
-import { asPose, ata, ataArcs, biarc, line } from "./connector.js";
+import { asPose, ataArcs, biarc, line } from "./connector.js";
+import { ata } from "./ata.js"; // v98: oo is a true straight side (see ata.js)
 import { SpokeMesh } from "./spoke-mesh.js";
-import { arrange as arrangeParts, place as placePart, plateCenter as plateCenterOf } from "./place.js";
+import { arrange as arrangeParts, place as placePart, plateCenter as plateCenterOf, stack as stackParts } from "./place.js";
 import { siteGet, siteHas, siteList } from "./site.js";
 import { downloadLines, gcodeLines, gcodeStats, printerDefaults, tubeMesh, gcodeToMesh } from "./gcode.js";
 
 export const STORAGE_KEY = "arc-drawing-repl-v2";
+
+/** v98: a script's returned object {print?, render3D?, render2D?, info?, printer?, name?} */
+export function isScriptResult(r) {
+  return !!r && typeof r === "object" && ["print", "render3D", "render2D", "info"].some((k) => typeof r[k] === "function");
+}
 
 export const DEFAULT_SCRIPT = `// Spoke × 4  (same moves as the Forth pan example)
 const spoke = seq(
@@ -216,24 +222,33 @@ store("spine", spine);
 
 // bricks: [x_center (offset), z_top (nozzle), width, layer, span, brick]
 const opts = { hl, wmin: 0.5, wmax: 1.0, z0: 0, z1: hs };
-let count = 0;
-for (const [x, z, bw, layer, span, i] of brickGenerator(spine, opts)) {
-  if (layer < 6) print(layer, span, i, x.toFixed(3), z.toFixed(2), bw.toFixed(3));
-  count++;
-}
-print("bricks", count);
 
-show(brickPreview(spine, opts), { width: 0.05 });
+// v98 script interface: nothing above walks the bricks; the app calls render2D() for the preview
+return {
+  render2D() {
+    let count = 0;
+    for (const [x, z, bw, layer, span, i] of brickGenerator(spine, opts)) {
+      if (layer < 6) print(layer, span, i, x.toFixed(3), z.toFixed(2), bw.toFixed(3));
+      count++;
+    }
+    print("bricks", count);
+    show(brickPreview(spine, opts), { width: 0.05 });
+  },
+};
 `;
 
-export const SPINE_PRINT_SCRIPT = `// Print the cookie-cutter spine, then the blade.
+export const SPINE_PRINT_SCRIPT = `// Print the cookie-cutter spine, then the blade on top of it.
 // Every brick of every layer is one bead along the outline, offset by the
 // brick's x. A bead starts thin (hl 0 -> full over rampLen), is full for one
 // lap, and ends over its own start with the complementary ramp (overlap) and
-// a zero-flow wipe. The next bead starts 'jog' mm further along (seams are
-// staggered over all layers). The nozzle is at the layer z all the time.
+// a zero-flow wipe. The next bead starts 'transition' mm after that (the seam
+// runs on by overlap + wipe + transition per bead). After the last bead the
+// nozzle follows the outline at z = hs back to its start, where the blade
+// (a helix on the outline, its own widths) begins: stack(spine, blade).
 // Speed per bead: v = min(maxSpeed, nominalSpeed * nominalWidth / width).
-const { spineWithBlade } = await load("brickwork");
+// v98: the script only DEFINES the job and returns {print, render3D, render2D,
+// info}; nothing is computed until one of them is called (the board calls print).
+const { spine, blade, printInfo, brickPreview } = await load("brickwork");
 const oo = Infinity;
 const hs = 5.0;   // spine height
 const wst = 1.2;  // width of the neck at the top
@@ -268,33 +283,33 @@ const spineBeam = repeat(
   seq(seg(0.25), turn(90 * deg), seg(hs - 2.2 * w), turn(90 * deg), seg(0.25)),
   2,
 );
-const spine = arrange([
+const cross = arrange([
   place(spineOutline, [0, 0, 0]),
   place(spineVoid, [0, w, 180 * deg]),
   place(spineBeam, [0, w, 0]),
 ]);
 
-const cutter = spineWithBlade(duck, spine, {
-  hl, wmin: 0.5, wmax: 1.0, z0: 0, z1: hs,
-  rampLen: 10, overlap: 10, wipe: 5, jog: 25,
-  blade: { H: 10, ew_top: 0.5 },
-});
+const opts = { hl, wmin: 0.5, wmax: 1.0, z0: 0, z1: hs, rampLen: 10, overlap: 10, wipe: 5, transition: 5 };
+const cutter = stack(
+  spine(duck, cross, opts),
+  blade(duck, { hl, H: 10, ew_bottom: 1.0, ew_top: 0.5 }),
+);
 store("cutter", cutter);
-
-const p = printer({ tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 });
-const stats = gcodeStats(cutter, p);
-const beads = cutter.spine.beads();
-print("beads", beads.length, "layers", beads[beads.length - 1].layer + 1);
-print("filament mm", stats.filament.toFixed(0), "time min", stats.minutes.toFixed(1));
-print("seams (mm) of the first beads", beads.slice(0, 6).map((b) => b.seam.toFixed(1)).join(" "));
 
 // plate placement: the duck is centred on the 200 mm plate
 const job = arrange([place(cutter, plateCenter(duck))]);
-show(duck, { name: "duck", stroke: "ink" });
-show3D(job, p);
 
-const ask = await form("Save G-code?", [{ key: "save", label: "Save file (1 = yes)", value: 0 }]);
-if (ask && Number(ask.save) === 1) print("gcode", await downloadGcode("cutter.gcode", job, p));
+return {
+  name: "cutter",
+  printer: { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 },
+  print: (p) => job,
+  render3D: (p) => show3D(job, p),
+  render2D: () => {
+    show(duck, { name: "duck", stroke: "ink" });
+    show(brickPreview(cross, opts), { width: 0.05 });
+  },
+  info: (p) => printInfo(job, p),
+};
 `;
 
 export const EXAMPLES = {
@@ -323,13 +338,18 @@ export const API_HELP = [
   "helix(outline, {hl, H, ew_bottom, ew_top})  helical extrusion, mid+gradient extras",
   "spokeMesh({ostart, oline, istart, iline, H, hl, n, m, rfo, rfi, sa, pitchO, pitchI, wo, wi})",
   "place(block, [x, y, θ, z])   absolute target pose",
-  "load('brickwork')           {brickGenerator, brickPreview, brickRects, spansAt, walkArrange, cutsY, MinHeap, extrusionOrder}",
+  "load('brickwork')           {brickGenerator, brickPreview, brickRects, spansAt, walkArrange, cutsY, MinHeap, extrusionOrder, spine, blade, printInfo}",
   "  brickGenerator(outline, {hl, wmin, wmax, z0, z1}) yields [x, z_top, width, layer, span, brick]",
   "  brickPreview(outline, opts)  outline + brick rectangles, for show()",
-  "  spineWithBlade(outline, cross, {hl, wmin, wmax, z0, z1, rampLen=10, overlap=10, wipe=5, jog=25, seam0, speed, blade:{H, ew_top}})",
-  "    printable spine: one closed bead per brick (hl 0→full over rampLen, full lap, complementary",
-  "    ramp over the overlap, zero-flow wipe), seam +jog per bead; then a Helix blade. Block with .spine, .helix",
-  "  new SpineBrickwork(outline, cross, opts)  the spine alone; .plan() .beads() .seamPose(d, a) .offsetLength(d)",
+  "  spine(outline, cross, {hl, wmin, wmax, z0, z1=hs, rampLen=10, overlap=10, wipe=5, transition=5, seam0, speed})",
+  "    printable spine part: one closed bead per brick (hl 0→full over rampLen, full lap, complementary",
+  "    ramp over the overlap, zero-flow wipe), seam + overlap+wipe+transition per bead; ends at the outline start, z = hs",
+  "  blade(outline, {H=10, ew_bottom=1.0, ew_top=0.5, hl})  helix part on the outline (offset 0), its own widths",
+  "  spineWithBlade(outline, cross, {…spine opts, blade:{H, ew_bottom, ew_top}})  = stack(spine, blade), .spine .helix",
+  "  printInfo(block, printer) {volume mm³, minutes} without walking the rows",
+  "stack(a, b, …)       parts in one frame, one after the other; a pen-up move between them (none if poses match)",
+  "script result        return {print(p) → block, render3D(p), render2D(), info(p) → {volume, minutes}, printer}",
+  "                     the board calls only print(); old scripts (stream / downloadGcode / show3D) still work",
   "printer({nominalWidth=0.75, nominalSpeed=20, maxSpeed=30, speed, travel, tol, seg, flow, …})",
   "  bead speed v = min(maxSpeed, nominalSpeed*nominalWidth/width) mm/s; nominalSpeed 0 uses speed (mm/min)",
   "  arc extra {z, hl, dhl, width, dw, speed}: E = ∫ width*hl ds, speed in mm/min overrides the rule",
@@ -357,7 +377,7 @@ export const API_HELP = [
   "biarc(from, to, p=1, extra?)  G1 biarc",
   "ata(from, to, r0=0, r1=0, rt?, extra?)  arc-tangent-arc",
   "  analytic: await load('geom') or load('geom/ataSigned')  (site/, user shadows)",
-  "  r0/r1 undefined or ±Infinity: that side is straight, rt is the fillet",
+  "  r0/r1 undefined or ±Infinity: that side is a true straight line, rt is the fillet (v98: solved directly)",
   "  from/to = [x, y, θ] or interface(); extra = {stroke, width, fill, dash}",
   "clear()              clear the 2D page. store stays",
   "resetStore()         drop all stored names",
@@ -584,6 +604,9 @@ export class DrawingRepl {
       arrange(items, opts) {
         return arrangeParts(items, opts);
       },
+      stack(...parts) {
+        return stackParts(...parts);
+      },
       plateCenter(block, plate) {
         return plateCenterOf(block, plate);
       },
@@ -746,7 +769,13 @@ export class DrawingRepl {
     const markedFrom = this.uses.length;
     try {
       const fn = new Function(...names, `"use strict";\nreturn (async () => {\n${src}\n})();\n`);
-      await fn(...names.map((k) => api[k]));
+      const result = await fn(...names.map((k) => api[k]));
+      // v98: a script may return {print, render3D, render2D, info, printer}; nothing is computed until
+      // one of them is called. The app calls the preview ones here; the board's job runner only print().
+      if (!quiet) {
+        this.result = isScriptResult(result) ? result : null;
+        if (this.result && this.consumeResult !== false) await this.consume(this.result, api);
+      }
       if (scriptId) {
         for (let i = markedFrom; i < this.uses.length; i++) {
           this.uses[i].scriptId = scriptId;
@@ -766,6 +795,26 @@ export class DrawingRepl {
     } finally {
       this._quiet = prevQuiet;
       this._replaceOnShow = false;
+    }
+  }
+
+  /**
+   * v98: the app's use of a returned script object: render2D(), render3D(p), info(p), then offer the
+   * G-code file of print(p) (p = printer(result.printer)).
+   */
+  async consume(r, api) {
+    const p = printerDefaults(r.printer || {});
+    if (typeof r.render2D === "function") await r.render2D();
+    if (typeof r.render3D === "function") await r.render3D(p);
+    if (typeof r.info === "function") {
+      const i = await r.info(p);
+      if (i && Number.isFinite(i.volume)) {
+        this.note(`volume ${i.volume.toFixed(0)} mm³` + (Number.isFinite(i.minutes) ? ` · about ${i.minutes.toFixed(1)} min` : ""));
+      }
+    }
+    if (typeof r.print === "function" && typeof window !== "undefined" && window.drawingRepl && window.drawingRepl.form) {
+      const ask = await api.form("Save G-code?", [{ key: "save", label: "Save file (1 = yes)", value: 0 }]);
+      if (ask && Number(ask.save) === 1) api.print("gcode", await api.downloadGcode((r.name || "part") + ".gcode", await r.print(p), p));
     }
   }
 

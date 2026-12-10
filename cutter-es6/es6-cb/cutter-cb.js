@@ -1,7 +1,7 @@
 /**
  * Callback (non-generator) arc stream for printed cookie cutters:
- * SpineBrickwork + Helix, as built by spineWithBlade(), optionally inside
- * arrange([place(...)]). Intended for Moddable XS / ESP32. The browser front
+ * SpineBrickwork + Helix, as stack(spine, blade) / spineWithBlade() builds them
+ * (v98), optionally inside arrange([place(...)]). Intended for Moddable XS / ESP32. The browser front
  * end keeps using the generator version in ../es6 (Block.arcs()).
  *
  *   import { cutterCbState, cutterArcsCb } from "./cutter-cb.js";
@@ -58,14 +58,17 @@
  * and each helix outline (one pass of its Slice) as a Float64Array. The spine
  * offset path is computed live, exactly like SpineBrickwork.arcs, with the
  * per-piece arrays/closures replaced by locals and a reused Float64Array.
+ * v98: running seam (+ overlap + wipe + transition per bead) and the spine end (offset 0 at z = hs, then the
+ * neutral outline back to its start); stack moves are stored rows; part poses are direct (no walk).
  * v97: no bead list; the bricks are streamed from sp.bricks() (the outline
  * table, the layout and the captured cross-section come from setup).
  */
 import { walkCtx, pose3, composeInto, helixPassCount, helixBeadHl } from "../es6/blocks.js";
+import { moveTo } from "../es6/place.js";
 
 // Parts are recognised by Block.type, not instanceof: xst does not collapse ".." in
 // module paths, so ../es6 reached by two different relative paths can load twice.
-const isSpine = (b) => !!b && b.type === "spine" && typeof b.layout === "function";
+const isSpine = (b) => !!b && b.type === "spine" && typeof b.table === "function" && typeof b.zTop === "function";
 const isHelix = (b) => !!b && b.type === "helix" && !!b.outline;
 
 const SEAM_EPS = 1e-9;
@@ -88,25 +91,46 @@ export function hlAt(u, R, Lo, Ro, hlFull) {
   return 0;
 }
 
-/** Split a block into the parts this module can stream. */
-function partsOf(block) {
-  if (isSpine(block) || isHelix(block)) return [block];
-  if (block && isSpine(block.spine) && isHelix(block.helix)) return [block.spine, block.helix];
-  if (block && block.type === "place") return partsOf(block.of);
+/** Throws unless every part of `block` can be streamed here (spine, helix, stack / place of those). */
+function checkParts(block) {
+  if (isSpine(block) || isHelix(block)) return;
+  if (block && block.type === "place") return checkParts(block.of);
+  if (block && block.type === "stack" && typeof block.poses === "function") { for (const p of block.parts) checkParts(p); return; }
   throw new Error("cutter-cb: unsupported block (" + (block && block.type) + "); use block.arcs()");
+}
+
+/** Stored rows of a generator of reused rows (travels): {kind: "rows", S, DA, EX}, or null when it emits nothing. */
+function rowsOp(gen) {
+  const S = [], DA = [], EX = [];
+  for (const r of gen) { S.push(r[0]); DA.push(r[1]); EX.push({ ...r[2] }); }
+  return S.length ? { kind: "rows", S, DA, EX } : null;
 }
 
 /**
  * One-time setup (allocates; walks generators once).
- * @param {Block} job arrange([...place(...)]) | spineWithBlade(...) | SpineBrickwork | Helix
+ * @param {Block} job arrange([...place(...)]) | stack(spine, blade) | spineWithBlade(...) | SpineBrickwork | Helix
  */
 export function cutterCbState(job) {
   const ops = []; // [{kind:"rows", S, DA, EX} | {kind:"spine", sp} | {kind:"helix", hx, L, hs, m}]
   const c = walkCtx({});
   const addPart = (b) => {
-    // v97: only the outline table, the layout (stop layer, bead count, blade) and the captured cross-section;
+    // v98: only the outline table, the spine height and the captured cross-section (no counting pass);
     // the bricks are streamed from sp.bricks() while printing, no bead list
-    if (isSpine(b)) { const T = b.table(), Lay = b.layout(); b.bricks(); ops.push({ kind: "spine", sp: b, T, Lay }); return; }
+    if (isSpine(b)) { const T = b.table(), hs = b.zTop(); b.bricks(); ops.push({ kind: "spine", sp: b, T, hs }); return; }
+    if (b.type === "place") { addPart(b.of); return; }
+    if (b.type === "stack") {
+      // v98: the parts, and between them the stack's move-to (stored; empty when the poses coincide)
+      const P = b.poses(), from = [0, 0, 0, 0], ex = {}, row = [0, 0, ex];
+      for (let i = 0; i < b.parts.length; i++) {
+        if (i > 0) {
+          const e = P[i - 1].end; from[0] = e[0]; from[1] = e[1]; from[2] = e[2]; from[3] = e[3];
+          const op = rowsOp(moveTo(from, P[i].start, ex, row));
+          if (op) ops.push(op);
+        }
+        addPart(b.parts[i]);
+      }
+      return;
+    }
     const L = b.outline.length(c);
     const tmp = [];
     for (const a of b.outline.arcs(c)) tmp.push(a[0], a[1]);
@@ -119,17 +143,18 @@ export function cutterCbState(job) {
     const tmp = [0, 0, 0, 0];
     const ex0 = { width: 0, dw: 0, hl: 0, dhl: 0, dz: 0 };
     for (const pl of job.places) {
-      const parts = partsOf(pl.of); // throws before any work if unsupported
+      checkParts(pl.of); // throws before any work if unsupported
       const S = [], DA = [], EX = [];
       for (const r of job._travel(pose, pl.at, ex0, [0, 0, ex0])) { S.push(r[0]); DA.push(r[1]); EX.push({ ...r[2] }); }
       ops.push({ kind: "rows", S, DA, EX });
-      for (const p of parts) addPart(p);
-      const child = pose3(pl.of.interface({}));
+      addPart(pl.of);
+      const child = pose3(pl.of.interface({})); // v98: direct (stack / spine / helix poses), no walk
       composeInto(tmp, pl.at, child);
       pose[0] = tmp[0]; pose[1] = tmp[1]; pose[2] = tmp[2]; pose[3] = tmp[3];
     }
   } else {
-    for (const p of partsOf(job)) addPart(p);
+    checkParts(job);
+    addPart(job);
   }
   return {
     ops,
@@ -204,7 +229,7 @@ function travelCb(st, emit, cur, to, zFrom, zTo, extra, row) {
  * R, Lo, Lo+Ro; hl ramps 0→full→0 (see ../es6/brickwork.js for the rules).
  */
 export function spineArcsCb(sp, emit, st) {
-  const P = sp.table(), Lay = sp.layout(), o = sp.opts;
+  const P = sp.table(), o = sp.opts;
   const n = P.n, S = P.S, T = P.T, Ln = P.Ln;
   if (!(n > 0) || !(Ln > 0)) return;
   const extra = st.spineEx;
@@ -213,19 +238,22 @@ export function spineArcsCb(sp, emit, st) {
   const cur = st.cur, start = st.start, cuts = st.cuts;
   cur[0] = 0; cur[1] = 0; cur[2] = 0;
   let zNow = 0;
-  // v97: bricks streamed from the generator (was: the plan's bead list); seam = seam0 + k*jog
+  // v98: bricks streamed from the generator; running seam, + overlap + wipe + transition per bead
+  const adv = sp.seamAdvance();
+  let seam = ((o.seam0 % Ln) + Ln) % Ln;
+  let wLast = o.wmin;
   const it = sp.bricks();
-  for (let k = 0; ; k++) {
+  for (;;) {
     const nx = it.next();
     if (nx.done) break;
     const r = nx.value;
-    if (r[3] >= Lay.stop) break;
     const bx = r[0], bz = r[1], bw = r[2];
-    const seam = Ln > 0 ? (((o.seam0 + k * o.jog) % Ln) + Ln) % Ln : 0;
     const d = bx;
     seamPoseCb(st, P, d, seam, start);
+    seam = (seam + adv) % Ln;
     travelCb(st, emit, cur, start, zNow, bz, extra, row); if (st.stop) return;
     zNow = bz;
+    wLast = bw;
     const Lo = sp.offsetLength(d);
     if (!(Lo > 0)) continue;
     const R = Math.min(Math.max(0, o.rampLen), 0.5 * Lo);
@@ -275,9 +303,23 @@ export function spineArcsCb(sp, emit, st) {
       u = u1;
     }
   }
-  if (Lay.blade) {
-    const to = seamPoseCb(st, P, 0, Lay.bladeSeam, st.to);
-    travelCb(st, emit, cur, to, zNow, zNow, extra, row);
+  // v98 end: offset 0 at z = hs (the next seam), then the neutral outline to its end (zero flow)
+  const hs = sp.zTop();
+  const to = seamPoseCb(st, P, 0, seam, st.to);
+  const i0 = st.i0, f0 = st.f0;
+  travelCb(st, emit, cur, to, zNow, hs, extra, row); if (st.stop) return;
+  if (seam > SEAM_EPS && seam < Ln - SEAM_EPS) {
+    for (let i = i0; i < n; i++) {
+      const gl = i === i0 ? 1 - f0 : 1;
+      if (!(gl > 1e-12)) continue;
+      const ss = S[i] * gl, tt = T[i] * gl;
+      if (ss <= 1e-12 && Math.abs(tt) < 1e-12) continue;
+      extra.width = wLast; extra.dw = 0; extra.hl = 0; extra.dhl = 0;
+      extra.dz = 0; extra.z = hs; extra.speed = o.speed;
+      row[0] = ss; row[1] = tt;
+      if (put(emit, st, row)) return;
+      stepArc(cur, ss, tt);
+    }
   }
 }
 

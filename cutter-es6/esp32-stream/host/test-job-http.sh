@@ -1,7 +1,7 @@
 #!/bin/sh
 # v92 host test: POST /job and the /scripts store on the REAL Moddable HTTP server of the Linux host build
 # (scripts in a temp directory instead of LittleFS), streaming to printer_sim.py over a pty pair like run-host.sh.
-# The job loads its duck outline from a saved device script; the device checksum must be the host XS value 9bf68209.
+# The job loads its duck outline from a saved device script; the device checksum must be the host XS value 7521b5ec.
 #   MODDABLE=~/Projects/moddable sh host/test-job-http.sh
 # Needs: Moddable tools built for Linux, curl, socat, python3 + pyserial.
 set -u
@@ -40,7 +40,7 @@ chk "/status job.last shows the syntax error" "$(curl -s $U/status > $T/s; js $T
 # runtime line numbers need a debug (-d) build: XS release / instrument builds carry no line info, like the device
 chk "POST /job runtime error -> 400 runtime" "$(code -X POST $J --data-binary @$T/fx/job-runtime.json $U/job)/$(js $T/r "['error']['phase']")/$(js $T/r "['error']['message']")" "400/runtime/cannot coerce null to object"
 chk "POST /job that prints nothing -> 400 result" "$(code -X POST $J --data-binary @$T/fx/job-nothing.json $U/job)/$(js $T/r "['error']['phase']")" "400/result"
-chk "POST /job start:false compiles only" "$(code -X POST $J --data-binary @$T/fx/job-full.json $U/job)/$(js $T/r "['cursor']")/$(js $T/r "['via']")" "200/cutter-cb/show3D"
+chk "POST /job start:false compiles only" "$(code -X POST $J --data-binary @$T/fx/job-full.json $U/job)/$(js $T/r "['cursor']")/$(js $T/r "['via']")" "200/cutter-cb/print"
 echo "     spine example: compile $(js $T/r "['ms']") ms, heap peak +$(js $T/r "['mem']['peakExtra']") B, parser arena $(js $T/r "['mem']['parser']") B (host malloc, 64-bit)"
 chk "state still idle" "$(curl -s $U/status > $T/s; js $T/s "['state']")" idle
 
@@ -63,8 +63,8 @@ chk "while streaming: GET /scripts ok" "$(code $U/scripts)" 200
 chk "/status job.streaming" "$(curl -s $U/status > $T/s; js $T/s "['job']['streaming']['name']")" "duck via device library"
 for i in $(seq 1 240); do curl -s $U/status > $T/s; [ "$(js $T/s "['state']")" = done ] && break; sleep 0.5; done
 chk "stream done" "$(js $T/s "['state']")" done
-chk "device checksum (host XS) 9bf68209" "$(js $T/s "['fnv']")" 9bf68209
-chk "lines 35089" "$(js $T/s "['lines']")" 35089
+chk "device checksum (host XS) 7521b5ec" "$(js $T/s "['fnv']")" 7521b5ec
+chk "lines 35266" "$(js $T/s "['lines']")" 35266
 chk "DELETE after the stream" "$(code -X DELETE $U/scripts/duck.js)/$(js $T/r "['scripts']")" "200/0"
 chk "DELETE again -> 404" "$(code -X DELETE $U/scripts/duck.js)" 404
 chk "job without the library now fails (library phase or load)" "$(code -X POST $J --data-binary @$T/fx/job-lib.json $U/job)" 400

@@ -55,7 +55,7 @@ function rel(from, to) {
   ];
 }
 
-function paintOf(opts) {
+export function paintOf(opts) {
   if (!opts) return null;
   const fields = {};
   let any = false;
@@ -286,14 +286,14 @@ function ataBlockArcs(rx, ry, dh, r0, r1) {
 function ataCurve(rx, ry, dh, r0, r1, rt) {
   const c1x = rx - r1 * Math.sin(dh);
   const c1y = ry + r1 * Math.cos(dh);
-  const bounds = rtBounds(rx, ry, dh, r0, r1, c1x, c1y);
-  let radius = rt;
-  if (Object.is(rt, -0)) radius = bounds.min;
-  else if (Object.is(rt, 0)) radius = bounds.max;
-  else if (!solveCurve(rt, rx, ry, dh, r0, r1, c1x, c1y)) {
-    radius = rt < 0 ? bounds.min : bounds.max;
+  // v98: the rt range scan (rtBounds, ~60 solveCurve calls) only when it is needed:
+  // rt ±0 (rtmax / rtmin) or an rt that does not solve. Same result as before.
+  let built = Object.is(rt, 0) || Object.is(rt, -0) ? null : solveCurve(rt, rx, ry, dh, r0, r1, c1x, c1y);
+  if (!built) {
+    const bounds = rtBounds(rx, ry, dh, r0, r1, c1x, c1y);
+    const radius = Object.is(rt, -0) || rt < 0 ? bounds.min : bounds.max;
+    built = solveCurve(radius, rx, ry, dh, r0, r1, c1x, c1y);
   }
-  const built = solveCurve(radius, rx, ry, dh, r0, r1, c1x, c1y);
   if (built) return built.block;
   return ataBlock(rx, ry, dh, r0, r1);
 }

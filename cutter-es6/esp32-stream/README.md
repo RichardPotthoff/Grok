@@ -521,6 +521,20 @@ Flash v81, then on the Pi: `python3 pi/printer_sim.py --expect 2f230e05` on `/de
 page set `driver=idf` and **start paced**. Progress should show `acks` rising with `lines`, and the
 simulator should finish with checksum `2f230e05`.
 
+## v98: nothing is computed before printing starts
+
+* **Script result**: a job script may `return {print, render3D, render2D, info, printer?}`; the job runner calls only `print(p)` (p = `printer()` with
+  `job.printer` as the base and the result's `printer` on top) and streams the block it returns (`via: "print"`). Nothing else runs on the board:
+  no gcodeStats, no bead list, no preview. Scripts that call `stream` / `downloadGcode` / `show3D` work as before.
+* **Spine and blade are separate parts**, `stack(spine(outline, cross, opts), blade(outline, {H, ew_bottom, ew_top}))` (es6/place.js `Stack`,
+  es6/brickwork.js `spine` / `blade`): the spine ends at the outline start, offset 0, z = hs, which is where the blade starts, so the move-to between
+  them is empty. Seams run on by overlap + wipe + transition per bead (no counting pass). Part poses are direct, so `cutterCbState` does not walk the
+  spine (`cutter-cb` / `cutter-cursor` mirror the new spine end and seams; rows bit-identical to the generator).
+* The REPL `ata` (es6/ata.js) solves line–fillet–arc directly (`oo` is a true line; no 1e6 radius / rt scan).
+* Host (x-cli-lin): "compiled in" 92 → 4 ms; xst script run 35 → 2 ms, cutterCbState 14–31 → 1–2 ms. New checksums: host `7521b5ec`
+  (35,266 lines, 1,123,111 bytes), xst duck `f44ff1ec`, Node `3c848596`. Live slots after compile 3,173 → 3,151, stream peak 7,151 → 6,138.
+* Service worker `sw.js`: `cutter-offline-v98-20261210`.
+
 ## v97: the spine is streamed brick by brick; the block trees are released after setup
 
 * `SpineBrickwork` no longer keeps the bead list (84 objects for the duck) or a copy of the brick rows: a counting pass finds the stop layer,
@@ -1215,7 +1229,7 @@ The app half of GB-10, on top of v92. The board side is unchanged except for two
   * **Stop** asks for confirmation, then sends `GET /stop`.
 * **load() in the app** finds app scripts first. If none matches, the app runs the device's copy, the same longest-prefix
   rule as on the board. So a job script that uses `load("duck/outline")` also runs in the app before you send it.
-* **Service worker:** none in the single-file bundle (v92). `sw.js` is `cutter-offline-v97-20261209` (v96: `-v96-20261209`) and precaches
+* **Service worker:** none in the single-file bundle (v92). `sw.js` is `cutter-offline-v98-20261210` (v97: `-v97-20261209`) and precaches
   `es6/device-client.js`.
 
 ### Cross-origin use (downloaded copy on Pythonista's http.server)
