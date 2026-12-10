@@ -74,9 +74,7 @@ export function gcodeSink(printer, onLine) {
     const zStart = state.z;
     let n = 1;
     if (!travel && Math.abs(da) > 1e-9 && len > 1e-9) {
-      // open issue (not changed, it changes output): ceil(len/seg) gives 11 samples for
-      // len = 10.000000000000028; proposed fix Math.ceil(len / seg - 1e-9), see docs.
-      const nLen = Math.max(1, Math.ceil(len / seg));
+      const nLen = Math.max(1, Math.ceil(len / seg - 1e-9)); // v99: 10.000000000000028 mm is 10 samples, not 11 (docs 5.1)
       const r = Math.abs(s / da);
       const maxAlpha = r > 1e-6 ? Math.min(Math.PI / 8, 2 * Math.sqrt(Math.max(0, 2 * tol / r))) : Math.PI / 8;
       const nAng = Math.max(1, Math.ceil(Math.abs(da) / maxAlpha));

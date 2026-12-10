@@ -521,6 +521,14 @@ Flash v81, then on the Pi: `python3 pi/printer_sim.py --expect 2f230e05` on `/de
 page set `driver=idf` and **start paced**. Progress should show `acks` rising with `lines`, and the
 simulator should finish with checksum `2f230e05`.
 
+## v99: one G-code checksum on Node, xst and the board; ataBest with signed radius lists
+
+* v98's Node / xst / host checksums differed because the spine's 10 mm / 5 mm bead pieces carry 1e-14 noise and `ceil(len / seg)` flips on it (not the
+  ata sign choice). `ceil(len / seg - 1e-9)` now (es6/gcode.js, es6-cb/gcode-sink.js, gcode-bytes.js): duck `5caddcf2`, 35,247 lines, 1,122,556 bytes on
+  Node, xst and the host build (board: expect the same). spokeCam `4cc997d2`, helixDuck `f39de378` unchanged.
+* `ataBest(from, to, r0, rt, r1)` (es6/ata.js, `load("geom/ataBest")`): each spec is a number, 0, ±Infinity or a list of signed radii; see the file header.
+* Service worker `sw.js`: `cutter-offline-v99-20261210`.
+
 ## v98: nothing is computed before printing starts
 
 * **Script result**: a job script may `return {print, render3D, render2D, info, printer?}`; the job runner calls only `print(p)` (p = `printer()` with
@@ -1229,7 +1237,7 @@ The app half of GB-10, on top of v92. The board side is unchanged except for two
   * **Stop** asks for confirmation, then sends `GET /stop`.
 * **load() in the app** finds app scripts first. If none matches, the app runs the device's copy, the same longest-prefix
   rule as on the board. So a job script that uses `load("duck/outline")` also runs in the app before you send it.
-* **Service worker:** none in the single-file bundle (v92). `sw.js` is `cutter-offline-v98-20261210` (v97: `-v97-20261209`) and precaches
+* **Service worker:** none in the single-file bundle (v92). `sw.js` is `cutter-offline-v99-20261210` (v98: `-v98-20261210`) and precaches
   `es6/device-client.js`.
 
 ### Cross-origin use (downloaded copy on Pythonista's http.server)

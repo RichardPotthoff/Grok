@@ -153,7 +153,7 @@ For a full G-code file the formatter dominates, so the overall gain there is ~2x
 arcs just above an integer, XS 18; 20 arcs differ between Node and XS → 35,329 vs 35,331 lines.
 **Proposed fix** in `arcSamples`: `const nLen = Math.max(1, Math.ceil(len / seg - 1e-9));`.
 Tested locally: Node, instrumented xst and plain xst then produce byte-identical G-code
-(35,313 lines). Not applied.
+(35,313 lines). **Applied in v99** (gcode.js, gcode-sink.js, gcode-bytes.js): Node, xst and the host build all give `5caddcf2` for the duck.
 
 ### 5.2 Helix prints one flat ring twice (52 passes instead of 51) — fixed in v82
 

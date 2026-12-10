@@ -93,7 +93,7 @@ ok("device log relayed", /device: duck library: area 2000/.test(L));
 t = await txt();
 ok("panel: printing / running / progress", /state\s+(running|done)/.test(t) && /progress/.test(t), t.slice(0, 900));
 for (let i = 0; i < 60 && !/state\s+done/.test(t); i++) { await sleep(1000); t = await txt(); }
-ok("panel: done with checksum 7521b5ec", /state\s+done/.test(t) && /checksum\s+7521b5ec/.test(t), t.slice(0, 900));
+ok("panel: done with checksum 5caddcf2", /state\s+done/.test(t) && /checksum\s+5caddcf2/.test(t), t.slice(0, 900));
 // To device: save the current script as lib2
 promptText = "lib2";
 ok("To device", await click("To device"));

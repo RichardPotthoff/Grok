@@ -25,7 +25,7 @@ function add(path, value, help = "") {
 add("geom/ataSigned", ataSigned,
   "ataSigned(from, to, r0, rt, r1) — arc-tangent-arc, senses from radius signs");
 add("geom/ataBest", ataBest,
-  "ataBest(from, to, radii) — tries sign combinations, minimal total |Δθ|");
+  "ataBest(from, to, r0, rt, r1) — each spec a number, 0, ±Infinity or a list of signed radii ([-3, 1]: right 3 or left 1; [2]: left 2 only); tries only those combinations, minimal total |Δθ|");
 add("geom/intersectCC", intersectCircleCircle,
   "intersectCircleCircle(cx0,cy0,r0, cx1,cy1,r1, buf?) → hit count");
 add("geom/intersectCL", intersectCircleLine,

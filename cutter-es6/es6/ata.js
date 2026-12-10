@@ -1,11 +1,30 @@
 /**
  * ATA connectors built on the analytic intersect primitives.
  *
- * ataSigned(from, to, r0, rt, r1) — senses given by the signs of the radii.
- * ataBest(from, to, radii) — tries admissible sign combinations,
- *   returns the one with smallest total |Δθ|.
+ * ataSigned(from, to, r0, rt, r1) — senses given by the signs of the radii
+ *   (+ turns left, − turns right; ±Infinity is a straight side; rt = 0 is no fillet).
  *
- * radii elements may be a number, [rPos, rNeg], 0, or ±Infinity.
+ * ataBest(from, to, r0, rt, r1)   (v99; also ataBest(from, to, [r0, rt, r1]), the old form)
+ *   Tries only the allowed combinations of turn directions and returns the one with the smallest
+ *   total |Δθ| (the straightest connector): {block, curv, r0, rt, r1} with the chosen signed radii, or null.
+ *   Each of r0, rt, r1 is a SPEC:
+ *     Infinity / -Infinity   straight side (no choice)
+ *     0                      no radius: a point (r0 / r1) or a sharp corner (rt)       (no choice)
+ *     [a, b, …]              a list of SIGNED radii: exactly these are tried. The sign is the turn
+ *                            direction (+ left, − right), the magnitude the radius for that direction:
+ *                            [3, -5] = left turn with radius 3 or right turn with radius 5
+ *                            [-3]    = right turn with radius 3 only (a single element fixes the direction)
+ *     n (a plain number)     as before: radius |n| in BOTH directions, i.e. [n, -n]
+ *   Only the listed combinations are tried, so 8 combinations become 4 (one spec with two entries and
+ *   the others fixed), 2 or 1:
+ *     ataBest(from, to, [-3, 1], Infinity, [-5, 1])    r0 right 3 or left 1, straight middle, r1 right 5 or left 1 (4 combos)
+ *     ataBest(from, to, [1], 0, [-2])                  left 1, sharp middle, right 2 (1 combo)
+ *     ataBest(from, to, [1, 0, 1])                     the old single-array form: a number each (8 combos)
+ *   Use it to bound the bend radius per direction (offset paths do not fold over themselves) and to take
+ *   the straightest connector among what is allowed. Two combos whose totals differ by less than 1e-9 are a
+ *   tie: the earlier one in the order r0, rt, r1 and then the order of the list wins (deterministic, no
+ *   flip on float noise).
+ *
  * Tiny lengths are left as computed; the caller decides.
  *
  * ata(from, to, r0, r1, rt, extra) (v98) — the drawing REPL's ata, same arguments as connector.js ata:
@@ -56,10 +75,17 @@ export function ataSigned(from, to, r0, rt, r1, buf) {
 
   let hits = 0;
   if (isInf(rt)) {
-    return null; // straight middle still TODO
+    // v99: straight middle (tangent line) between two finite signed arcs
+    return isInf(r0) || isInf(r1) ? null : arcLineArc(rx, ry, dh, r0, r1);
   }
   // Mixed: one side is a line
   if (isInf(r0) || isInf(r1)) {
+    // v99: a signed fillet between a straight side and an arc is solved directly (lineFilletArc / arcFilletLine)
+    if (!isZero(rt) && Math.abs(rt) >= 1e-15) {
+      const rf = isInf(r0) ? r1 : r0;
+      if (isZero(rf)) return null;
+      return isInf(r0) ? lineFilletArc(rx, ry, dh, rt, rf) : arcFilletLine(rx, ry, dh, rf, rt);
+    }
     return circleLine(rx, ry, dh, r0, rt, r1, buf);
   }
   if (isZero(rt)) {
@@ -176,33 +202,45 @@ function buildFromMiddle(mx, my, rt, rx, ry, dh, r0, r1, c0x, c0y, c1x, c1y) {
 
 const TAU = Math.PI * 2;
 
-/** Try sign combinations. radii = [r0spec, rtspec, r1spec]
- *  each spec: number | [pos, neg] | 0 | ±Infinity
- */
-export function ataBest(from, to, radii = [1, 0, 1]) {
-  const choices = radii.map(specToChoices);
+/** The allowed signed values of one spec (see the header). */
+function specToChoices(spec) {
+  if (Array.isArray(spec)) return spec.filter((v) => v != null);
+  if (isZero(spec) || isInf(spec)) return [spec];
+  if (typeof spec === "number") return [spec, -spec]; // both senses if only a magnitude is given
+  return [1, -1];
+}
+
+/** Total |Δθ| of a block. */
+function turnOf(block) {
+  let curv = 0;
+  for (const [, da] of block.arcs()) curv += Math.abs(da);
+  return curv;
+}
+
+const TIE = 1e-9;
+
+/** ataBest(from, to, r0, rt, r1) or the old form ataBest(from, to, [r0, rt, r1]); see the header. */
+export function ataBest(from, to, ...rest) {
+  let specs;
+  if (rest.length === 0) specs = [1, 0, 1];
+  else if (rest.length === 1) specs = Array.isArray(rest[0]) ? rest[0] : [rest[0], 0, 0];   // old form: one array of three specs
+  else specs = rest;
+  specs = [specs[0], specs[1] === undefined ? 0 : specs[1], specs[2] === undefined ? 0 : specs[2]];
+  const choices = specs.map(specToChoices);
   let best = null;
   const buf = new Float64Array(8);
-  for (const r0 of choices[0]) {
-    for (const rt of choices[1]) {
-      for (const r1 of choices[2]) {
-        const block = ataSigned(from, to, r0, rt, r1, buf);
+  for (const a of choices[0]) {
+    for (const m of choices[1]) {
+      for (const b of choices[2]) {
+        const block = ataSigned(from, to, a, m, b, buf);
         if (!block) continue;
-        // compute curvature from the arcs
-        let curv = 0;
-        for (const [s, da] of block.arcs()) curv += Math.abs(da);
-        if (!best || curv < best.curv) best = { block, curv, r0, rt, r1 };
+        const curv = turnOf(block);
+        // v99: a later combo must be better by more than TIE (float noise must not flip the choice)
+        if (!best || curv < best.curv - TIE) best = { block, curv, r0: a, rt: m, r1: b };
       }
     }
   }
   return best;
-}
-
-function specToChoices(spec) {
-  if (Array.isArray(spec)) return spec.filter(v => v != null);
-  if (isZero(spec) || isInf(spec)) return [spec];
-  if (typeof spec === "number") return [spec, -spec]; // both senses if only magnitude given
-  return [1, -1];
 }
 
 export function ataArcsBuf(from, to, r0, rt, r1, buf) {
@@ -215,6 +253,36 @@ export function ataArcsBuf(from, to, r0, rt, r1, buf) {
     buf[i++] = da;
   }
   return i / 2;
+}
+
+/**
+ * v99: arc – tangent line – arc with SIGNED radii (+ left, − right; 0 is a point). The line is tangent to both
+ * circles with the circle centres on the sides the signs say: (c − P)·left = r for both circles, which gives
+ * sin(b − φ) = (r1 − r0) / |c1 − c0| for the line heading φ (b = direction c0 → c1): two candidates.
+ */
+function arcLineArc(rx, ry, dh, r0, r1) {
+  const c1x = rx - r1 * Math.sin(dh), c1y = ry + r1 * Math.cos(dh);
+  const vx = c1x, vy = c1y - r0;
+  const d = Math.hypot(vx, vy);
+  const dr = r1 - r0;
+  if (d < 1e-12 || Math.abs(dr) > d + 1e-9) return null;
+  const alpha = Math.asin(Math.max(-1, Math.min(1, dr / d)));
+  const base = Math.atan2(vy, vx);
+  let best = null;
+  for (const phi of [base - alpha, base - Math.PI + alpha]) {
+    const turn0 = posTurn(phi, r0), turn1 = posTurn(dh - phi, r1);
+    const s0 = r0 * turn0, s1 = r1 * turn1;
+    if (s0 < -1e-9 || s1 < -1e-9) continue;
+    const t0x = r0 * Math.sin(turn0), t0y = r0 * (1 - Math.cos(turn0));
+    const lx = c1x + r1 * Math.sin(phi) - t0x, ly = c1y - r1 * Math.cos(phi) - t0y;
+    const len = Math.hypot(lx, ly);
+    if (len > 1e-8 && Math.abs(wrap(Math.atan2(ly, lx) - phi)) > 1e-4) continue;   // the line must run forward
+    const cost = s0 + len + s1;
+    if (best && cost >= best.cost) continue;
+    const block = verified([new Arc(s0, turn0), new Arc(len, 0), new Arc(s1, turn1)], rx, ry, dh);
+    if (block) best = { cost, block };
+  }
+  return best && best.block;
 }
 
 /* ------------------------------------------------------------------------- *
