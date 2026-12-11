@@ -116,6 +116,29 @@ export function printerIcon() {
   return seq(turn(90), seg(7), turn(-90), seg(4), turn(-90), seg(3), turn(180), seg(3), turn(-90), seg(4), turn(-90), seg(7), turn(-90), seg(8));
 }
 
+/** Page with two text lines — editor (v101). */
+export function editorIcon() {
+  return seq(
+    seg(6),
+    turn(90),
+    seg(8),
+    turn(90),
+    seg(6),
+    turn(90),
+    seg(8),
+    turn(90),
+    seg(1.5),
+    turn(90),
+    seg(2),
+    turn(-90),
+    seg(3),
+    turn(-90),
+    seg(2.5),
+    turn(90),
+    seg(3),
+  );
+}
+
 /** Left-pointing chevron. */
 export function chevronLeft() {
   return seq(turn(140), seg(5), turn(-100), seg(5));
@@ -153,6 +176,7 @@ export function iconSvg(block, opts = {}) {
 export const RAIL = {
   files: iconSvg(scale(folderIcon(0), 0.9), { width: 1.2 }),
   filesOpen: iconSvg(scale(folderIcon(22), 0.9), { width: 1.2 }),
+  editor: iconSvg(editorIcon(), { width: 1.2 }),
   log: iconSvg(logIcon(), { width: 1.3 }),
   objects: iconSvg(objectsIcon(), { width: 1.2 }),
   preview: iconSvg(previewIcon(), { width: 1.2 }),

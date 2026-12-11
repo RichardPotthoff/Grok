@@ -56,6 +56,19 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## Side rails with all views, separate Files / Editor; Z clip z-fighting fix (v101)
+
+- **Z clip cut face** (Richard: Solid / Depth shaded cut showed ~50 % inside and 50 % outside in a spotty pattern; See through was fine): z-fighting. `ringAt` (gcode.js) put layer N's inside bottom at `z - hl`, exactly layer N-1's outside top. Now the bottom is lifted by `min(0.002, 0.05·hl)` mm (0 for zero-flow samples), so layer bottoms sit 0.002 mm above the top of the layer below (box G-code mesh z levels: 0.002, 0.2, 0.202, 0.4, … instead of 0, 0.2, 0.4, …). `ringAt` is only used by `tubeMesh` / `gcodeToMesh`; G-code output is unchanged. The corner slivers noted in v100 are separate and unchanged.
+- **Side rails** (drawing_anyui_main.js): both rails have all seven views — Files, Editor, Preview, 3D, Objects, Log, Printer — plus the hide/show button. Each side is multi-select; a view is a single widget, so turning it on on one rail moves it off the other. Views stack in the fixed order above. New Editor rail icon (page with two lines) in es6/rail-icons.js.
+- **Files and Editor are separate views.** Opening a script / example / device script shows the Editor: where it already is (opening that side if hidden), otherwise on the right when Files is on the left, on the left when Files is on the right, else on the left. **Done** closes the Editor view (Files stays where it is; if the Editor was alone on its side, Files takes its place).
+- **Hide / show**: the left toggle shows `<` while open and `>` while closed; the right toggle `>` while open and `<` while closed (aria-labels Hide/Show left/right). Re-opening restores that side's views (an empty side gets Files on the left / Preview on the right, or another view if that one is on the other side). Clicking a view on a closed rail opens that side with the view. Turning off the last view of a side closes that side.
+- **No total collapse**: hiding a side while the other is closed closes it and opens the other with its remembered views.
+- **Button state**: primary = visible; outlined, slightly faded (`remembered`, drawing_anyui.css) = selected on a hidden side; plain = off.
+- **Session**: `layout: {leftViews, rightViews, leftOpen, rightOpen}` saved with the session (drawing-repl.js). Old sessions without it start from Files left (open), right closed; boot then opens the Editor on the right. A saved layout is restored as it was on reload.
+- Headless Chrome: both rails show 7 views + toggle; toggles flip and restore; hiding the right while the left was closed re-opened the left; Files + Editor side by side; moving views across rails; Done; reload restored the layout; 0 console errors.
+- Code: drawing_anyui_main.js, es6/drawing-repl.js, es6/rail-icons.js, drawing_anyui.css, es6/gcode.js. SW `cutter-offline-v101-20261211`.
+- Later: live print progress simulation.
+
 ## 3D preview Z clip and inside-cut modes (v100)
 
 - **v99 verified on the board** (Richard, 2026-12-11): duck `5caddcf2`, 35,247 lines, 1,122,556 bytes, 260.3 s, same as Node / xst / host. Lowest free memory during the paced print 37,520 (v98 36,784); duck compile peakExtra 52,580 (same as v98). Loading the app and running `Device/jobscript` in the app worked (3D duck, 2D outline / spine / blade).

@@ -997,6 +997,7 @@ export function loadSession() {
         showPlate: data.showPlate !== false,
         clipMode: data.clipMode, // v100
         clipLayerH: data.clipLayerH,
+        layout: data.layout, // v101: {leftViews, rightViews, leftOpen, rightOpen}
         exampleMigration: { moved: migration.moved, dropped: migration.dropped },
       };
     }
@@ -1025,6 +1026,7 @@ export function saveSession(session) {
         showPlate: session.showPlate !== false,
         clipMode: session.clipMode || "off", // v100
         clipLayerH: session.clipLayerH || 0.2,
+        layout: session.layout, // v101
         saved: Date.now(),
       }),
     );

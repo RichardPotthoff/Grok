@@ -521,6 +521,12 @@ Flash v81, then on the Pi: `python3 pi/printer_sim.py --expect 2f230e05` on `/de
 page set `driver=idf` and **start paced**. Progress should show `acks` rising with `lines`, and the
 simulator should finish with checksum `2f230e05`.
 
+## v101: side rails with all views, separate Files / Editor; Z clip z-fighting fix (app only)
+
+* Both rails have Files, Editor, Preview, 3D, Objects, Log, Printer; hide/show toggles flip `<`/`>` and restore views; the two sides never both collapse. Layout is saved in the session.
+* `ringAt`: bead bottoms lifted by 0.002 mm so the cut face in Solid / Depth shaded no longer z-fights. G-code unchanged. Details in Progress.md.
+* Service worker `sw.js`: `cutter-offline-v101-20261211`.
+
 ## v100: 3D preview Z clip with inside-cut modes (app only)
 
 * v99 checked on the board: duck `5caddcf2`, 35,247 lines, 1,122,556 bytes, 260.3 s; min free 37,520 during the paced print.

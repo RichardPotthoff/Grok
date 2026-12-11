@@ -1,8 +1,8 @@
 /**
  * Drawing REPL chrome — icon-rail sidebars.
- * Left: Files (list → editor). Right: Preview / 3D / Objects / Log.
- * Right views are multi-select; they stay closed until selected.
- * Collapsing the right rail gives the script the full remaining width.
+ * v101: both rails have all views (Files, Editor, Preview, 3D, Objects, Log, Printer); each side is
+ * multi-select, a view lives on one side at a time. The hide buttons also re-open a closed side
+ * (restoring its views); the two sides never both collapse.
  */
 
 import VBox from "./anyui/v-box-cls.js";
@@ -58,10 +58,19 @@ const session = loadSession();
 const scripts = session.scripts.length ? session.scripts : [newScript("spoke", DEFAULT_SCRIPT)];
 let active = Math.max(0, Math.min(scripts.length - 1, session.active || 0));
 
-let leftOpen = true;
-let leftView = "files"; // "files" | "editor"
-let rightOpen = false;
-const rightViews = new Set(); // "preview" | "objects" | "log" — multi-select
+// v101: symmetric side rails. Each view is on at most one side; a closed side remembers its views.
+const VIEW_ORDER = ["files", "editor", "preview", "3d", "objects", "log", "printer"];
+const savedLayout = session.layout && typeof session.layout === "object" ? session.layout : {};
+const cleanViews = (a, fb) => (Array.isArray(a) ? VIEW_ORDER.filter((v) => a.includes(v)) : fb.slice());
+let leftOpen = savedLayout.leftOpen !== false;
+let rightOpen = savedLayout.rightOpen === true;
+const leftViews = new Set(cleanViews(savedLayout.leftViews, ["files"]));
+const rightViews = new Set(cleanViews(savedLayout.rightViews, []));
+for (const v of leftViews) rightViews.delete(v);
+if (!leftOpen && !rightOpen) leftOpen = true;
+if (leftOpen && !leftViews.size) leftViews.add(rightViews.has("files") ? "editor" : "files");
+if (rightOpen && !rightViews.size) rightViews.add("preview");
+let editorShown = false; // boot opens the active script in the editor once
 const hiddenScripts = new Set();
 
 // Opened built-in example (not stored). null when a user script is active.
@@ -132,6 +141,7 @@ function persist() {
     showPlate: preview3d.get("showPlate") !== false,
     clipMode: preview3d.get("clipMode") || "off",
     clipLayerH: preview3d.get("clipLayerH") || 0.2,
+    layout: { leftViews: [...leftViews], rightViews: [...rightViews], leftOpen, rightOpen }, // v101
   });
 }
 
@@ -180,6 +190,10 @@ const btnObjects = new Button({ description: "Objects", icon: RAIL.objects });
 const btnLog = new Button({ description: "Log", icon: RAIL.log });
 const btnPrinter = new Button({ description: "Printer", icon: RAIL.printer });
 const btnHideRight = new Button({ description: "Hide right", icon: RAIL.hideRight });
+// v101: the other rail gets its own copy of every view button
+const mkRailBtn = (description, icon) => new Button({ description, icon });
+const L = { files: btnFiles, editor: mkRailBtn("Editor", RAIL.editor), preview: mkRailBtn("Preview", RAIL.preview), "3d": mkRailBtn("3D", RAIL.preview3d), objects: mkRailBtn("Objects", RAIL.objects), log: mkRailBtn("Log", RAIL.log), printer: mkRailBtn("Printer", RAIL.printer) };
+const R = { files: mkRailBtn("Files", RAIL.files), editor: mkRailBtn("Editor", RAIL.editor), preview: btnPreview, "3d": btn3d, objects: btnObjects, log: btnLog, printer: btnPrinter };
 
 const scriptNameLabel = new Html({ value: `<span class="panel-label">script</span>` });
 
@@ -400,7 +414,7 @@ const editorView = new VBox({
 
 const leftIcons = new VBox({
   gap: "0px",
-  children: [btnFiles, btnHideLeft],
+  children: [...VIEW_ORDER.map((v) => L[v]), btnHideLeft],
   layout: {
     display: "flex",
     flexDirection: "column",
@@ -433,7 +447,7 @@ const leftSidebar = new HBox({
 
 const rightIcons = new VBox({
   gap: "0px",
-  children: [btnPreview, btn3d, btnObjects, btnLog, btnPrinter, btnHideRight],
+  children: [...VIEW_ORDER.map((v) => R[v]), btnHideRight],
   layout: {
     display: "flex",
     flexDirection: "column",
@@ -773,8 +787,7 @@ function openExample(path, text = EXAMPLES[path]) {
   scriptNameLabel.save_changes();
   updateEditorHead();
   updateHideOutputButton();
-  leftOpen = true;
-  leftView = "editor";
+  revealEditor();
   applyLayout();
   refreshFilesList();
   repl.note("opened " + path + " (read-only folder — Save copy to keep edits" + (isDevicePath(path) ? ", To device to replace it" : "") + ")");
@@ -806,20 +819,76 @@ function showEditor(idx) {
 
 async function openEditor(idx) {
   if (!(await confirmLeaveExample())) return;
-  leftOpen = true;
-  leftView = "editor";
+  revealEditor();
   showEditor(idx);
   applyLayout();
   refreshFilesList();
 }
 
+/** v101: show the editor; keep it where it is if already placed, else beside Files on the other side. */
+function revealEditor() {
+  if (leftViews.has("editor")) leftOpen = true;
+  else if (rightViews.has("editor")) rightOpen = true;
+  else if (leftViews.has("files")) {
+    rightViews.add("editor");
+    rightOpen = true;
+  } else if (rightViews.has("files")) {
+    leftViews.add("editor");
+    leftOpen = true;
+  } else {
+    leftViews.add("editor");
+    leftOpen = true;
+  }
+}
+
+function sideSets(side) {
+  return side === "left" ? [leftViews, rightViews] : [rightViews, leftViews];
+}
+function isOpen(side) {
+  return side === "left" ? leftOpen : rightOpen;
+}
+function setOpen(side, v) {
+  if (side === "left") leftOpen = v;
+  else rightOpen = v;
+}
+function otherSide(side) {
+  return side === "left" ? "right" : "left";
+}
+/** Open a side; an empty side gets its remembered views or a default that is not on the other side. */
+function openSide(side) {
+  const [mine, theirs] = sideSets(side);
+  if (!mine.size) {
+    const d = side === "left" ? "files" : "preview";
+    mine.add(theirs.has(d) ? VIEW_ORDER.find((v) => !theirs.has(v)) : d);
+  }
+  setOpen(side, true);
+}
+/** v101: Done — close the editor view; if that empties its side, show Files there instead. */
 async function showFiles() {
   if (!(await confirmLeaveExample())) return;
-  leftOpen = true;
-  leftView = "files";
+  for (const side of ["left", "right"]) {
+    const [mine] = sideSets(side);
+    if (mine.has("editor")) {
+      mine.delete("editor");
+      if (!mine.size) {
+        if (!leftViews.has("files") && !rightViews.has("files")) mine.add("files");
+        else if (isOpen(side)) {
+          setOpen(side, false);
+          if (!isOpen(otherSide(side))) openSide(otherSide(side));
+        }
+      }
+    }
+  }
+  if (!leftViews.has("files") && !rightViews.has("files")) {
+    leftViews.add("files");
+    leftOpen = true;
+  } else if (leftViews.has("files")) leftOpen = true;
+  else rightOpen = true;
   applyLayout();
   refreshFilesList();
 }
+
+const VIEW_PANELS = () => ({ files: filesView, editor: editorView, preview: previewPanel, "3d": preview3dPanel, objects: objectsPanel, log: logPanel, printer: printerPanel });
 
 function applyLayout() {
   // Collapsed side is icons only and must not take a flex share.
@@ -844,39 +913,37 @@ function applyLayout() {
   });
   rightSidebar.save_changes();
 
+  const panels = VIEW_PANELS();
   leftSidebar.set("children", leftOpen ? [leftIcons, leftContent] : [leftIcons]);
   leftSidebar.save_changes();
   if (leftOpen) {
-    leftContent.set("children", leftView === "editor" ? [editorView] : [filesView]);
+    leftContent.set("children", VIEW_ORDER.filter((v) => leftViews.has(v)).map((v) => panels[v]));
     leftContent.save_changes();
   }
-  btnFiles.set("icon", leftOpen && leftView === "files" ? RAIL.filesOpen : RAIL.files);
-  btnFiles.set("button_style", leftOpen && leftView === "files" ? "primary" : "");
-  btnFiles.save_changes();
-
   rightSidebar.set("children", rightOpen ? [rightContent, rightIcons] : [rightIcons]);
   rightSidebar.save_changes();
   if (rightOpen) {
-    const panels = [];
-    if (rightViews.has("preview")) panels.push(previewPanel);
-    if (rightViews.has("3d")) panels.push(preview3dPanel);
-    if (rightViews.has("objects")) panels.push(objectsPanel);
-    if (rightViews.has("log")) panels.push(logPanel);
-    if (rightViews.has("printer")) panels.push(printerPanel);
-    rightContent.set("children", panels);
+    rightContent.set("children", VIEW_ORDER.filter((v) => rightViews.has(v)).map((v) => panels[v]));
     rightContent.save_changes();
   }
-  btnPreview.set("button_style", rightOpen && rightViews.has("preview") ? "primary" : "");
-  btnPreview.save_changes();
-  btn3d.set("button_style", rightOpen && rightViews.has("3d") ? "primary" : "");
-  btn3d.save_changes();
-  btnObjects.set("button_style", rightOpen && rightViews.has("objects") ? "primary" : "");
-  btnObjects.save_changes();
-  btnLog.set("button_style", rightOpen && rightViews.has("log") ? "primary" : "");
-  btnLog.save_changes();
-  btnPrinter.set("button_style", rightOpen && rightViews.has("printer") ? "primary" : "");
-  btnPrinter.save_changes();
+  // v101: primary = visible; "remembered" (outlined) = selected but its side is hidden; plain = off
+  for (const [side, btns, views] of [["left", L, leftViews], ["right", R, rightViews]]) {
+    const open = isOpen(side);
+    for (const v of VIEW_ORDER) {
+      const on = views.has(v);
+      btns[v].set("button_style", on ? (open ? "primary" : "remembered") : "");
+      if (v === "files") btns[v].set("icon", on && open ? RAIL.filesOpen : RAIL.files);
+      btns[v].save_changes();
+    }
+  }
+  btnHideLeft.set("icon", leftOpen ? RAIL.hideLeft : RAIL.hideRight);
+  btnHideLeft.set("description", leftOpen ? "Hide left" : "Show left");
+  btnHideLeft.save_changes();
+  btnHideRight.set("icon", rightOpen ? RAIL.hideRight : RAIL.hideLeft);
+  btnHideRight.set("description", rightOpen ? "Hide right" : "Show right");
+  btnHideRight.save_changes();
   schedulePoll(0);
+  persist();
 
   if (stage.fit) requestAnimationFrame(() => stage.fit());
 }
@@ -947,8 +1014,11 @@ btnFit.onClick(() => stage.fit());
 btnHelp.onClick(() => {
   repl.note(API_HELP);
   publishLog();
-  rightOpen = true;
-  rightViews.add("log");
+  if (leftViews.has("log")) leftOpen = true;
+  else {
+    rightViews.add("log");
+    rightOpen = true;
+  }
   applyLayout();
 });
 btnLogCopy.onClick(async () => {
@@ -1270,10 +1340,8 @@ async function emptyTrash() {
   }
   if (active < 0 || active >= scripts.length || wasInTrash) {
     active = Math.max(0, Math.min(active, scripts.length - 1));
-    leftView = "files";
-    leftOpen = true;
     applyLayout();
-  } else if (leftView === "editor") {
+  } else {
     showEditor(active);
   }
   persist();
@@ -1349,33 +1417,42 @@ btnHideOutput.onClick(() => {
   publishLog();
 });
 
-btnFiles.onClick(() => {
-  if (leftOpen && leftView === "files") {
-    leftOpen = false;
+// v101: symmetric rails
+function toggleView(side, view) {
+  const [mine, theirs] = sideSets(side);
+  if (!isOpen(side)) {
+    // open the closed side; show the clicked view (kept with its remembered views)
+    theirs.delete(view);
+    mine.add(view);
+    setOpen(side, true);
+  } else if (mine.has(view)) {
+    mine.delete(view);
+    if (!mine.size) {
+      setOpen(side, false);
+      if (!isOpen(otherSide(side))) openSide(otherSide(side));
+    }
   } else {
-    showFiles();
-    return;
-  }
-  applyLayout();
-});
-btnHideLeft.onClick(() => {
-  leftOpen = false;
-  applyLayout();
-});
-function toggleRight(view) {
-  if (rightOpen && rightViews.has(view) && rightViews.size === 1) {
-    rightOpen = false;
-  } else {
-    rightOpen = true;
-    if (rightViews.has(view)) rightViews.delete(view);
-    else rightViews.add(view);
-    if (rightViews.size === 0) rightOpen = false;
+    theirs.delete(view);
+    mine.add(view);
   }
   applyLayout();
 }
+function toggleSide(side) {
+  if (isOpen(side)) {
+    setOpen(side, false);
+    if (!isOpen(otherSide(side))) openSide(otherSide(side)); // never collapse both
+  } else {
+    openSide(side);
+  }
+  applyLayout();
+}
+for (const v of VIEW_ORDER) {
+  L[v].onClick(() => toggleView("left", v));
+  R[v].onClick(() => toggleView("right", v));
+}
+btnHideLeft.onClick(() => toggleSide("left"));
+btnHideRight.onClick(() => toggleSide("right"));
 
-btnPreview.onClick(() => toggleRight("preview"));
-btn3d.onClick(() => toggleRight("3d"));
 btn3dSettings.onClick(async () => {
   const current = preview3d.get("shader") || "phong";
   const plate = preview3d.get("showPlate") !== false;
@@ -1499,13 +1576,6 @@ btn3dUpload.onClick(() => {
 btn3dClear.onClick(() => {
   preview3d.setMesh(null);
 });
-btnObjects.onClick(() => toggleRight("objects"));
-btnLog.onClick(() => toggleRight("log"));
-btnPrinter.onClick(() => toggleRight("printer"));
-btnHideRight.onClick(() => {
-  rightOpen = false;
-  applyLayout();
-});
 
 objects.on("msg:custom", (msg) => {
   if (!msg || msg.event !== "pick") return;
@@ -1624,7 +1694,7 @@ function renderPrinter(err) {
 
 let pollTimer = null;
 let pollBusy = false;
-const printerVisible = () => rightOpen && rightViews.has("printer");
+const printerVisible = () => (leftOpen && leftViews.has("printer")) || (rightOpen && rightViews.has("printer"));
 function schedulePoll(ms) {
   if (pollTimer) clearTimeout(pollTimer);
   pollTimer = null;
@@ -1789,9 +1859,13 @@ btnSendJob.onClick(async () => {
 });
 
 function showPrinter() {
-  rightOpen = true;
-  rightViews.add("printer");
-  rightViews.add("log");
+  for (const v of ["printer", "log"]) {
+    if (leftViews.has(v)) leftOpen = true;
+    else {
+      rightViews.add(v);
+      rightOpen = true;
+    }
+  }
   applyLayout();
 }
 /** the print form (Send job); remembered in JOB_KEY */
@@ -1900,7 +1974,12 @@ async function boot() {
     }
     publishLog();
   }
-  if (scripts.length) openEditor(active);
+  if (scripts.length && !editorShown) {
+    editorShown = true;
+    // v101: a saved layout is restored as it was; a fresh session opens the editor beside Files
+    if (session.layout) showEditor(active);
+    else openEditor(active);
+  } else if (scripts.length) showEditor(active);
   if (deviceBase) refreshDevice();
   requestAnimationFrame(() => requestAnimationFrame(() => stage.fit()));
 }

@@ -293,7 +293,10 @@ function ringAt(pose, z, w, hl) {
   const ny = c;
   // top at nozzle z, bottom at z - hl. Guard against negative hl (swaps top/bottom).
   const top = z;
-  const bot = z - Math.max(hl, 0);
+  // v101: the bottom sits a hair above z - hl, so layer N's inside floor is not coplanar with
+  // layer N-1's outside top (z-fighting on the cut face in the Solid / Depth shaded Z clip).
+  const h = Math.max(hl, 0);
+  const bot = z - Math.max(h - Math.min(0.002, h * 0.05), 0);
   return [
     [pose[0] + nx * w, pose[1] + ny * w, top],
     [pose[0] - nx * w, pose[1] - ny * w, top],
