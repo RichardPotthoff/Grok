@@ -18,13 +18,9 @@ attribute vec3 a_normal;
 uniform mat4 u_matrix;
 varying vec4 v_color;
 varying float v_z;
-varying vec3 v_normal;
-varying vec3 v_pos;
 void main() {
   gl_Position = u_matrix * vec4(a_position, 1.0);
   v_z = a_position.z;
-  v_pos = a_position;
-  v_normal = a_normal;
   float wxp = max(a_normal.x, 0.0);
   float wxn = max(-a_normal.x, 0.0);
   float wyp = max(a_normal.y, 0.0);
@@ -44,8 +40,8 @@ void main() {
 const FS_FLAT = `
 // v100: Z clip (plane parallel to the build plate) and inside-cut modes.
 // u_clipMode: 0 off, 1 see through, 2 solid, 3 depth shaded.
-// The inside of a bead is where its outward vertex normal points away from the eye
-// (tubeMesh winding is not consistent, so gl_FrontFacing is not used).
+// The inside of a bead is back-facing: tubeMesh (gcode.js loft) winds its faces CCW outward,
+// except tiny slivers at the first triangle of each top quad where the ring turns at a corner.
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
@@ -54,11 +50,10 @@ precision mediump float;
 uniform int u_clipMode;
 uniform float u_clipZ;
 uniform float u_layerH;
-uniform vec3 u_viewPos;
-bool clipInside(float z, vec3 n, vec3 toEye, inout vec3 color) {
+bool clipInside(float z, inout vec3 color) {
   if (u_clipMode == 0) return false;
   if (z > u_clipZ) return true;
-  if (dot(n, toEye) < 0.0) {
+  if (!gl_FrontFacing) {
     if (u_clipMode == 1) return true;
     if (u_clipMode == 2) color = vec3(0.88, 0.48, 0.22);
     if (u_clipMode == 3) {
@@ -70,11 +65,9 @@ bool clipInside(float z, vec3 n, vec3 toEye, inout vec3 color) {
 }
 varying vec4 v_color;
 varying highp float v_z;
-varying vec3 v_normal;
-varying highp vec3 v_pos;
 void main() {
   vec3 color = v_color.xyz;
-  if (clipInside(v_z, v_normal, u_viewPos - v_pos, color)) discard;
+  if (clipInside(v_z, color)) discard;
   gl_FragColor = vec4(color, 1.0);
 }
 `;
@@ -96,8 +89,8 @@ void main() {
 const FS_PHONG = `
 // v100: Z clip (plane parallel to the build plate) and inside-cut modes.
 // u_clipMode: 0 off, 1 see through, 2 solid, 3 depth shaded.
-// The inside of a bead is where its outward vertex normal points away from the eye
-// (tubeMesh winding is not consistent, so gl_FrontFacing is not used).
+// The inside of a bead is back-facing: tubeMesh (gcode.js loft) winds its faces CCW outward,
+// except tiny slivers at the first triangle of each top quad where the ring turns at a corner.
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
@@ -106,10 +99,10 @@ precision mediump float;
 uniform int u_clipMode;
 uniform float u_clipZ;
 uniform float u_layerH;
-bool clipInside(float z, vec3 n, vec3 toEye, inout vec3 color) {
+bool clipInside(float z, inout vec3 color) {
   if (u_clipMode == 0) return false;
   if (z > u_clipZ) return true;
-  if (dot(n, toEye) < 0.0) {
+  if (!gl_FrontFacing) {
     if (u_clipMode == 1) return true;
     if (u_clipMode == 2) color = vec3(0.88, 0.48, 0.22);
     if (u_clipMode == 3) {
@@ -140,7 +133,7 @@ void main() {
 
   vec3 ambient = vec3(0.16, 0.14, 0.12);
   vec3 color = ambient + diff + spec * vec3(0.45, 0.42, 0.38);
-  if (clipInside(v_pos.z, v_normal, u_viewPos - v_pos, color)) discard;
+  if (clipInside(v_pos.z, color)) discard;
   gl_FragColor = vec4(color, 1.0);
 }
 `;
@@ -367,8 +360,9 @@ export class PathView {
         const viewPos = gl.getUniformLocation(prog, "u_viewPos");
         if (viewPos) {
           const az = this.camera.azim, el = this.camera.elev, d = this.camera.dist;
-          const cx = this.camera.target[0] + d * Math.cos(el) * Math.sin(az);
-          const cy = this.camera.target[1] + d * Math.cos(el) * Math.cos(az);
+          // v100 fix: same eye position as M4.camPos / camMat (x uses cos(az), y uses sin(az))
+          const cx = this.camera.target[0] + d * Math.cos(el) * Math.cos(az);
+          const cy = this.camera.target[1] + d * Math.cos(el) * Math.sin(az);
           const cz = this.camera.target[2] + d * Math.sin(el);
           gl.uniform3f(viewPos, cx, cy, cz);
         }
