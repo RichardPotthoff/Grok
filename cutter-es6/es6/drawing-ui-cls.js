@@ -41,6 +41,9 @@ export class Preview3dWidget extends AnyuiWidget {
       mesh: null,
       shader: "phong", // "phong" | "flat"
       showPlate: true,
+      clipMode: "off", // v100: "off" | "seethrough" | "solid" | "depth"
+      clipZ: null, // null = top of the mesh
+      clipLayerH: 0.2,
     };
     super({ ...defaultState, ...initialState });
     this._esm = { render: renderPreview3d };
@@ -61,6 +64,28 @@ export class Preview3dWidget extends AnyuiWidget {
     this.save_changes();
     if (this._view) this._view.setShowPlate(!!on);
   }
+  setClipMode(mode) {
+    const m = ["off", "seethrough", "solid", "depth"].includes(mode) ? mode : "off";
+    this.set("clipMode", m);
+    if (this._view) this._view.setClip(m);
+    // turning clipping on starts at the top of the mesh
+    if (m !== "off" && this._view) this.set("clipZ", this._view.clipZ);
+    this.save_changes();
+  }
+  setClipZ(z) {
+    this.set("clipZ", z == null ? null : +z);
+    this.save_changes();
+    if (this._view) this._view.setClip(undefined, z == null ? null : +z);
+  }
+  setClipLayerH(h) {
+    const v = +h > 0 ? +h : 0.2;
+    this.set("clipLayerH", v);
+    this.save_changes();
+    if (this._view) this._view.setClip(undefined, undefined, v);
+  }
+  get clipMode() { return this.get("clipMode") || "off"; }
+  get clipZ() { return this._view ? this._view.clipZ : this.get("clipZ"); }
+  get clipLayerH() { return this.get("clipLayerH") || 0.2; }
   static {
     widgetManager.register_class(this);
   }

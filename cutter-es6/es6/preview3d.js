@@ -10,14 +10,21 @@
 import * as M4 from "./m4.js";
 
 const DEG = Math.PI / 180;
+const CLIP_MODES = ["off", "seethrough", "solid", "depth"];
 
 const VS_FLAT = `
 attribute vec3 a_position;
 attribute vec3 a_normal;
 uniform mat4 u_matrix;
 varying vec4 v_color;
+varying float v_z;
+varying vec3 v_normal;
+varying vec3 v_pos;
 void main() {
   gl_Position = u_matrix * vec4(a_position, 1.0);
+  v_z = a_position.z;
+  v_pos = a_position;
+  v_normal = a_normal;
   float wxp = max(a_normal.x, 0.0);
   float wxn = max(-a_normal.x, 0.0);
   float wyp = max(a_normal.y, 0.0);
@@ -35,9 +42,41 @@ void main() {
 `;
 
 const FS_FLAT = `
+// v100: Z clip (plane parallel to the build plate) and inside-cut modes.
+// u_clipMode: 0 off, 1 see through, 2 solid, 3 depth shaded.
+// The inside of a bead is where its outward vertex normal points away from the eye
+// (tubeMesh winding is not consistent, so gl_FrontFacing is not used).
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
+uniform int u_clipMode;
+uniform float u_clipZ;
+uniform float u_layerH;
+uniform vec3 u_viewPos;
+bool clipInside(float z, vec3 n, vec3 toEye, inout vec3 color) {
+  if (u_clipMode == 0) return false;
+  if (z > u_clipZ) return true;
+  if (dot(n, toEye) < 0.0) {
+    if (u_clipMode == 1) return true;
+    if (u_clipMode == 2) color = vec3(0.88, 0.48, 0.22);
+    if (u_clipMode == 3) {
+      float t = clamp((u_clipZ - z) / max(u_layerH, 0.001), 0.0, 1.0);
+      color = mix(vec3(1.0, 0.72, 0.34), vec3(0.24, 0.11, 0.05), t);
+    }
+  }
+  return false;
+}
 varying vec4 v_color;
-void main() { gl_FragColor = v_color; }
+varying highp float v_z;
+varying vec3 v_normal;
+varying highp vec3 v_pos;
+void main() {
+  vec3 color = v_color.xyz;
+  if (clipInside(v_z, v_normal, u_viewPos - v_pos, color)) discard;
+  gl_FragColor = vec4(color, 1.0);
+}
 `;
 
 const VS_PHONG = `
@@ -55,9 +94,33 @@ void main() {
 `;
 
 const FS_PHONG = `
+// v100: Z clip (plane parallel to the build plate) and inside-cut modes.
+// u_clipMode: 0 off, 1 see through, 2 solid, 3 depth shaded.
+// The inside of a bead is where its outward vertex normal points away from the eye
+// (tubeMesh winding is not consistent, so gl_FrontFacing is not used).
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
+uniform int u_clipMode;
+uniform float u_clipZ;
+uniform float u_layerH;
+bool clipInside(float z, vec3 n, vec3 toEye, inout vec3 color) {
+  if (u_clipMode == 0) return false;
+  if (z > u_clipZ) return true;
+  if (dot(n, toEye) < 0.0) {
+    if (u_clipMode == 1) return true;
+    if (u_clipMode == 2) color = vec3(0.88, 0.48, 0.22);
+    if (u_clipMode == 3) {
+      float t = clamp((u_clipZ - z) / max(u_layerH, 0.001), 0.0, 1.0);
+      color = mix(vec3(1.0, 0.72, 0.34), vec3(0.24, 0.11, 0.05), t);
+    }
+  }
+  return false;
+}
 varying vec3 v_normal;
-varying vec3 v_pos;
+varying highp vec3 v_pos;
 uniform vec3 u_viewPos;
 void main() {
   vec3 N = normalize(v_normal);
@@ -77,6 +140,7 @@ void main() {
 
   vec3 ambient = vec3(0.16, 0.14, 0.12);
   vec3 color = ambient + diff + spec * vec3(0.45, 0.42, 0.38);
+  if (clipInside(v_pos.z, v_normal, u_viewPos - v_pos, color)) discard;
   gl_FragColor = vec4(color, 1.0);
 }
 `;
@@ -108,6 +172,11 @@ export class PathView {
     this.mesh = null;
     this.shader = "phong";
     this.showPlate = true;
+    this.clipMode = "off";
+    this.clipZ = null;
+    this.clipLayerH = 0.2;
+    this.zMin = 0;
+    this.zMax = 0;
     this._dragging = false;
     this._prev = [0, 0];
     this._pinch = 0;
@@ -121,6 +190,7 @@ export class PathView {
 
   setMesh(mesh) {
     this.mesh = mesh && mesh.indices && mesh.indices.length ? mesh : null;
+    if (!this.mesh) { this.zMin = 0; this.zMax = 0; }
     if (!this.gl) return;
     const gl = this.gl;
     if (this.mesh) {
@@ -130,6 +200,23 @@ export class PathView {
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, this.mesh.indices, gl.STATIC_DRAW);
       this._fit();
     }
+    if (this.clipMode !== "off" && this.mesh && (this.clipZ == null || this.clipZ > this.zMax)) this.clipZ = this.zMax;
+    this._clipChanged();
+  }
+
+  setClip(mode, clipZ, layerH) {
+    const was = this.clipMode;
+    if (mode !== undefined) this.clipMode = CLIP_MODES.includes(mode) ? mode : "off";
+    if (clipZ !== undefined) this.clipZ = clipZ == null || !Number.isFinite(+clipZ) ? null : +clipZ;
+    if (layerH !== undefined && +layerH > 0) this.clipLayerH = +layerH;
+    // Turning clipping on, or a new mesh: an unset or too high clipZ goes to the top.
+    // (only once a mesh is loaded: with no mesh zMax is 0 and clipZ stays unset = top)
+    if (this.mesh && this.clipMode !== "off" && (this.clipZ == null || this.clipZ > this.zMax)) this.clipZ = this.zMax;
+    this._clipChanged();
+  }
+
+  _clipChanged() {
+    if (this.onClip) this.onClip();
     this.draw();
   }
 
@@ -158,6 +245,8 @@ export class PathView {
       if (z > maxZ) maxZ = z;
     }
     this.camera.target = [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2];
+    this.zMin = minZ;
+    this.zMax = maxZ;
     const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 10);
     this.camera.dist = span * 2.4;
   }
@@ -265,9 +354,16 @@ export class PathView {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
       gl.uniformMatrix4fv(mat, false, new Float32Array(mvp));
 
-      if (this.shader === "phong") {
-        const nLoc = gl.getUniformLocation(prog, "u_normalMatrix");
-        if (nLoc) gl.uniformMatrix3fv(nLoc, false, new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]));
+      const clipOn = this.clipMode !== "off" && this.clipZ != null;
+      gl.uniform1i(gl.getUniformLocation(prog, "u_clipMode"), clipOn ? CLIP_MODES.indexOf(this.clipMode) : 0);
+      gl.uniform1f(gl.getUniformLocation(prog, "u_clipZ"), clipOn ? this.clipZ : 0);
+      gl.uniform1f(gl.getUniformLocation(prog, "u_layerH"), this.clipLayerH);
+
+      {
+        if (this.shader === "phong") {
+          const nLoc = gl.getUniformLocation(prog, "u_normalMatrix");
+          if (nLoc) gl.uniformMatrix3fv(nLoc, false, new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]));
+        }
         const viewPos = gl.getUniformLocation(prog, "u_viewPos");
         if (viewPos) {
           const az = this.camera.azim, el = this.camera.elev, d = this.camera.dist;
@@ -393,5 +489,80 @@ export function renderPreview3d({ model, el }) {
   const plate = model.get("showPlate");
   if (plate != null) view.setShowPlate(plate);
   model.on("change:showPlate", () => view.setShowPlate(model.get("showPlate") !== false));
+  const syncClip = () => view.setClip(model.get("clipMode") || "off", model.get("clipZ") ?? null, model.get("clipLayerH") || 0.2);
+  view.onClip = () => {
+    model.set("clipZ", view.clipZ);
+    model.set("clipMode", view.clipMode);
+  };
+  syncClip();
+  model.on("change:clipMode", syncClip);
+  model.on("change:clipLayerH", syncClip);
+  addClipSlider(el, view);
   requestAnimationFrame(() => view.draw());
+}
+
+/**
+ * v100: vertical Z-clip slider on the right edge of the 3D preview, shown while
+ * clipMode is not "off". A custom pointer-driven track (no native range input),
+ * so it behaves the same with touch on iPad Safari; its pointer/touch events
+ * stop here and never reach the canvas orbit controls.
+ */
+function addClipSlider(el, view) {
+  const box = document.createElement("div");
+  box.style.cssText = "position:absolute;right:8px;top:10px;bottom:10px;width:46px;display:none;"
+    + "flex-direction:column;align-items:center;gap:6px;touch-action:none;user-select:none;-webkit-user-select:none;z-index:2;";
+  const label = document.createElement("div");
+  label.style.cssText = "font:12px system-ui,sans-serif;color:#e8e0d0;white-space:nowrap;pointer-events:none;";
+  const track = document.createElement("div");
+  track.style.cssText = "position:relative;flex:1 1 auto;width:44px;touch-action:none;cursor:pointer;";
+  const rail = document.createElement("div");
+  rail.style.cssText = "position:absolute;left:20px;top:0;bottom:0;width:4px;border-radius:2px;background:rgba(232,224,208,.35);";
+  const thumb = document.createElement("div");
+  thumb.style.cssText = "position:absolute;left:10px;width:24px;height:24px;margin-top:-12px;border-radius:50%;"
+    + "background:#e07a38;border:2px solid #f7f3ea;box-sizing:border-box;pointer-events:none;";
+  track.append(rail, thumb);
+  box.append(label, track);
+  el.append(box);
+
+  const stop = (e) => e.stopPropagation();
+  for (const t of ["pointerdown", "pointermove", "pointerup", "touchstart", "touchmove", "touchend", "wheel", "mousedown", "mousemove"]) {
+    box.addEventListener(t, stop, { passive: true });
+  }
+
+  const update = () => {
+    const on = view.clipMode !== "off";
+    box.style.display = on ? "flex" : "none";
+    if (!on) return;
+    const has = !!view.mesh && view.zMax > 0;
+    track.style.opacity = has ? "1" : "0.4";
+    const z = view.clipZ == null ? view.zMax : view.clipZ;
+    label.textContent = has ? `${z.toFixed(1)} mm` : "—";
+    const f = has ? Math.max(0, Math.min(1, z / view.zMax)) : 1;
+    thumb.style.top = `${(1 - f) * 100}%`;
+  };
+  const prev = view.onClip;
+  view.onClip = () => { prev?.(); update(); };
+
+  let active = null;
+  const setFromY = (clientY) => {
+    if (!view.mesh || !(view.zMax > 0)) return;
+    const r = track.getBoundingClientRect();
+    const f = 1 - Math.max(0, Math.min(1, (clientY - r.top) / Math.max(1, r.height)));
+    view.clipZ = Math.round(f * view.zMax * 100) / 100;
+    view._clipChanged();
+  };
+  track.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    active = e.pointerId;
+    try { track.setPointerCapture(e.pointerId); } catch {}
+    setFromY(e.clientY);
+  });
+  track.addEventListener("pointermove", (e) => {
+    if (active !== e.pointerId) return;
+    setFromY(e.clientY);
+  });
+  const end = (e) => { if (active === e.pointerId) active = null; };
+  track.addEventListener("pointerup", end);
+  track.addEventListener("pointercancel", end);
+  update();
 }

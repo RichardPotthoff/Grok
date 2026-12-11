@@ -521,6 +521,13 @@ Flash v81, then on the Pi: `python3 pi/printer_sim.py --expect 2f230e05` on `/de
 page set `driver=idf` and **start paced**. Progress should show `acks` rising with `lines`, and the
 simulator should finish with checksum `2f230e05`.
 
+## v100: 3D preview Z clip with inside-cut modes (app only)
+
+* v99 checked on the board: duck `5caddcf2`, 35,247 lines, 1,122,556 bytes, 260.3 s; min free 37,520 during the paced print.
+* Browser 3D preview only: 3D settings → Z clip (Off / See through / Solid / Depth shaded) + Layer height; vertical slider on the
+  right of the 3D preview sets the clip height. No firmware or job change. Details in Progress.md.
+* Service worker `sw.js`: `cutter-offline-v100-20261211`. The app served from the ESP32 is rebuilt with `tools/build-app.py` (appdata is git-ignored).
+
 ## v99: one G-code checksum on Node, xst and the board; ataBest with signed radius lists
 
 * v98's Node / xst / host checksums differed because the spine's 10 mm / 5 mm bead pieces carry 1e-14 noise and `ceil(len / seg)` flips on it (not the

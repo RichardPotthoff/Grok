@@ -995,6 +995,8 @@ export function loadSession() {
         active,
         shader: data.shader === "flat" ? "flat" : "phong",
         showPlate: data.showPlate !== false,
+        clipMode: data.clipMode, // v100
+        clipLayerH: data.clipLayerH,
         exampleMigration: { moved: migration.moved, dropped: migration.dropped },
       };
     }
@@ -1021,6 +1023,8 @@ export function saveSession(session) {
         active: session.active,
         shader: session.shader === "flat" ? "flat" : "phong",
         showPlate: session.showPlate !== false,
+        clipMode: session.clipMode || "off", // v100
+        clipLayerH: session.clipLayerH || 0.2,
         saved: Date.now(),
       }),
     );

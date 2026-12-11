@@ -130,6 +130,8 @@ function persist() {
     active: storedActive,
     shader: preview3d.get("shader") || "phong",
     showPlate: preview3d.get("showPlate") !== false,
+    clipMode: preview3d.get("clipMode") || "off",
+    clipLayerH: preview3d.get("clipLayerH") || 0.2,
   });
 }
 
@@ -229,6 +231,8 @@ const preview3d = new Preview3dWidget({
   mesh: null,
   shader: session.shader === "flat" ? "flat" : "phong",
   showPlate: session.showPlate !== false,
+  clipMode: ["seethrough", "solid", "depth"].includes(session.clipMode) ? session.clipMode : "off",
+  clipLayerH: +session.clipLayerH > 0 ? +session.clipLayerH : 0.2,
   layout: { ...fill, minHeight: "80px" },
 });
 
@@ -1375,10 +1379,17 @@ btn3d.onClick(() => toggleRight("3d"));
 btn3dSettings.onClick(async () => {
   const current = preview3d.get("shader") || "phong";
   const plate = preview3d.get("showPlate") !== false;
-  const asked = await openForm3d({ shader: current, showPlate: plate });
+  const asked = await openForm3d({
+    shader: current,
+    showPlate: plate,
+    clipMode: preview3d.get("clipMode") || "off",
+    clipLayerH: preview3d.get("clipLayerH") || 0.2,
+  });
   if (!asked) return;
   preview3d.setShader(asked.shader);
   preview3d.setShowPlate(asked.showPlate);
+  preview3d.setClipLayerH(asked.clipLayerH);
+  preview3d.setClipMode(asked.clipMode);
   persist();
 });
 
@@ -1417,6 +1428,34 @@ function openForm3d(current) {
     plateRow.append(chk);
     card.append(plateRow);
 
+    // v100: Z clip
+    const clipRow = document.createElement("label");
+    clipRow.style.cssText = plateRow.style.cssText;
+    clipRow.append(document.createTextNode("Z clip"));
+    const clipSel = document.createElement("select");
+    clipSel.style.width = "8rem";
+    for (const opt of [["off", "Off"], ["seethrough", "See through"], ["solid", "Solid"], ["depth", "Depth shaded"]]) {
+      const o = document.createElement("option");
+      o.value = opt[0];
+      o.textContent = opt[1];
+      if (opt[0] === (current.clipMode || "off")) o.selected = true;
+      clipSel.append(o);
+    }
+    clipRow.append(clipSel);
+    card.append(clipRow);
+
+    const lhRow = document.createElement("label");
+    lhRow.style.cssText = plateRow.style.cssText;
+    lhRow.append(document.createTextNode("Layer height (mm)"));
+    const lh = document.createElement("input");
+    lh.type = "number";
+    lh.step = "0.05";
+    lh.min = "0.05";
+    lh.style.width = "5rem";
+    lh.value = String(current.clipLayerH || 0.2);
+    lhRow.append(lh);
+    card.append(lhRow);
+
     const buttons = document.createElement("div");
     buttons.style.cssText = "display:flex;gap:8px;justify-content:flex-end;";
     const cancel = document.createElement("button");
@@ -1436,7 +1475,7 @@ function openForm3d(current) {
     cancel.onclick = () => close(null);
     card.onsubmit = (e) => {
       e.preventDefault();
-      close({ shader: sel.value, showPlate: chk.checked });
+      close({ shader: sel.value, showPlate: chk.checked, clipMode: clipSel.value, clipLayerH: +lh.value > 0 ? +lh.value : 0.2 });
     };
   });
 }
