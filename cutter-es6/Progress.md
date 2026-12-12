@@ -56,6 +56,17 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## Z clip RGBA + Δz with presets; rail and stacked-view polish (v102)
+
+- **Z clip settings** (3D settings dialog): the v100 mode dropdown is replaced by a **Z clip** checkbox, **Top color / alpha** and **Bottom color / alpha** (color input + alpha slider 0–1 step 0.05 with readout), **Δz (mm)** (default 0.2, `step=any` so 0.2 and 0.4 are valid), and one-tap presets **See through** (black, alpha 0 / 0), **Solid** (#e07a38, alpha 1 / 1), **Depth** (#ffb857 → #3d1c0d, Δz 0.2), **Hot filament** (#ff3b1f alpha 1 → #ff3b1f alpha 0, Δz 0.4). A preset fills the inputs and turns Z clip on; OK applies.
+- **Rendering** (es6/preview3d.js): both shaders take `u_clipOn, u_clipZ, u_clipDz, u_clipTop, u_clipBot`. Fragments above clipZ are discarded; back (inside) faces get `mix(top, bottom, clamp((clipZ - z)/Δz))`, discarded when its alpha < 0.005. Draw: both alphas ~0 → back faces culled, one draw; both ~1 → one opaque draw; otherwise two passes (opaque front faces, then blended back faces with depth writes off), then state restored before the build plate. The vertical slider shows while Z clip is on.
+- **Session**: `clipOn, clipTop, clipBot, clipDz` saved. v100/v101 sessions with `clipMode` are migrated by `clipSettings()` in es6/drawing-repl.js (seethrough / solid / depth → matching RGBA, clipLayerH → Δz).
+- **Rails**: visible buttons are filled dark green with white icons; off buttons are dimmed (opacity 0.38); views remembered on a hidden side get a dashed outline. When one side is closed, the open rail gets `rail-fullscreen` (tinted column, accent stripe) and its toggle is filled, with tooltip "Full screen: click to restore the other side".
+- **Stacked views**: each panel has a tinted header strip with a hairline; a panel stacked below another has a 2 px top divider. Stacked panels share the pane height evenly (`flex: 1 1 0`); Files + Editor on the left measured 389 / 391 px of 779, editor textarea 346 px. Printer when stacked takes its content height, max 45 %.
+- Headless Chrome: shaders compile/link, presets, persistence across reload, v101 depth migration, two-pass Hot filament in Phong and Flat, no-collapse rails, 0 app console errors.
+- Code: es6/preview3d.js, es6/drawing-ui-cls.js, es6/drawing-repl.js, drawing_anyui_main.js, drawing_anyui.css. SW `cutter-offline-v102-20261212`. App only; firmware unchanged.
+- Later: live print progress simulation.
+
 ## Side rails with all views, separate Files / Editor; Z clip z-fighting fix (v101)
 
 - **Z clip cut face** (Richard: Solid / Depth shaded cut showed ~50 % inside and 50 % outside in a spotty pattern; See through was fine): z-fighting. `ringAt` (gcode.js) put layer N's inside bottom at `z - hl`, exactly layer N-1's outside top. Now the bottom is lifted by `min(0.002, 0.05·hl)` mm (0 for zero-flow samples), so layer bottoms sit 0.002 mm above the top of the layer below (box G-code mesh z levels: 0.002, 0.2, 0.202, 0.4, … instead of 0, 0.2, 0.4, …). `ringAt` is only used by `tubeMesh` / `gcodeToMesh`; G-code output is unchanged. The corner slivers noted in v100 are separate and unchanged.

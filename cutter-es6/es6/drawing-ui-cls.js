@@ -41,9 +41,11 @@ export class Preview3dWidget extends AnyuiWidget {
       mesh: null,
       shader: "phong", // "phong" | "flat"
       showPlate: true,
-      clipMode: "off", // v100: "off" | "seethrough" | "solid" | "depth"
+      clipOn: false, // v102 (v100/v101 had clipMode)
       clipZ: null, // null = top of the mesh
-      clipLayerH: 0.2,
+      clipTop: [0.878, 0.478, 0.22, 1], // v102: inside color + alpha at the clip plane
+      clipBot: [0.878, 0.478, 0.22, 1], // v102: inside color + alpha Δz below
+      clipDz: 0.2,
     };
     super({ ...defaultState, ...initialState });
     this._esm = { render: renderPreview3d };
@@ -64,28 +66,24 @@ export class Preview3dWidget extends AnyuiWidget {
     this.save_changes();
     if (this._view) this._view.setShowPlate(!!on);
   }
-  setClipMode(mode) {
-    const m = ["off", "seethrough", "solid", "depth"].includes(mode) ? mode : "off";
-    this.set("clipMode", m);
-    if (this._view) this._view.setClip(m);
+  /** v102: { on, top: [r,g,b,a], bot: [r,g,b,a], dz } */
+  setClipSettings(c) {
+    const was = this.get("clipOn") === true;
+    if (c.on !== undefined) this.set("clipOn", !!c.on);
+    if (Array.isArray(c.top)) this.set("clipTop", c.top.slice(0, 4));
+    if (Array.isArray(c.bot)) this.set("clipBot", c.bot.slice(0, 4));
+    if (+c.dz > 0) this.set("clipDz", +c.dz);
     // turning clipping on starts at the top of the mesh
-    if (m !== "off" && this._view) this.set("clipZ", this._view.clipZ);
+    if (!was && this.get("clipOn") === true && this._view) this.set("clipZ", this._view.clipZ);
     this.save_changes();
   }
   setClipZ(z) {
     this.set("clipZ", z == null ? null : +z);
     this.save_changes();
-    if (this._view) this._view.setClip(undefined, z == null ? null : +z);
+    if (this._view) this._view.setClip({ z: z == null ? null : +z });
   }
-  setClipLayerH(h) {
-    const v = +h > 0 ? +h : 0.2;
-    this.set("clipLayerH", v);
-    this.save_changes();
-    if (this._view) this._view.setClip(undefined, undefined, v);
-  }
-  get clipMode() { return this.get("clipMode") || "off"; }
+  get clipOn() { return this.get("clipOn") === true; }
   get clipZ() { return this._view ? this._view.clipZ : this.get("clipZ"); }
-  get clipLayerH() { return this.get("clipLayerH") || 0.2; }
   static {
     widgetManager.register_class(this);
   }

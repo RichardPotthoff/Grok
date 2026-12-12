@@ -521,6 +521,12 @@ Flash v81, then on the Pi: `python3 pi/printer_sim.py --expect 2f230e05` on `/de
 page set `driver=idf` and **start paced**. Progress should show `acks` rising with `lines`, and the
 simulator should finish with checksum `2f230e05`.
 
+## v102: Z clip RGBA + Δz with presets; rail and stacked-view polish (app only)
+
+* 3D settings: Z clip checkbox, top/bottom inside color + alpha, Δz, presets See through / Solid / Depth / Hot filament. Translucent insides use a two-pass draw. Old clipMode sessions migrate.
+* Rails: stronger active / dimmed inactive / dashed remembered buttons; full-screen cue on the only open rail. Stacked views: tinted headers, dividers, even height split (fixes the one-line Editor under Files).
+* Service worker `sw.js`: `cutter-offline-v102-20261212`. Details in Progress.md.
+
 ## v101: side rails with all views, separate Files / Editor; Z clip z-fighting fix (app only)
 
 * Both rails have Files, Editor, Preview, 3D, Objects, Log, Printer; hide/show toggles flip `<`/`>` and restore views; the two sides never both collapse. Layout is saved in the session.

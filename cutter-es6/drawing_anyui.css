@@ -156,8 +156,86 @@ html, body, #app {
   opacity: 0.75;
 }
 
-/* v101: rail button of a view remembered on a closed (hidden) side */
-.anyui-btn-remembered {
-  box-shadow: inset 0 0 0 1.5px #3d6b64;
-  opacity: 0.75;
+/* v102: rail button contrast */
+.rail-icons .rail-btn { border: 1px solid transparent; background: transparent; box-shadow: none; }
+.rail-icons .rail-btn.rail-off { opacity: 0.38; filter: grayscale(0.6); }
+.rail-icons .rail-btn.rail-active {
+  opacity: 1;
+  background: #2f5a54;
+  color: #fff;
+  border-color: #1f3f3b;
+  box-shadow: 0 0 0 2px rgba(47, 90, 84, .35), inset 0 0 0 1px rgba(255,255,255,.25);
 }
+.rail-icons .rail-btn.rail-active .anyui-btn-icon svg { filter: brightness(0) invert(1); }
+.rail-icons .rail-btn.rail-remembered {
+  opacity: 0.7;
+  background: rgba(47, 90, 84, .10);
+  border: 1.5px dashed #2f5a54;
+  box-shadow: none;
+}
+/* v102: full-screen cue on the only open rail */
+.rail-icons { position: relative; }
+.rail-icons.rail-fullscreen { background: #e3ece8; box-shadow: inset 3px 0 0 #2f5a54; }
+.rail-icons .rail-full-toggle { background: #2f5a54; color: #fff; border-radius: 4px; }
+.rail-icons .rail-full-toggle .anyui-btn-icon svg { filter: brightness(0) invert(1); }
+
+/* v102: stacked views — even split, clear dividers, tinted headers */
+.pane-stack > .view-panel {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  overflow: hidden;
+}
+.pane-stack > .view-panel.view-stacked { border-top: 2px solid #b9ad98; }
+.pane-stack > .view-panel.view-printer:not(.view-alone) {
+  flex: 0 1 auto !important;
+  max-height: 45%;
+  overflow: auto;
+}
+.view-panel .panel-head {
+  background: rgba(61, 107, 100, .09);
+  border-bottom: 1px solid #ddd6c8;
+  box-sizing: border-box;
+}
+.view-panel .panel-label { opacity: 0.85; font-weight: 600; }
+
+/* v102: rail button contrast */
+.rail-icons .rail-btn { border: 1px solid transparent; background: transparent; box-shadow: none; }
+.rail-icons .rail-btn.rail-off { opacity: 0.38; filter: grayscale(0.6); }
+.rail-icons .rail-btn.rail-active {
+  opacity: 1;
+  background: #2f5a54;
+  color: #fff;
+  border-color: #1f3f3b;
+  box-shadow: 0 0 0 2px rgba(47, 90, 84, .35), inset 0 0 0 1px rgba(255,255,255,.25);
+}
+.rail-icons .rail-btn.rail-active .anyui-btn-icon svg { filter: brightness(0) invert(1); }
+.rail-icons .rail-btn.rail-remembered {
+  opacity: 0.7;
+  background: rgba(47, 90, 84, .10);
+  border: 1.5px dashed #2f5a54;
+  box-shadow: none;
+}
+/* v102: full-screen cue on the only open rail */
+.rail-icons { position: relative; }
+.rail-icons.rail-fullscreen { background: #e3ece8; box-shadow: inset 3px 0 0 #2f5a54; }
+.rail-icons .rail-full-toggle { background: #2f5a54; color: #fff; border-radius: 4px; }
+.rail-icons .rail-full-toggle .anyui-btn-icon svg { filter: brightness(0) invert(1); }
+
+/* v102: stacked views — even split, clear dividers, tinted headers */
+.pane-stack > .view-panel {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  overflow: hidden;
+}
+.pane-stack > .view-panel.view-stacked { border-top: 2px solid #b9ad98; }
+.pane-stack > .view-panel.view-printer:not(.view-alone) {
+  flex: 0 1 auto !important;
+  max-height: 45%;
+  overflow: auto;
+}
+.view-panel .panel-head {
+  background: rgba(61, 107, 100, .09);
+  border-bottom: 1px solid #ddd6c8;
+  box-sizing: border-box;
+}
+.view-panel .panel-label { opacity: 0.85; font-weight: 600; }

@@ -10,7 +10,14 @@
 import * as M4 from "./m4.js";
 
 const DEG = Math.PI / 180;
-const CLIP_MODES = ["off", "seethrough", "solid", "depth"];
+// v102: Z clip on/off; inside (cut) faces fade from top RGBA at the clip plane to bottom RGBA Δz below.
+const CLIP_DEFAULTS = { top: [0.878, 0.478, 0.22, 1], bot: [0.878, 0.478, 0.22, 1], dz: 0.2 };
+function clipRgba(v, fallback) {
+  if (!Array.isArray(v) || v.length < 4) return fallback.slice();
+  const c = v.slice(0, 4).map(Number);
+  if (!c.every(Number.isFinite)) return fallback.slice();
+  return c.map((x) => Math.max(0, Math.min(1, x)));
+}
 
 const VS_FLAT = `
 attribute vec3 a_position;
@@ -38,37 +45,32 @@ void main() {
 `;
 
 const FS_FLAT = `
-// v100: Z clip (plane parallel to the build plate) and inside-cut modes.
-// u_clipMode: 0 off, 1 see through, 2 solid, 3 depth shaded.
-// The inside of a bead is back-facing: tubeMesh (gcode.js loft) winds its faces CCW outward,
-// except tiny slivers at the first triangle of each top quad where the ring turns at a corner.
+// v102: Z clip (plane parallel to the build plate). Inside (cut) faces are back-facing:
+// tubeMesh (gcode.js loft) winds its faces CCW outward.
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
-uniform int u_clipMode;
+uniform int u_clipOn;
 uniform float u_clipZ;
-uniform float u_layerH;
-bool clipInside(float z, inout vec3 color) {
-  if (u_clipMode == 0) return false;
-  if (z > u_clipZ) return true;
-  if (!gl_FrontFacing) {
-    if (u_clipMode == 1) return true;
-    if (u_clipMode == 2) color = vec3(0.88, 0.48, 0.22);
-    if (u_clipMode == 3) {
-      float t = clamp((u_clipZ - z) / max(u_layerH, 0.001), 0.0, 1.0);
-      color = mix(vec3(1.0, 0.72, 0.34), vec3(0.24, 0.11, 0.05), t);
-    }
-  }
-  return false;
-}
+uniform float u_clipDz;
+uniform vec4 u_clipTop;
+uniform vec4 u_clipBot;
 varying vec4 v_color;
 varying highp float v_z;
 void main() {
-  vec3 color = v_color.xyz;
-  if (clipInside(v_z, color)) discard;
-  gl_FragColor = vec4(color, 1.0);
+  if (u_clipOn != 0) {
+    if (v_z > u_clipZ) discard;
+    if (!gl_FrontFacing) {
+      float t = clamp((u_clipZ - v_z) / max(u_clipDz, 0.001), 0.0, 1.0);
+      vec4 ic = mix(u_clipTop, u_clipBot, t);
+      if (ic.a < 0.005) discard;
+      gl_FragColor = ic;
+      return;
+    }
+  }
+  gl_FragColor = vec4(v_color.xyz, 1.0);
 }
 `;
 
@@ -87,31 +89,18 @@ void main() {
 `;
 
 const FS_PHONG = `
-// v100: Z clip (plane parallel to the build plate) and inside-cut modes.
-// u_clipMode: 0 off, 1 see through, 2 solid, 3 depth shaded.
-// The inside of a bead is back-facing: tubeMesh (gcode.js loft) winds its faces CCW outward,
-// except tiny slivers at the first triangle of each top quad where the ring turns at a corner.
+// v102: Z clip (plane parallel to the build plate). Inside (cut) faces are back-facing:
+// tubeMesh (gcode.js loft) winds its faces CCW outward.
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
-uniform int u_clipMode;
+uniform int u_clipOn;
 uniform float u_clipZ;
-uniform float u_layerH;
-bool clipInside(float z, inout vec3 color) {
-  if (u_clipMode == 0) return false;
-  if (z > u_clipZ) return true;
-  if (!gl_FrontFacing) {
-    if (u_clipMode == 1) return true;
-    if (u_clipMode == 2) color = vec3(0.88, 0.48, 0.22);
-    if (u_clipMode == 3) {
-      float t = clamp((u_clipZ - z) / max(u_layerH, 0.001), 0.0, 1.0);
-      color = mix(vec3(1.0, 0.72, 0.34), vec3(0.24, 0.11, 0.05), t);
-    }
-  }
-  return false;
-}
+uniform float u_clipDz;
+uniform vec4 u_clipTop;
+uniform vec4 u_clipBot;
 varying vec3 v_normal;
 varying highp vec3 v_pos;
 uniform vec3 u_viewPos;
@@ -133,7 +122,16 @@ void main() {
 
   vec3 ambient = vec3(0.16, 0.14, 0.12);
   vec3 color = ambient + diff + spec * vec3(0.45, 0.42, 0.38);
-  if (clipInside(v_pos.z, color)) discard;
+  if (u_clipOn != 0) {
+    if (v_pos.z > u_clipZ) discard;
+    if (!gl_FrontFacing) {
+      float t = clamp((u_clipZ - v_pos.z) / max(u_clipDz, 0.001), 0.0, 1.0);
+      vec4 ic = mix(u_clipTop, u_clipBot, t);
+      if (ic.a < 0.005) discard;
+      gl_FragColor = ic;
+      return;
+    }
+  }
   gl_FragColor = vec4(color, 1.0);
 }
 `;
@@ -165,9 +163,11 @@ export class PathView {
     this.mesh = null;
     this.shader = "phong";
     this.showPlate = true;
-    this.clipMode = "off";
+    this.clipOn = false;
     this.clipZ = null;
-    this.clipLayerH = 0.2;
+    this.clipTop = CLIP_DEFAULTS.top.slice();
+    this.clipBot = CLIP_DEFAULTS.bot.slice();
+    this.clipDz = CLIP_DEFAULTS.dz;
     this.zMin = 0;
     this.zMax = 0;
     this._dragging = false;
@@ -193,18 +193,20 @@ export class PathView {
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, this.mesh.indices, gl.STATIC_DRAW);
       this._fit();
     }
-    if (this.clipMode !== "off" && this.mesh && (this.clipZ == null || this.clipZ > this.zMax)) this.clipZ = this.zMax;
+    if (this.clipOn && this.mesh && (this.clipZ == null || this.clipZ > this.zMax)) this.clipZ = this.zMax;
     this._clipChanged();
   }
 
-  setClip(mode, clipZ, layerH) {
-    const was = this.clipMode;
-    if (mode !== undefined) this.clipMode = CLIP_MODES.includes(mode) ? mode : "off";
-    if (clipZ !== undefined) this.clipZ = clipZ == null || !Number.isFinite(+clipZ) ? null : +clipZ;
-    if (layerH !== undefined && +layerH > 0) this.clipLayerH = +layerH;
+  /** v102: c = { on, z, top: [r,g,b,a], bot: [r,g,b,a], dz }; undefined fields stay as they are. */
+  setClip(c = {}) {
+    if (c.on !== undefined) this.clipOn = !!c.on;
+    if (c.z !== undefined) this.clipZ = c.z == null || !Number.isFinite(+c.z) ? null : +c.z;
+    if (c.top !== undefined) this.clipTop = clipRgba(c.top, this.clipTop);
+    if (c.bot !== undefined) this.clipBot = clipRgba(c.bot, this.clipBot);
+    if (c.dz !== undefined && +c.dz > 0) this.clipDz = +c.dz;
     // Turning clipping on, or a new mesh: an unset or too high clipZ goes to the top.
     // (only once a mesh is loaded: with no mesh zMax is 0 and clipZ stays unset = top)
-    if (this.mesh && this.clipMode !== "off" && (this.clipZ == null || this.clipZ > this.zMax)) this.clipZ = this.zMax;
+    if (this.mesh && this.clipOn && (this.clipZ == null || this.clipZ > this.zMax)) this.clipZ = this.zMax;
     this._clipChanged();
   }
 
@@ -347,10 +349,12 @@ export class PathView {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
       gl.uniformMatrix4fv(mat, false, new Float32Array(mvp));
 
-      const clipOn = this.clipMode !== "off" && this.clipZ != null;
-      gl.uniform1i(gl.getUniformLocation(prog, "u_clipMode"), clipOn ? CLIP_MODES.indexOf(this.clipMode) : 0);
+      const clipOn = this.clipOn && this.clipZ != null;
+      gl.uniform1i(gl.getUniformLocation(prog, "u_clipOn"), clipOn ? 1 : 0);
       gl.uniform1f(gl.getUniformLocation(prog, "u_clipZ"), clipOn ? this.clipZ : 0);
-      gl.uniform1f(gl.getUniformLocation(prog, "u_layerH"), this.clipLayerH);
+      gl.uniform1f(gl.getUniformLocation(prog, "u_clipDz"), this.clipDz);
+      gl.uniform4fv(gl.getUniformLocation(prog, "u_clipTop"), new Float32Array(this.clipTop));
+      gl.uniform4fv(gl.getUniformLocation(prog, "u_clipBot"), new Float32Array(this.clipBot));
 
       {
         if (this.shader === "phong") {
@@ -370,13 +374,35 @@ export class PathView {
 
       const n = this.mesh.indices.length;
       const type = n > 65535 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+      let draw;
       if (type === gl.UNSIGNED_INT && !gl.getExtension("OES_element_index_uint")) {
-        gl.drawElements(gl.TRIANGLES, Math.min(n, 65535), gl.UNSIGNED_SHORT, 0);
+        draw = () => gl.drawElements(gl.TRIANGLES, Math.min(n, 65535), gl.UNSIGNED_SHORT, 0);
       } else {
         if (type === gl.UNSIGNED_SHORT && this.mesh.indices instanceof Uint32Array) {
           gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(this.mesh.indices), gl.STATIC_DRAW);
         }
-        gl.drawElements(gl.TRIANGLES, n, type, 0);
+        draw = () => gl.drawElements(gl.TRIANGLES, n, type, 0);
+      }
+      // v102: inside-face alpha. Both ~0: see through (back faces culled). Both ~1: opaque, one draw.
+      // Otherwise translucent inside: pass 1 opaque front faces, pass 2 blended back faces (no depth writes).
+      const topA = this.clipTop[3], botA = this.clipBot[3];
+      if (clipOn && (topA < 0.995 || botA < 0.995)) {
+        gl.enable(gl.CULL_FACE);
+        gl.cullFace(gl.BACK);
+        draw();
+        if (!(topA < 0.005 && botA < 0.005)) {
+          gl.cullFace(gl.FRONT);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          gl.depthMask(false);
+          draw();
+        }
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+        gl.disable(gl.CULL_FACE);
+      } else {
+        gl.disable(gl.CULL_FACE);
+        draw();
       }
     }
 
@@ -483,21 +509,26 @@ export function renderPreview3d({ model, el }) {
   const plate = model.get("showPlate");
   if (plate != null) view.setShowPlate(plate);
   model.on("change:showPlate", () => view.setShowPlate(model.get("showPlate") !== false));
-  const syncClip = () => view.setClip(model.get("clipMode") || "off", model.get("clipZ") ?? null, model.get("clipLayerH") || 0.2);
+  const syncClip = () => view.setClip({
+    on: model.get("clipOn") === true,
+    z: model.get("clipZ") ?? null,
+    top: model.get("clipTop"),
+    bot: model.get("clipBot"),
+    dz: model.get("clipDz") || 0.2,
+  });
   view.onClip = () => {
     model.set("clipZ", view.clipZ);
-    model.set("clipMode", view.clipMode);
+    model.set("clipOn", view.clipOn);
   };
   syncClip();
-  model.on("change:clipMode", syncClip);
-  model.on("change:clipLayerH", syncClip);
+  for (const k of ["clipOn", "clipTop", "clipBot", "clipDz"]) model.on("change:" + k, syncClip);
   addClipSlider(el, view);
   requestAnimationFrame(() => view.draw());
 }
 
 /**
  * v100: vertical Z-clip slider on the right edge of the 3D preview, shown while
- * clipMode is not "off". A custom pointer-driven track (no native range input),
+ * Z clip is on. A custom pointer-driven track (no native range input),
  * so it behaves the same with touch on iPad Safari; its pointer/touch events
  * stop here and never reach the canvas orbit controls.
  */
@@ -524,7 +555,7 @@ function addClipSlider(el, view) {
   }
 
   const update = () => {
-    const on = view.clipMode !== "off";
+    const on = view.clipOn;
     box.style.display = on ? "flex" : "none";
     if (!on) return;
     const has = !!view.mesh && view.zMax > 0;

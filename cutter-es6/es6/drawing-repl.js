@@ -995,8 +995,7 @@ export function loadSession() {
         active,
         shader: data.shader === "flat" ? "flat" : "phong",
         showPlate: data.showPlate !== false,
-        clipMode: data.clipMode, // v100
-        clipLayerH: data.clipLayerH,
+        ...clipSettings(data), // v102: clipOn, clipTop, clipBot, clipDz (migrates v100/v101 clipMode)
         layout: data.layout, // v101: {leftViews, rightViews, leftOpen, rightOpen}
         exampleMigration: { moved: migration.moved, dropped: migration.dropped },
       };
@@ -1024,8 +1023,10 @@ export function saveSession(session) {
         active: session.active,
         shader: session.shader === "flat" ? "flat" : "phong",
         showPlate: session.showPlate !== false,
-        clipMode: session.clipMode || "off", // v100
-        clipLayerH: session.clipLayerH || 0.2,
+        clipOn: session.clipOn === true, // v102
+        clipTop: session.clipTop,
+        clipBot: session.clipBot,
+        clipDz: +session.clipDz > 0 ? +session.clipDz : 0.2,
         layout: session.layout, // v101
         saved: Date.now(),
       }),
@@ -1048,4 +1049,22 @@ function clampIndex(i, n) {
   if (!n) return 0;
   if (!Number.isFinite(v)) return 0;
   return Math.max(0, Math.min(n - 1, v | 0));
+}
+
+// v102: Z clip settings from a saved session. Older sessions (v100/v101) stored clipMode
+// ("off" | "seethrough" | "solid" | "depth") and clipLayerH; map them to the matching RGBA / Δz.
+export function clipSettings(data) {
+  const d = data || {};
+  const rgba = (v, fb) => (Array.isArray(v) && v.length >= 4 && v.slice(0, 4).every((x) => Number.isFinite(+x)) ? v.slice(0, 4).map((x) => Math.max(0, Math.min(1, +x))) : fb);
+  const amber = [0.878, 0.478, 0.22, 1];
+  let out = { clipOn: d.clipOn === true, clipTop: rgba(d.clipTop, amber), clipBot: rgba(d.clipBot, amber), clipDz: +d.clipDz > 0 ? +d.clipDz : 0.2 };
+  if (d.clipOn === undefined && typeof d.clipMode === "string") {
+    const old = {
+      seethrough: { clipOn: true, clipTop: [0, 0, 0, 0], clipBot: [0, 0, 0, 0] },
+      solid: { clipOn: true, clipTop: amber, clipBot: amber },
+      depth: { clipOn: true, clipTop: [1, 0.722, 0.341, 1], clipBot: [0.239, 0.11, 0.051, 1] },
+    }[d.clipMode] || { clipOn: false };
+    out = { ...out, ...old, clipDz: +d.clipLayerH > 0 ? +d.clipLayerH : 0.2 };
+  }
+  return out;
 }

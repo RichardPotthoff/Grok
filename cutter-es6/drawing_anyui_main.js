@@ -20,6 +20,7 @@ import {
   DrawingRepl,
   isExamplesPath,
   isTrashPath,
+  clipSettings,
   loadSession,
   newScript,
   saveSession,
@@ -139,8 +140,10 @@ function persist() {
     active: storedActive,
     shader: preview3d.get("shader") || "phong",
     showPlate: preview3d.get("showPlate") !== false,
-    clipMode: preview3d.get("clipMode") || "off",
-    clipLayerH: preview3d.get("clipLayerH") || 0.2,
+    clipOn: preview3d.get("clipOn") === true, // v102
+    clipTop: preview3d.get("clipTop"),
+    clipBot: preview3d.get("clipBot"),
+    clipDz: preview3d.get("clipDz") || 0.2,
     layout: { leftViews: [...leftViews], rightViews: [...rightViews], leftOpen, rightOpen }, // v101
   });
 }
@@ -245,8 +248,7 @@ const preview3d = new Preview3dWidget({
   mesh: null,
   shader: session.shader === "flat" ? "flat" : "phong",
   showPlate: session.showPlate !== false,
-  clipMode: ["seethrough", "solid", "depth"].includes(session.clipMode) ? session.clipMode : "off",
-  clipLayerH: +session.clipLayerH > 0 ? +session.clipLayerH : 0.2,
+  ...clipSettings(session), // v102 (also migrates v100/v101 clipMode)
   layout: { ...fill, minHeight: "80px" },
 });
 
@@ -942,6 +944,7 @@ function applyLayout() {
   btnHideRight.set("icon", rightOpen ? RAIL.hideRight : RAIL.hideLeft);
   btnHideRight.set("description", rightOpen ? "Hide right" : "Show right");
   btnHideRight.save_changes();
+  requestAnimationFrame(decorateLayout); // v102: rail contrast, full-screen cue, stacked panels
   schedulePoll(0);
   persist();
 
@@ -1417,6 +1420,57 @@ btnHideOutput.onClick(() => {
   publishLog();
 });
 
+// v102: visual polish (classes styled in drawing_anyui.css).
+// Rail buttons: rail-active (visible) / rail-remembered (selected on a hidden side) / rail-off.
+// The open rail gets rail-fullscreen while the other side is closed.
+// Pane content boxes get pane-stack; their panel elements get view-panel (+ view-stacked below the first,
+// view-printer, view-alone). Stacked panels share the height evenly (CSS).
+const RAIL_LABELS = ["Files", "Editor", "Preview", "3D", "Objects", "Log", "Printer"];
+const railLabel = (b) => b.getAttribute("aria-label") || b.textContent.trim();
+function decorateLayout() {
+  const buttons = [...document.querySelectorAll("button.anyui-btn")];
+  const hides = buttons.filter((b) => /^(Hide|Show) (left|right)$/.test(railLabel(b) || ""));
+  for (const h of hides) {
+    const col = h.closest(".anyui-box"); // .anyui-box of the rail icon column (buttons sit in widget wrappers)
+    const side = /left$/.test(railLabel(h)) ? "left" : "right";
+    col.classList.add("rail-icons");
+    const open = isOpen(side);
+    const full = open && !isOpen(otherSide(side));
+    col.classList.toggle("rail-fullscreen", full);
+    h.classList.add("rail-toggle");
+    h.classList.toggle("rail-full-toggle", full);
+    h.title = full ? "Full screen: click to restore the other side" : open ? "Hide " + side : "Show " + side;
+    const views = side === "left" ? leftViews : rightViews;
+    const railBtns = [...col.querySelectorAll("button.anyui-btn")].filter((b) => RAIL_LABELS.includes(railLabel(b)));
+    railBtns.forEach((b, i) => {
+      const v = VIEW_ORDER[i];
+      const on = views.has(v);
+      b.classList.add("rail-btn");
+      b.classList.toggle("rail-active", on && open);
+      b.classList.toggle("rail-remembered", on && !open);
+      b.classList.toggle("rail-off", !on);
+    });
+    // sidebar inner box: [icons el, content el] (left) or [content el, icons el] (right)
+    const sideBox = col.parentElement && col.parentElement.parentElement;
+    if (!sideBox) continue;
+    for (const kid of sideBox.children) {
+      if (kid === col.parentElement) continue;
+      const stack = kid.querySelector(":scope > .anyui-box");
+      if (!stack) continue;
+      stack.classList.add("pane-stack");
+      const panels = [...stack.children];
+      panels.forEach((p, i) => {
+        p.classList.add("view-panel");
+        p.classList.toggle("view-stacked", i > 0);
+        p.classList.toggle("view-alone", panels.length === 1);
+        p.classList.toggle("view-printer", !!p.querySelector(".printer-view") || [...p.querySelectorAll(".panel-label")].some((l) => l.textContent.trim() === "Printer"));
+        const inner = p.querySelector(":scope > .anyui-box") || p;
+        if (inner.firstElementChild) inner.firstElementChild.classList.add("panel-head");
+      });
+    }
+  }
+}
+
 // v101: symmetric rails
 function toggleView(side, view) {
   const [mine, theirs] = sideSets(side);
@@ -1459,14 +1513,15 @@ btn3dSettings.onClick(async () => {
   const asked = await openForm3d({
     shader: current,
     showPlate: plate,
-    clipMode: preview3d.get("clipMode") || "off",
-    clipLayerH: preview3d.get("clipLayerH") || 0.2,
+    clipOn: preview3d.get("clipOn") === true,
+    clipTop: preview3d.get("clipTop"),
+    clipBot: preview3d.get("clipBot"),
+    clipDz: preview3d.get("clipDz") || 0.2,
   });
   if (!asked) return;
   preview3d.setShader(asked.shader);
   preview3d.setShowPlate(asked.showPlate);
-  preview3d.setClipLayerH(asked.clipLayerH);
-  preview3d.setClipMode(asked.clipMode);
+  preview3d.setClipSettings({ on: asked.clipOn, top: asked.clipTop, bot: asked.clipBot, dz: asked.clipDz });
   persist();
 });
 
@@ -1505,33 +1560,88 @@ function openForm3d(current) {
     plateRow.append(chk);
     card.append(plateRow);
 
-    // v100: Z clip
+    // v102: Z clip on/off, top/bottom inside color + alpha, Δz, presets
     const clipRow = document.createElement("label");
     clipRow.style.cssText = plateRow.style.cssText;
     clipRow.append(document.createTextNode("Z clip"));
-    const clipSel = document.createElement("select");
-    clipSel.style.width = "8rem";
-    for (const opt of [["off", "Off"], ["seethrough", "See through"], ["solid", "Solid"], ["depth", "Depth shaded"]]) {
-      const o = document.createElement("option");
-      o.value = opt[0];
-      o.textContent = opt[1];
-      if (opt[0] === (current.clipMode || "off")) o.selected = true;
-      clipSel.append(o);
-    }
-    clipRow.append(clipSel);
+    const clipChk = document.createElement("input");
+    clipChk.type = "checkbox";
+    clipChk.id = "zclip-on";
+    clipChk.checked = current.clipOn === true;
+    clipRow.append(clipChk);
     card.append(clipRow);
 
-    const lhRow = document.createElement("label");
-    lhRow.style.cssText = plateRow.style.cssText;
-    lhRow.append(document.createTextNode("Layer height (mm)"));
-    const lh = document.createElement("input");
-    lh.type = "number";
-    lh.step = "0.05";
-    lh.min = "0.05";
-    lh.style.width = "5rem";
-    lh.value = String(current.clipLayerH || 0.2);
-    lhRow.append(lh);
-    card.append(lhRow);
+    const hex = (c) => "#" + c.slice(0, 3).map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, "0")).join("");
+    const rgb = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16) / 255);
+    const mkColor = (text, id, c) => {
+      const row = document.createElement("label");
+      row.style.cssText = plateRow.style.cssText;
+      row.append(document.createTextNode(text));
+      const box = document.createElement("span");
+      box.style.cssText = "display:flex;align-items:center;gap:6px;";
+      const col = document.createElement("input");
+      col.type = "color";
+      col.id = id;
+      col.value = hex(c);
+      const al = document.createElement("input");
+      al.type = "range";
+      al.id = id + "-a";
+      al.min = "0";
+      al.max = "1";
+      al.step = "0.05";
+      al.value = String(c[3]);
+      al.style.width = "6rem";
+      al.title = "alpha";
+      const out = document.createElement("span");
+      out.id = id + "-a-out";
+      out.style.cssText = "min-width:2.2rem;font-variant-numeric:tabular-nums;";
+      const show = () => { out.textContent = (+al.value).toFixed(2); };
+      al.addEventListener("input", show);
+      show();
+      box.append(col, al, out);
+      row.append(box);
+      card.append(row);
+      return { col, al, show };
+    };
+    const top = mkColor("Top color / alpha", "zclip-top", current.clipTop || [0.878, 0.478, 0.22, 1]);
+    const bot = mkColor("Bottom color / alpha", "zclip-bot", current.clipBot || [0.878, 0.478, 0.22, 1]);
+
+    const dzRow = document.createElement("label");
+    dzRow.style.cssText = plateRow.style.cssText;
+    dzRow.append(document.createTextNode("Δz (mm)"));
+    const dz = document.createElement("input");
+    dz.type = "number";
+    dz.id = "zclip-dz";
+    dz.step = "any"; // 0.05 steps from min 0.01 would make 0.2 / 0.4 invalid
+    dz.min = "0.01";
+    dz.style.width = "5rem";
+    dz.value = String(current.clipDz || 0.2);
+    dzRow.append(dz);
+    card.append(dzRow);
+
+    const presetRow = document.createElement("div");
+    presetRow.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:13px;";
+    presetRow.append(document.createTextNode("Presets:"));
+    const PRESETS = [
+      ["See through", "#000000", 0, "#000000", 0, null],
+      ["Solid", "#e07a38", 1, "#e07a38", 1, null],
+      ["Depth", "#ffb857", 1, "#3d1c0d", 1, 0.2],
+      ["Hot filament", "#ff3b1f", 1, "#ff3b1f", 0, 0.4],
+    ];
+    for (const [name, tc, ta, bc, ba, d] of PRESETS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = name;
+      b.dataset.preset = name;
+      b.onclick = () => {
+        top.col.value = tc; top.al.value = String(ta); top.show();
+        bot.col.value = bc; bot.al.value = String(ba); bot.show();
+        if (d != null) dz.value = String(d);
+        clipChk.checked = true;
+      };
+      presetRow.append(b);
+    }
+    card.append(presetRow);
 
     const buttons = document.createElement("div");
     buttons.style.cssText = "display:flex;gap:8px;justify-content:flex-end;";
@@ -1552,7 +1662,14 @@ function openForm3d(current) {
     cancel.onclick = () => close(null);
     card.onsubmit = (e) => {
       e.preventDefault();
-      close({ shader: sel.value, showPlate: chk.checked, clipMode: clipSel.value, clipLayerH: +lh.value > 0 ? +lh.value : 0.2 });
+      close({
+        shader: sel.value,
+        showPlate: chk.checked,
+        clipOn: clipChk.checked,
+        clipTop: [...rgb(top.col.value), +top.al.value],
+        clipBot: [...rgb(bot.col.value), +bot.al.value],
+        clipDz: +dz.value > 0 ? +dz.value : 0.2,
+      });
     };
   });
 }
