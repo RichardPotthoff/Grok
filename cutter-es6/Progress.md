@@ -56,6 +56,23 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
+## Printer dashboard, ESP32 loopback / mirror, anyui rail fix (v104)
+- **Rail / panel styles on the ESP32 /app/ bundle:** the bundle's minifier squeezed the space out of `/^(Hide|Show) (left|right)$/`
+  in `decorateLayout()`, so the v102 classes were never added there (now `\s`). `anyui/button.js` now replaces only its own
+  `anyui-btn*` classes, so `rail-btn` / `rail-active` / ... survive `apply()`. Reflash the board (`~/bin/flash-cutter.sh`) to get it on 10.0.0.39.
+- **iPad .gcode picker:** the 3D G-code upload has no `accept` filter (iPadOS greyed out .gcode).
+- **sw.js:** `skipWaiting()` in install (one reload updates the PWA), cache `cutter-offline-v104-20261212`.
+- **printer-sim.js:** `simTime` runs only while the printer works (planner, waiting line, M109/M190/M400/G28); heaters still ramp
+  when idle. `M106 S`/`M107` → `state.fan` / `state.fanPct`. `setTarget()` / `setFan()` for the dashboard (no ok, not hashed).
+- **3D Print Sim:** `🔥 Fast heat` toggle (default on: Play starts at once; tap for real heat-up), fan % in the readout,
+  `view.printSim` API (play / pause / sim / follow a live PrinterSim).
+- **Printer panel:** Source = App Sim (offline) / ESP32 → UART (+ Mirror to 3D = sink both) / ESP32 → App Sim (sink app, loopback);
+  ▶ Run / ▶ Send job, ■, speed; T / B / Fan readout with Set (M104 / M140 / M106 into the active PrinterSim).
+- **ESP32:** job `sink: "uart" | "app" | "both"` (POST /job, GET /run &sink=, /start &sink=), POST /gcode/exchange, `es6-cb/app-sink.js`
+  (2 KB line queue only while sink ≠ uart). Loopback default inflight 32.
+- Tests: `host/test-printer-sim.js` (25), `host/test-loopback.js` (28, Node), `host/test-loopback-http.mjs` (real host build:
+  loopback 35,247 lines fnv 5caddcf2 board = app, mirror, /run), printer_sim.mjs --selftest.
+
 ## Printer digital twin + 3D Print Sim (v103)
 
 - **es6/printer-sim.js** (new, pure ES6, same file in browser and Node): `PrinterSim` is a Marlin-like receiver. Same protocol as `pi/printer_sim.py`: every line (also empty / comment) gets `ok`, FNV-1a 32 + byte count over all received bytes (`getState().fnv1a32`), "ok" held back while the planner (`bufferSize`, default 16) is full or during M109 / M190 / M400 / G28. Parses `N<n>` and `*<xor>` (Marlin `Error:…` / `Resend:` / `ok`), G0/G1 (X Y Z E F), G28, G90/G91 (XYZ), M82/M83 (E), G92, M104/M109/M140/M190, M105 (`ok T:21.9 /0.0 B:22.0 /0.0`), M106/M107, M110, M400; other commands just `ok`. Move time = 3D length / F (clamped 0.5–300 mm/s, no acceleration). Heaters from 22 °C: nozzle +3 / −1.5 °C/s, bed +1 / −0.5 °C/s, `instantTemp` for fast runs. API: `feedLine(line)` (false = receive queue of `rxLimit` lines full), `step(dtSim)`, `runUntilIdle()`, `getState()` (interpolated `pos {x,y,z,e}`, temps, `bufferUsed/Size`, `linesReceived/Completed`, `moveIndex`, `extrudedMm`, `simTime`, `blocked`), `reset()`, `onReply(text)`. `GcodePlayer(lines)`: host side with 4 lines in flight, `update(dt)`, `seekToMove(i)` / `seekFraction(f)` (replays from the start with instant temperatures, ~8 ms for 6000 moves).

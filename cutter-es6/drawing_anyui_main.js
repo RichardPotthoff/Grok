@@ -43,7 +43,9 @@ import {
   statusView,
   treeNodes,
   restartDone,
+  runLoopback,
 } from "./es6/device-client.js";
+import { PrinterSim } from "./es6/printer-sim.js";
 
 const fill = {
   display: "flex",
@@ -337,6 +339,27 @@ const logPanel = new VBox({
 });
 
 const printerView = new Html({ value: "" });
+// v104: Source selector + temperature / fan dashboard (static markup: rendered once, handlers delegated below)
+const SIM_KEY = "cutter.simSource";
+const simCtl = new Html({
+  value:
+    '<div class="psim">' +
+    '<div class="psim-row">' +
+    '<label title="Where the G-code goes and where the readings come from">Source <select class="psim-src">' +
+    '<option value="app">App Sim (offline)</option><option value="uart">ESP32 → UART</option><option value="loop">ESP32 → App Sim</option>' +
+    "</select></label>" +
+    '<label class="psim-mirror" title="ESP32 → UART: the board also copies every line it sends to the app, which replays them in the 3D view (sink both; UART2 keeps the flow control)"><input type="checkbox" class="psim-mir"> Mirror to 3D</label>' +
+    '<button type="button" class="psim-run" data-ps="run">▶ Run</button>' +
+    '<button type="button" data-ps="stop" title="Stop the app simulator (and, for ESP32 → App Sim, the board stream)">■</button>' +
+    '<select class="psim-speed" title="Simulation speed (App Sim, loopback, mirror)"><option value="1">1×</option><option value="5">5×</option><option value="20">20×</option><option value="100">100×</option><option value="0">max</option></select>' +
+    "</div>" +
+    '<div class="psim-row psim-temps">' +
+    '<span class="psim-read">T –/–°  B –/–°  fan –</span>' +
+    '<label title="Hotend target °C (M104; 0 = off)">T<input class="psim-t" type="number" min="0" max="300" step="5" value="200"></label><button type="button" data-ps="T">Set</button>' +
+    '<label title="Bed target °C (M140; 0 = off)">B<input class="psim-b" type="number" min="0" max="120" step="5" value="60"></label><button type="button" data-ps="B">Set</button>' +
+    '<label title="Fan % (M106; 0 = M107 off)">Fan<input class="psim-f" type="number" min="0" max="100" step="10" value="100"></label><button type="button" data-ps="F">Set</button>' +
+    "</div></div>",
+});
 const printerPanel = new VBox({
   gap: "0px",
   children: [
@@ -354,6 +377,7 @@ const printerPanel = new VBox({
         padding: "4px 6px",
       },
     }),
+    simCtl,
     printerView,
   ],
   layout: { ...fill, overflow: "auto" },
@@ -1429,7 +1453,9 @@ const RAIL_LABELS = ["Files", "Editor", "Preview", "3D", "Objects", "Log", "Prin
 const railLabel = (b) => b.getAttribute("aria-label") || b.textContent.trim();
 function decorateLayout() {
   const buttons = [...document.querySelectorAll("button.anyui-btn")];
-  const hides = buttons.filter((b) => /^(Hide|Show) (left|right)$/.test(railLabel(b) || ""));
+  // v104: \s, not a literal space: the ESP32 bundle's minifier (es6_iife_drawing_anyui.py) squeezed the space out of
+  // the regex, nothing matched and the /app/ build never got the v102 rail / panel classes
+  const hides = buttons.filter((b) => /^(Hide|Show)\s(left|right)$/.test(railLabel(b) || ""));
   for (const h of hides) {
     const col = h.closest(".anyui-box"); // .anyui-box of the rail icon column (buttons sit in widget wrappers)
     const side = /left$/.test(railLabel(h)) ? "left" : "right";
@@ -1676,7 +1702,7 @@ function openForm3d(current) {
 btn3dUpload.onClick(() => {
   const input = document.createElement("input");
   input.type = "file";
-  input.accept = ".gcode,.gco,.nc,text/plain";
+  // v104: no accept filter: iPadOS Files greys out .gcode (no registered type) and only offers text/plain (.txt)
   input.onchange = async () => {
     const file = input.files && input.files[0];
     if (!file) return;
@@ -1942,7 +1968,9 @@ function jobSettings() {
     return { temp: 200, bed: 60, filament: 1.75, nozzle: 0.4, mode: "paced", baud: 115200 };
   }
 }
-btnSendJob.onClick(async () => {
+btnSendJob.onClick(() => sendJob());
+/** Send job (also the Printer panel's ▶ Run for the ESP32 sources); v104: sink "app" / "both" start the loopback */
+async function sendJob() {
   if (!ensureAddress()) return;
   const { path, text } = currentScript();
   const bad = checkSyntax(text);
@@ -1954,7 +1982,9 @@ btnSendJob.onClick(async () => {
   const asked = await askPrint("Print on ");
   if (!asked) return;
   const { start, mode, baud, printer } = asked;
+  const sink = jobSink();
   const job = { name: path, script: text, printer, start, mode, baud };
+  if (sink !== "uart") job.sink = sink;
   repl.note("device: sending job " + path + " (" + text.length + " chars) …");
   publishLog();
   showPrinter();
@@ -1965,7 +1995,10 @@ btnSendJob.onClick(async () => {
       repl.note("device: " + formatJobError(r.error));
       publishLog();
       await waitRestart(r.bootId);
-    } else repl.note("device: job " + r.id + " compiled in " + r.ms + " ms (" + r.cursor + ")" + (r.started ? (r.started.error ? ", not started: " + r.started.error : ", printing " + job.mode) : ", loaded (GET /start to print)"));
+    } else {
+      repl.note("device: job " + r.id + " compiled in " + r.ms + " ms (" + r.cursor + ")" + (r.started ? (r.started.error ? ", not started: " + r.started.error : ", printing " + job.mode + (sink !== "uart" ? " → " + (sink === "app" ? "App Sim (loopback)" : "UART + mirror") : "")) : ", loaded (GET /start to print)"));
+      if (r.started && !r.started.error && sink !== "uart") startLoop(sink);
+    }
   } catch (err) {
     const body = err.body || {};
     for (const line of body.log || []) repl.note("  device: " + line);
@@ -1973,7 +2006,150 @@ btnSendJob.onClick(async () => {
   }
   publishLog();
   schedulePoll(0);
+}
+
+// ---- v104: Printer panel Source + dashboard -------------------------------------------------------------
+// Source "app": the 3D Print Sim (es6/preview3d.js view.printSim) plays the current mesh's G-code;
+// "uart": jobs go to the printer on UART2 (Mirror to 3D: sink "both", the app replays a copy);
+// "loop": jobs run on the ESP32 with sink "app", the app's PrinterSim is the printer (es6/device-client.js runLoopback).
+// The temperature / fan row reads and sets the active PrinterSim: the loopback / mirror one, else the Print Sim's,
+// else a small idle dashboard sim (heaters ramp in real time).
+let simSource = ["app", "uart", "loop"].includes(lsGet(SIM_KEY)) ? lsGet(SIM_KEY) : deviceBase ? "uart" : "app";
+let simMirror = false;
+let simSpeed = 20;
+let loop = null; // {lb, sim, sink}
+let dashSim = null;
+let dashT = 0;
+const jobSink = () => (simSource === "loop" ? "app" : simSource === "uart" && simMirror ? "both" : "uart");
+const printSim = () => (preview3d._view && preview3d._view.printSim) || null;
+function activeSim() {
+  if (loop) return loop.sim;
+  const ps = printSim();
+  const s = ps && ps.sim();
+  if (s) return s;
+  if (simSource === "uart") return null;
+  if (!dashSim) { dashSim = new PrinterSim({}); dashT = performance.now(); }
+  return dashSim;
+}
+function showView(v) {
+  if (!leftViews.has(v) && !rightViews.has(v)) rightViews.add(v);
+  if (leftViews.has(v)) leftOpen = true;
+  else rightOpen = true;
+  applyLayout();
+}
+function startLoop(sink) {
+  if (loop) loop.lb.stop();
+  const sim = new PrinterSim({ instantTemp: simSpeed === 0, rxLimit: sink === "both" ? 1e6 : 64 });
+  const label = sink === "app" ? "ESP32 → App Sim" : "Mirror";
+  showView("3d");
+  requestAnimationFrame(() => { const v = printSim(); if (v && loop && loop.sim === sim) v.follow(sim, label); }); // after the 3D view rendered
+  if (!preview3d._view || !preview3d._view.mesh) repl.note("tip: run the script in the app first, so the 3D view can show the print growing");
+  const me = {
+    sim,
+    sink,
+    lb: runLoopback({
+      device,
+      sim,
+      sink,
+      speed: () => simSpeed,
+      maxLines: sink === "both" ? 64 : 32,
+      onEnd: (info) => {
+        if (loop === me) loop = null;
+        const st = sim.getState();
+        const b = info.last && info.last.stats;
+        if (info.done) {
+          const match = b && b.fnv ? (b.fnv === st.fnv1a32 ? " (matches the board)" : " (board " + b.fnv + ")") : "";
+          repl.note(label + ": done, " + st.linesReceived + " lines, " + st.bytes + " B, fnv " + st.fnv1a32 + match + (info.last.dropped ? ", " + info.last.dropped + " lines not mirrored" : ""));
+        } else if (info.error) repl.note("err " + label + ": " + info.error.message);
+        else repl.note(label + ": stopped");
+        publishLog();
+      },
+    }),
+  };
+  loop = me;
+  repl.note(label + ": started (speed " + (simSpeed || "max") + ")");
+}
+async function simRun() {
+  if (simSource !== "app") return sendJob();
+  showView("3d");
+  await new Promise((r) => requestAnimationFrame(r)); // the 3D view renders
+  const ps = printSim();
+  if (!ps || !(await ps.play())) {
+    repl.note("App Sim: no G-code in the 3D view yet: run a print script, or 3D → upload a .gcode");
+    publishLog();
+  }
+}
+async function simStop() {
+  const ps = printSim();
+  if (ps) ps.pause();
+  if (loop) {
+    const was = loop;
+    loop.lb.stop();
+    loop = null;
+    if (was.sink === "app" && deviceBase) {
+      try { lastStatus = await device.stop(); repl.note("device: stopped"); } catch (err) { repl.note("err device " + err.message); }
+      publishLog();
+    }
+  }
+}
+function simSet(kind, el) {
+  const box = el.closest(".psim");
+  const sim = activeSim();
+  if (!sim || !box) { repl.note("temperatures: no simulated printer for ESP32 → UART (choose App Sim, ESP32 → App Sim or Mirror to 3D)"); publishLog(); return; }
+  const v = Number((box.querySelector(kind === "T" ? ".psim-t" : kind === "B" ? ".psim-b" : ".psim-f") || {}).value);
+  if (!Number.isFinite(v) || v < 0) return;
+  if (kind === "T") sim.setTarget("nozzle", v);
+  else if (kind === "B") sim.setTarget("bed", v);
+  else sim.setFan(Math.round((Math.min(100, v) * 255) / 100));
+  renderSim();
+}
+function renderSim() {
+  const now = performance.now();
+  if (dashSim && activeSim() === dashSim) dashSim.step(Math.min(1, (now - dashT) / 1000)); // real time
+  dashT = now;
+  const sim = activeSim();
+  const st = sim && sim.getState();
+  const r = (v) => Math.round(v);
+  let text;
+  if (!st) text = "ESP32 → UART: the board reports no temperatures";
+  else {
+    const what = loop ? (loop.sink === "app" ? "loopback" : "mirror") : sim === dashSim ? "idle" : st.idle ? "done" : "sim";
+    text = "T " + r(st.nozzle.temp) + "/" + r(st.nozzle.target) + "°  B " + r(st.bed.temp) + "/" + r(st.bed.target) + "°  fan " + st.fanPct + "%"
+      + (sim !== dashSim ? "  · line " + st.linesReceived.toLocaleString("en-US") : "") + "  · " + what + (st.blocked && st.blocked !== "buffer" ? " · wait " + st.blocked : "");
+  }
+  for (const box of document.querySelectorAll(".psim")) {
+    const read = box.querySelector(".psim-read");
+    if (read && read.textContent !== text) read.textContent = text;
+    const src = box.querySelector(".psim-src");
+    if (src && src.value !== simSource && document.activeElement !== src) src.value = simSource;
+    const sp = box.querySelector(".psim-speed");
+    if (sp && sp.value !== String(simSpeed) && document.activeElement !== sp) sp.value = String(simSpeed);
+    const mir = box.querySelector(".psim-mir");
+    if (mir) mir.checked = simMirror;
+    const ml = box.querySelector(".psim-mirror");
+    if (ml) ml.style.display = simSource === "uart" ? "" : "none";
+    const run = box.querySelector(".psim-run");
+    if (run) { run.textContent = simSource === "app" ? "▶ Run" : "▶ Send job"; run.title = simSource === "app" ? "Play the 3D view's G-code through the app's printer simulator" : "Send the current script to the ESP32 (" + (jobSink() === "uart" ? "UART2" : jobSink() === "app" ? "sink app: the app simulates the printer" : "sink both: UART2 + 3D mirror") + ")"; }
+    for (const b of box.querySelectorAll("[data-ps=T],[data-ps=B],[data-ps=F]")) b.disabled = !st;
+  }
+}
+document.addEventListener("click", (e) => {
+  const b = e.target && e.target.closest ? e.target.closest(".psim [data-ps]") : null;
+  if (!b) return;
+  const k = b.dataset.ps;
+  if (k === "run") simRun();
+  else if (k === "stop") simStop();
+  else simSet(k, b);
 });
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (!t || !t.closest || !t.closest(".psim")) return;
+  if (t.classList.contains("psim-src")) { simSource = t.value; lsSet(SIM_KEY, simSource); }
+  else if (t.classList.contains("psim-mir")) simMirror = t.checked;
+  else if (t.classList.contains("psim-speed")) simSpeed = Number(t.value) || 0;
+  renderSim();
+});
+setInterval(() => { if (printerVisible() && !document.hidden) renderSim(); }, 250);
 
 function showPrinter() {
   for (const v of ["printer", "log"]) {

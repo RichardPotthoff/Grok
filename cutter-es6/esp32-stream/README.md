@@ -1320,3 +1320,18 @@ The G-code itself uses LF line endings. A raw tio session on `/dev/gcode-uart` w
 tio -m INLCRNL /dev/gcode-uart -b 115200
 ```
 
+## v104: job sinks and POST /gcode/exchange (app loopback / 3D mirror)
+
+`POST /job` (and `GET /run?...&sink=`, `/start?...&sink=`) take `sink`:
+
+- `"uart"` (default): as before.
+- `"app"`: loopback. The stream writes into a 2 KB line queue instead of UART2; the app's PrinterSim fetches lines with
+  `POST /gcode/exchange` and returns its replies (`ok`, `ok T:...`) in the next request, so paced inflight backpressure works end to end
+  (default inflight 32 for this sink). No app polling for 60 s ends the stream as "stopped" (stuck watchdog).
+- `"both"`: mirror. UART2 keeps the ok flow control; every byte UART2 accepted is also copied into a drop-oldest 2 KB queue.
+
+`POST /gcode/exchange` body `{rx?: string[], maxLines?: 32}` (max 64) → `{ok, sink, state, done, lines, dropped?, stats: {lines, bytes, fnv, inflight}}`.
+`/status` shows `sink` and `appQueue`. Code: `es6-cb/app-sink.js` (manifest es6-cb list), app side `es6/device-client.js runLoopback`.
+
+Tests: `node host/test-loopback.js`, `MODDABLE=... node host/test-loopback-http.mjs` (host build, real HTTP server),
+`node host/test-printer-sim.js`. `printer_sim.mjs` no longer counts sim time while it waits for the first line.

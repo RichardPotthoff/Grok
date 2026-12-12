@@ -197,3 +197,13 @@ html, body, #app {
   box-sizing: border-box;
 }
 .view-panel .panel-label { opacity: 0.85; font-weight: 600; }
+
+/* v104: Printer panel Source + temperature / fan row (drawing_anyui_main.js simCtl) */
+.psim { padding: 4px 6px 2px; font-size: 12px; border-bottom: 1px solid #ddd6c8; }
+.psim-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-bottom: 3px; }
+.psim select, .psim input, .psim button { font-size: 12px; padding: 2px 4px; }
+.psim input[type="number"] { width: 3.6em; margin-left: 2px; }
+.psim input[type="checkbox"] { padding: 0; margin: 0 2px 0 0; vertical-align: -1px; }
+.psim label { white-space: nowrap; }
+.psim-read { flex: 1 1 100%; font-variant-numeric: tabular-nums; color: #3a352c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.psim button:disabled { opacity: 0.45; }

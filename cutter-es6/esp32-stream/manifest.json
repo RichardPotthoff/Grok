@@ -71,6 +71,7 @@
 			"../es6-cb/gcode-bytes",
 			"../es6-cb/gcode-ring",
 			"../es6-cb/uart-stream",
+			"../es6-cb/app-sink",
 			"../es6-cb/bench-cases"
 		]
 	},

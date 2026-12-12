@@ -19,7 +19,11 @@
  *   sim.getState();                       // position, temperatures, buffer, counters
  * onReply is called synchronously from feedLine() and step(), one call per reply line (no "\n").
  * It may call feedLine() again (a host that sends the next line when "ok" arrives).
- * Not modelled: acceleration / junction speed (a move runs at its F, clamped), fans, endstops.
+ * Not modelled: acceleration / junction speed (a move runs at its F, clamped), endstops.
+ * v104: simTime only advances while the printer works (a move / G28 in the planner, a line waiting,
+ * M109 / M190 / M400): an idle printer does not age (printer_sim.mjs --speed 1000 counted the wait for the
+ * first line). Heaters still ramp toward their targets while idle. M106 S<0..255> / M107: state.fan and
+ * state.fanPct. setTarget() / setFan(): dashboard controls that bypass the G-code stream (no ok, not hashed).
  *
  * GcodePlayer is the host side for offline playback of a line array (browser Print Sim, tests):
  * it sends lines like a host with a few lines in flight, and seeks instantly (seekToMove /
@@ -387,8 +391,13 @@ export class PrinterSim {
     one(this.bed, o.bedHeat, o.bedCool);
   }
 
+  /** v104: the printer has work (simTime runs): planner entries, a line waiting, or M109 / M190 / M400 / G28. */
+  _busy() {
+    return this.planner.length > 0 || this.pending.length > 0 || !!this._blocker;
+  }
+
   _advance(dt) {
-    this.simTime += dt;
+    if (this._busy()) this.simTime += dt;
     this._advTemps(dt);
     const head = this.planner[0];
     if (head) head.t += dt;
@@ -417,6 +426,23 @@ export class PrinterSim {
     return elapsed;
   }
 
+  // ---- dashboard (v104) --------------------------------------------------------------------
+
+  /** Set a heater target ("nozzle" | "bed", °C; 0 = off) like M104 / M140, outside the G-code stream. */
+  setTarget(heater, value) {
+    const h = heater === "bed" ? this.bed : this.nozzle;
+    const v = Number(value);
+    if (!Number.isFinite(v)) return;
+    this._target(h, v);
+    this._pump(); // a waiting M109 / M190 may be satisfied now
+  }
+
+  /** Fan 0..255 like M106 S / M107, outside the G-code stream. */
+  setFan(value) {
+    const v = Number(value);
+    if (Number.isFinite(v)) this.fan = Math.max(0, Math.min(255, Math.round(v)));
+  }
+
   // ---- state -------------------------------------------------------------------------------
 
   getState() {
@@ -441,6 +467,7 @@ export class PrinterSim {
       nozzle: { temp: this.nozzle.cur, target: this.nozzle.target },
       bed: { temp: this.bed.cur, target: this.bed.target },
       fan: this.fan,
+      fanPct: Math.round((this.fan * 100) / 255),
       feed: this.feed,
       bufferUsed: this._slots,
       bufferSize: this.opts.bufferSize,

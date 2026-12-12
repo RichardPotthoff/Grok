@@ -38,6 +38,7 @@ import { cutterCbState } from "es6-cb/cutter-cb";
 import { cutterCursor, cursorReset, cursorNext } from "es6-cb/cutter-cursor";
 import { gcodeRing, DONE } from "es6-cb/gcode-ring";
 import { uartStream, RUNNING } from "es6-cb/uart-stream";
+import { lineQueue, sinkOf, exchange } from "es6-cb/app-sink";
 import { openSerial } from "serial-io";
 import UartDiag from "uartdiag";
 import { makeDiag } from "diag-tests";
@@ -188,6 +189,9 @@ const results = {};
 // ---- streaming ----
 let port = null, stream = null, ring = null, lastLog = 0, startHeap = null, streamEnd = null, streamJob = null, lastStats = null;
 let portKey = "";
+// v104: where the stream's lines go (POST /job sink): "uart", "app" (loopback to the app's PrinterSim through
+// POST /gcode/exchange) or "both" (UART2 plus a drop-oldest copy for the app's 3D view); appQ: that line queue
+let sink = "uart", appQ = null, rxScratch = null;
 /** o: {baud, port, transmit, receive, driver, route, callbacks?, rxPollMs?}; reopened when anything changes */
 function openPortFor(o) {
   const key = JSON.stringify(o);
@@ -242,10 +246,14 @@ function uartOpts(baud, q) {
     uartclk: num(q.uartclk, cfg.uartClk), txoe: q.txoe !== undefined ? num(q.txoe, 1) : cfg.uartTxOe,
     rxfix: q.rxfix !== undefined ? num(q.rxfix, 1) : cfg.uartRxFix };
 }
-function startStream(mode, baud, inflight, q) {
+function startStream(mode, baud, inflight, q, sinkMode) {
   if (stream && stream.state === RUNNING) return { error: "running" };
   diag.stop();
-  openPortFor(uartOpts(baud, q));
+  sink = sinkOf(sinkMode);
+  if (sink === "app") closePort();
+  else openPortFor(uartOpts(baud, q));
+  appQ = sink === "uart" ? null : lineQueue(2048, sink === "both");   // ~64 duck lines
+  if (sink !== "uart" && !rxScratch) rxScratch = new Uint8Array(64);
   const L = ensureLoaded();
   L.jc.reset();
   ring = gcodeRing(L.printer, L.jc.cursor, { ring: cfg.ring, now: ms, next: L.jc.next });
@@ -257,8 +265,16 @@ function startStream(mode, baud, inflight, q) {
   resetGap();
   streamEnd = null;
   stopUartTest();
-  stream = uartStream(ring, { write: port.write, defer: (fn) => Timer.set(guard(fn), 0), later: (fn, ms) => Timer.set(guard(fn), ms), now: ms,
-      warn: (text) => log("WARN " + text), diag: () => port.rxState() },
+  const r0 = ring, q0 = appQ, pw = port && port.write;
+  const write = sink === "app" ? (pos, k) => q0.write(pos, k, r0.buf)
+    : sink === "both" ? (pos, k) => {
+      const r = pw(pos, k), n = r === true ? k : r > 0 ? (r > k ? k : r | 0) : 0;
+      if (n > 0) q0.write(pos, n, r0.buf);
+      return r;
+    }
+    : pw;
+  stream = uartStream(ring, { write, defer: (fn) => Timer.set(guard(fn), 0), later: (fn, ms) => Timer.set(guard(fn), ms), now: ms,
+      warn: (text) => log("WARN " + text), diag: () => (port ? port.rxState() : null) },
     { mode, inflight, sliceMs: cfg.sliceMs, hash: cfg.hash, ackTimeoutMs: num(q && q.ackTimeout, cfg.ackTimeoutMs), stuckMs: num(q && q.stuck, cfg.stuckMs),
       onDone: guard((s) => {
       // freeze the loop-gap and GC figures of the stream itself; what happens afterwards (HTTP, /status, GC) is counted separately
@@ -270,12 +286,17 @@ function startStream(mode, baud, inflight, q) {
       // v95: a job's stream is over (done / stopped): restart for a fresh heap (~90 KB) for the next job
       else if (cfg.jobFresh && streamJob && streamJob.source === "job") restartSoon(`stream ${s.state}: restart (fresh heap for the next job)`, 1500);
     }) });
+  if (sink === "app") {
+    stream.start();
+    log(`stream start: mode=${mode}${mode === "paced" ? " inflight=" + inflight : ""} ring=${cfg.ring} sink=app (POST /gcode/exchange)`);
+    return { ok: true, sink };
+  }
   port.attach(ring, stream);     // also throws away what the previous run left in the receive FIFO (pointer based)
   const fl = port.rxFlush, f0 = port.rxState(), cf = port.rxConf();
   log(`rx flush at start: ${fl ? `discarded ${fl.discarded} B in ${fl.reads} reads staleCnt ${fl.staleCnt} residual ${fl.residual}` : "n/a"}; fifo ${f0 ? `cnt ${f0.cnt} rd ${f0.rd} wr ${f0.wr}` : "n/a"}; conf ${JSON.stringify(cf)}; gate=${port.driver === "idf" ? "idf" : port.diag.rxFix ? "pointers" : "count (rxfix=0 diagnostic)"}`);
   stream.start();
-  log(`stream start: mode=${mode} baud=${baud}${mode === "paced" ? " inflight=" + inflight : ""} ring=${cfg.ring} slice=${cfg.sliceMs} ms uart${port.portNo} tx=GPIO${port.tx} rx=GPIO${port.rx} driver=${port.driver} route=${port.route} txoe=${port.diag.txoe}`);
-  return { ok: true };
+  log(`stream start: mode=${mode} baud=${baud}${mode === "paced" ? " inflight=" + inflight : ""} ring=${cfg.ring} slice=${cfg.sliceMs} ms uart${port.portNo} tx=GPIO${port.tx} rx=GPIO${port.rx} driver=${port.driver} route=${port.route} txoe=${port.diag.txoe}${sink === "both" ? " sink=both" : ""}`);
+  return { ok: true, sink };
 }
 /** v96: the console line when a stream ends: the /status and smoke-test fields only, built in pieces (little allocation) */
 function streamEndLine(state) {
@@ -293,7 +314,7 @@ function status() {
   const d = port ? port.diag : {};
   const h = sampleHeap();
   const ended = !!streamEnd && stream && stream.state !== RUNNING;     // v87: frozen when the stream ends
-  return { bootId, ...s, job: jobStatus(), memdiag: { ...MemDiag.info(), xs: MemDiag.xs(), stackFree: MemDiag.stack() }, baud: port ? port.baud : cfg.baud, maxLoopGapMs: ended ? streamEnd.maxLoopGapMs : beat.maxGap,
+  return { bootId, ...s, sink, appQueue: appQ ? { lines: appQ.lines, bytes: appQ.bytes, dropped: appQ.dropped } : undefined, job: jobStatus(), memdiag: { ...MemDiag.info(), xs: MemDiag.xs(), stackFree: MemDiag.stack() }, baud: port ? port.baud : cfg.baud, maxLoopGapMs: ended ? streamEnd.maxLoopGapMs : beat.maxGap,
     gcDuringStream: ended ? streamEnd.gcDuringStream : (startHeap ? gcState.total - startHeap.gcAcc : undefined),
     maxLoopGapSinceStreamEndMs: ended ? beat.maxGap : undefined, gcSinceStreamEnd: ended ? gcState.total - streamEnd.endGc : undefined,
     onWritable: s.onWritable, lastWritable: s.lastWritable,
@@ -489,7 +510,7 @@ function utf8Collector(limit) {
     },
   };
 }
-/** POST /job: {name?, script, printer?, start?: true, mode?: "paced"|"free", baud?, inflight?} */
+/** POST /job: {name?, script, printer?, start?: true, mode?: "paced"|"free", baud?, inflight?, sink?: "uart"|"app"|"both"} */
 async function postJob(body) {
   if (streamBusy()) throw httpError(409, streamBusy());
   if (compiling) throw httpError(409, "already compiling job " + JSON.stringify(compiling));
@@ -518,6 +539,7 @@ async function postJob(body) {
   if (stream) lastStats = stream.stats();
   closePort();
   stream = ring = null;
+  appQ = null; sink = "uart";
   Debug.gc();
   const before = { ...MemDiag.info(), xs: MemDiag.xs() };
   // v94: refuse (or restart for a fresh heap) before the parser runs out: XS aborts (reboots) if a parser chunk
@@ -560,7 +582,8 @@ async function postJob(body) {
   log(`job ${id} "${name}": compiled in ${r.ms} ms via ${r.via}, ${jc.kind} cursor, peak +${peakExtra} B`);
   let started;
   if (req.start !== false) {
-    started = startStream(req.mode === "free" ? "free" : "paced", num(req.baud, cfg.baud), num(req.inflight, cfg.inflight), {});
+    const sk = sinkOf(req.sink);   // v104; loopback default inflight 32: one exchange round trip carries up to 32 lines
+    started = startStream(req.mode === "free" ? "free" : "paced", num(req.baud, cfg.baud), num(req.inflight, sk === "app" ? 32 : cfg.inflight), {}, sk);
   }
   return { status: 200, body: { ...lastJob, log: r.log, started, status: status() } };
 }
@@ -723,7 +746,7 @@ function asyncJsonRoute(promise, headers) {
   };
 }
 const RUN_PRINTER = { temp: "temp", bed: "bed", filament: "filament", filamentDiameter: "filament", nozzle: "nozzle" };
-/** v96: GET /run?name=<saved script>[&temp=&bed=&filament=&nozzle=&mode=paced|free&baud=&inflight=&start=0]
+/** v96: GET /run?name=<saved script>[&temp=&bed=&filament=&nozzle=&mode=paced|free&baud=&inflight=&start=0&sink=uart|app|both]
  *  runs /scripts/<name>.js as the main job, as if its text had been POSTed to /job */
 function runRoute(request, hdrs) {
   if (request.method !== "GET") return jsonRoute(405, { ok: false, error: "GET /run?name=<saved script>" }, hdrs);
@@ -742,6 +765,7 @@ function runRoute(request, hdrs) {
   if (q.mode !== undefined) req.mode = q.mode;
   if (q.baud !== undefined) req.baud = q.baud;
   if (q.inflight !== undefined) req.inflight = q.inflight;
+  if (q.sink !== undefined) req.sink = q.sink;
   log(`run: ${req.name}.js (${text.length} B) as a job${req.start ? "" : ", compile only"}`);
   return asyncJsonRoute(postJob(req), hdrs);
 }
@@ -751,7 +775,7 @@ function apiRoute(request) {
   const hdrs = c || [];
   const m = request.method;
   const p = request.path;
-  const api = p === "/job" || p === "/run" || p === "/scripts" || p.startsWith("/scripts/") || p === "/status";
+  const api = p === "/job" || p === "/run" || p === "/scripts" || p.startsWith("/scripts/") || p === "/status" || p === "/gcode/exchange";
   if (m === "OPTIONS") {
     if (!api || !c) return textRoute(403, "text/plain", "origin not allowed (config corsOrigins)\n");
     return textRoute(204, "text/plain", "", [...c, ...PREFLIGHT]);
@@ -778,6 +802,21 @@ function apiRoute(request) {
   }
   if (p === "/scripts" || p.startsWith("/scripts/")) return scriptsRoute(request, hdrs);
   if (p === "/status" && m === "GET" && c) return jsonRoute(200, status(), hdrs);
+  if (p === "/gcode/exchange") {   // v104: {rx?: [replies], maxLines?: 32} -> {ok, sink, state, done, lines, dropped?, stats}
+    if (m !== "POST") return jsonRoute(405, { ok: false, error: "POST /gcode/exchange" }, hdrs);
+    return bodyRoute(request, {
+      maxBytes: 4096,
+      begin() {
+        const body = utf8Collector(4096);
+        return { chunk: body.chunk, end: () => {
+          let req = {};
+          const t = body.text();
+          if (t) { try { req = JSON.parse(t); } catch (e) { throw httpError(400, "body is not JSON"); } }
+          return { status: 200, body: exchange(req, { sink, stream, queue: appQ, scratch: rxScratch }) };
+        } };
+      },
+    }, hdrs);
+  }
   return undefined;
 }
 function startHttp() {
@@ -812,7 +851,7 @@ function handleRoute(request) {
   if (p === "/start") {
     const q = query(request.query);
     const mode = q.mode === "free" ? "free" : "paced";
-    const r = startStream(mode, num(q.baud, cfg.baud), num(q.n, cfg.inflight), q);
+    const r = startStream(mode, num(q.baud, cfg.baud), num(q.n, cfg.inflight), q, q.sink);
     return json({ ...r, ...status() });
   }
   if (p === "/reopen") {

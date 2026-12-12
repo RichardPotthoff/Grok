@@ -610,6 +610,10 @@ export function renderPreview3d({ model, el }) {
  * with the bar closed, or at 100% and stopped, the view is the plain full mesh as in v102.
  * G-code comes from mesh.getLines() (tubeMesh / gcodeToMesh) and is generated on the first Play
  * or scrub only; mesh.moveEndIdx[k] is the index count after the k-th G0/G1 (shifted by mesh.moveOffset).
+ * v104: "Fast heat" toggle (default on: heaters jump to their targets, Play starts at once; off = realistic
+ * M109 / M190 ramps); fan % in the readout; view.printSim = {play, pause, sim, state, follow, onState} for the
+ * Printer panel (App Sim source, temperature controls) and the ESP32 loopback / mirror (follow(sim): draw the
+ * mesh up to a live PrinterSim's moveIndex, without the local player).
  */
 function addPrintSim(el, view) {
   const css = (e, s) => { e.style.cssText = s; return e; };
@@ -628,11 +632,21 @@ function addPrintSim(el, view) {
   const speed = css(document.createElement("select"), btnCss + "padding:0 4px;");
   for (const v of [1, 5, 20, 100]) speed.append(new Option(v + "×", String(v), false, v === 20));
   speed.title = "Simulation speed";
+  let fastHeat = true; // v104
+  const heat = mkBtn("", "");
+  const showHeat = () => {
+    heat.textContent = fastHeat ? "🔥 Fast heat" : "🌡 Real heat";
+    heat.title = fastHeat
+      ? "Fast heat ON: heaters jump to their targets, so M109 / M190 do not wait. Tap for realistic heat-up times."
+      : "Real heat: M109 / M190 wait while the simulated heaters warm up (nozzle 3 °C/s, bed 1 °C/s). Tap for fast heat.";
+    heat.style.background = fastHeat ? "rgba(224,122,56,.35)" : "rgba(232,224,208,.12)";
+  };
+  showHeat();
   const scrub = document.createElement("input");
   scrub.type = "range"; scrub.min = "0"; scrub.max = "1000"; scrub.value = "0"; scrub.step = "1";
   scrub.title = "Timeline (0–100% of the moves)";
   css(scrub, "flex:1 1 120px;min-width:80px;accent-color:#e07a38;margin:0;");
-  row.append(close, play, reset, speed, scrub);
+  row.append(close, play, reset, speed, heat, scrub);
   const info = css(document.createElement("div"), "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;opacity:.92;");
   bar.append(row, info);
   box.append(toggle, bar);
@@ -641,6 +655,7 @@ function addPrintSim(el, view) {
   let open = false, active = false, playing = false, dragging = false;
   let player = null, loading = null, lastState = null, raf = 0, lastT = 0, seekTo = null;
   let meshRef = null;
+  let follow = null; // v104: a live PrinterSim (ESP32 loopback / mirror) drawn instead of the player
 
   const mm = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
     return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(r).padStart(2, "0"); };
@@ -650,18 +665,20 @@ function addPrintSim(el, view) {
     toggle.style.display = open ? "none" : "";
     bar.style.display = open ? "flex" : "none";
     const ok = canSim();
-    for (const e of [play, reset, speed, scrub]) { e.disabled = !ok; e.style.opacity = ok ? "1" : "0.45"; }
+    for (const e of [play, reset, speed, heat, scrub]) { const on = ok && !follow; e.disabled = !on; e.style.opacity = on ? "1" : "0.45"; }
     play.textContent = playing ? "⏸" : "▶";
     play.style.background = playing ? "#e07a38" : "rgba(232,224,208,.12)";
     const s = lastState;
-    if (!ok) info.textContent = view.mesh ? "No G-code for this mesh" : "No mesh yet";
+    if (follow) info.textContent = s ? follow.label + "  T: " + Math.round(s.nozzle.temp) + "/" + Math.round(s.nozzle.target) + "°  B: " + Math.round(s.bed.temp) + "/" + Math.round(s.bed.target)
+      + "°  fan " + s.fanPct + "%  buf " + s.bufferUsed + "/" + s.bufferSize + "  line " + s.linesReceived + "  " + mm(s.simTime) : follow.label;
+    else if (!ok) info.textContent = view.mesh ? "No G-code for this mesh" : "No mesh yet";
     else if (!s) info.textContent = loading ? "Generating G-code…" : "Press ▶ to simulate the print";
     else {
       const wait = s.blocked && s.blocked !== "buffer" ? " · wait " + s.blocked : "";
       info.textContent = "T: " + Math.round(s.nozzle.temp) + "/" + Math.round(s.nozzle.target) + "°  B: " + Math.round(s.bed.temp) + "/" + Math.round(s.bed.target)
-        + "°  buf " + s.bufferUsed + "/" + s.bufferSize + "  line " + s.linesCompleted + "/" + s.totalLines + "  " + mm(s.simTime) + wait;
+        + "°  fan " + s.fanPct + "%  buf " + s.bufferUsed + "/" + s.bufferSize + "  line " + s.linesCompleted + "/" + s.totalLines + "  " + mm(s.simTime) + wait;
     }
-    if (s && !dragging) scrub.value = String(Math.round(s.fraction * 1000));
+    if (s && !dragging && s.fraction != null) scrub.value = String(Math.round(s.fraction * 1000));
   };
 
   /** Mesh indices to draw after n completed G0/G1 moves. */
@@ -672,9 +689,10 @@ function addPrintSim(el, view) {
   };
   const apply = (s) => {
     lastState = s;
-    if (active) view.setSim({ count: countFor(s.moveIndex), nozzle: { x: s.pos.x, y: s.pos.y, z: s.pos.z } });
+    if (active && view.mesh && view.mesh.moveEndIdx) view.setSim({ count: countFor(s.moveIndex), nozzle: { x: s.pos.x, y: s.pos.y, z: s.pos.z } });
     else view.setSim(null);
     show();
+    if (api.onState) api.onState(s);
   };
   const ensure = async () => {
     if (player) return player;
@@ -685,7 +703,7 @@ function addPrintSim(el, view) {
     const lines = await loading;
     loading = null;
     if (view.mesh !== mesh) return null; // another mesh arrived meanwhile
-    player = new GcodePlayer(lines, {});
+    player = new GcodePlayer(lines, { instantTemp: fastHeat });
     return player;
   };
   const stop = () => { playing = false; if (raf) cancelAnimationFrame(raf); raf = 0; };
@@ -703,19 +721,69 @@ function addPrintSim(el, view) {
     raf = requestAnimationFrame(frame);
   };
 
+  heat.addEventListener("click", () => {
+    fastHeat = !fastHeat;
+    if (player) player.sim.opts.instantTemp = fastHeat;
+    showHeat();
+  });
   toggle.addEventListener("click", () => { open = true; show(); });
-  close.addEventListener("click", () => { open = false; stop(); active = false; view.setSim(null); show(); });
-  play.addEventListener("click", async () => {
-    if (playing) { stop(); show(); return; }
+  close.addEventListener("click", () => { open = false; stop(); unfollow(); active = false; view.setSim(null); show(); });
+  const doPlay = async () => {
+    unfollow();
     const p = await ensure();
-    if (!p) { show(); return; }
+    if (!p) { show(); return false; }
     if (p.done || p.getState().fraction >= 1) p.reset();
     active = true;
     playing = true;
     lastT = performance.now();
     apply(p.getState());
     raf = requestAnimationFrame(frame);
+    return true;
+  };
+  play.addEventListener("click", async () => {
+    if (playing) { stop(); show(); return; }
+    await doPlay();
   });
+  // v104: a live PrinterSim stepped elsewhere (es6/device-client.js loopback / mirror)
+  let followRaf = 0;
+  const followFrame = () => {
+    followRaf = 0;
+    if (!follow) return;
+    const s = follow.sim.getState();
+    const n = view.mesh && view.mesh.moveEndIdx ? view.mesh.moveEndIdx.length + (view.mesh.moveOffset || 0) : 0;
+    s.fraction = n ? Math.min(1, s.moveIndex / n) : null;
+    apply(s);
+    followRaf = requestAnimationFrame(followFrame);
+  };
+  function unfollow() {
+    if (!follow) return;
+    follow = null;
+    if (followRaf) cancelAnimationFrame(followRaf);
+    followRaf = 0;
+    active = false;
+    view.setSim(null);
+  }
+  const api = {
+    onState: null,
+    /** open the bar and play the mesh's G-code (App Sim source); false when there is nothing to play */
+    play: async () => { open = true; if (playing) return true; return doPlay(); },
+    pause: () => { stop(); show(); },
+    get playing() { return playing; },
+    /** the PrinterSim in use: the followed one, else the player's (null before the first Play / scrub) */
+    sim: () => (follow ? follow.sim : player ? player.sim : null),
+    state: () => lastState,
+    /** draw a live PrinterSim (null: back to the local player); label goes in front of the readout */
+    follow: (sim, label = "live") => {
+      if (!sim) { unfollow(); show(); return; }
+      stop();
+      follow = { sim, label };
+      open = true;
+      active = true;
+      if (!followRaf) followRaf = requestAnimationFrame(followFrame);
+      show();
+    },
+  };
+  view.printSim = api;
   reset.addEventListener("click", async () => {
     const p = await ensure();
     if (!p) return;
@@ -753,7 +821,7 @@ function addPrintSim(el, view) {
     if (view.mesh === meshRef) return;
     meshRef = view.mesh;
     stop();
-    active = false;
+    active = !!follow;
     player = null;
     loading = null;
     lastState = null;

@@ -22,8 +22,11 @@ function render({ model, el }) {
       btn.textContent = label || "Click";
     }
     btn.disabled = !!model.get("disabled");
+    // v104: replace only the anyui classes; classes the app added (rail-btn, rail-active, ...) stay
     const style = model.get("button_style") || "";
-    btn.className = style ? `anyui-btn anyui-btn-${style}` : "anyui-btn";
+    for (const c of [...btn.classList]) if (c === "anyui-btn" || c.startsWith("anyui-btn-")) btn.classList.remove(c);
+    btn.classList.add("anyui-btn");
+    if (style) btn.classList.add("anyui-btn-" + style);
   };
   apply();
 

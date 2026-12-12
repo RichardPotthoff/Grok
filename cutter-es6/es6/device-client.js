@@ -14,6 +14,9 @@
  *   treeNodes(list, state)       file-tree nodes for the read-only Device folder
  *   v94: restartDone(s, bootId)  after a 202 "restarting to compile on a fresh heap": the job result once the board
  *                                is back (null while it is not), {ok, text} for the log
+ *   v104: device.exchange({rx, maxLines})  POST /gcode/exchange (job sink "app" / "both")
+ *   v104: runLoopback({device, sim, sink, ...})  feeds the board's lines into a PrinterSim (es6/printer-sim.js),
+ *                                sends its ok replies back (sink "app"), steps it in (simulated) real time
  */
 export const DEVICE_KEY = "cutter.device";
 export const JOB_KEY = "cutter.jobSettings";
@@ -85,6 +88,8 @@ export function makeDevice({ fetch, base, timeoutMs = 6000, pageProtocol = "" })
     /** resolves with the job reply ({ok: true, ...}); a script error rejects with .body = {ok: false, error, log} */
     job: (job) => req("POST", "/job", { body: JSON.stringify(job), type: "application/json", timeout: 60000 }),
     stop: () => req("GET", "/stop"),
+    /** v104: {rx?: string[], maxLines?} -> {ok, sink, state, done, lines, dropped?, stats: {lines, bytes, fnv, inflight}} */
+    exchange: (body) => req("POST", "/gcode/exchange", { body: JSON.stringify(body || {}), type: "application/json", timeout: 8000 }),
   };
 }
 
@@ -188,4 +193,65 @@ export function treeNodes(list, state) {
   }
   if (!list.length) nodes.push({ id: "dev:!", parent: DEVICE_DIR, label: "(empty: Save to device)", kind: "leaf" });
   return nodes;
+}
+
+/**
+ * v104: the app end of an ESP32 job with sink "app" (loopback) or "both" (mirror). Polls POST /gcode/exchange,
+ * feeds the lines into sim (a PrinterSim), and, for "app", returns the sim's replies ("ok", "ok T:..") in the next
+ * request, so the board's paced inflight window waits for the simulated printer like for a real one.
+ * The sim is stepped by real time x speed() (speed 0 = as fast as the board sends: runUntilIdle each round).
+ *   const lb = runLoopback({ device, sim, sink: "app", speed: () => 20, onState(s, r), onEnd(info) });
+ *   lb.stop();   lb.done (a promise)
+ * Needs sim.onReply to be routed here: runLoopback sets it (a previous onReply is still called).
+ * now / sleep can be replaced (tests).
+ */
+export function runLoopback({ device, sim, sink = "app", speed = () => 1, maxLines = 32, intervalMs = 40,
+  now = () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)), onState = null, onEnd = null, onError = null }) {
+  const rx = [];
+  const backlog = []; // lines the sim's receive queue did not take yet
+  const prev = sim.onReply;
+  sim.onReply = (t) => { if (sink === "app") rx.push(t); if (prev) prev(t); };
+  let stopped = false, rounds = 0, errors = 0, last = null;
+  let t = now();
+  const step = () => {
+    const t1 = now();
+    const sp = Number(speed()) || 0;
+    if (sp > 0) sim.step(((t1 - t) / 1000) * sp);
+    else sim.runUntilIdle(3600);
+    t = t1;
+    while (backlog.length && sim.feedLine(backlog[0])) backlog.shift();
+  };
+  const loop = async () => {
+    for (;;) {
+      if (stopped) return { stopped: true, rounds, last };
+      step();
+      let r;
+      try {
+        r = await device.exchange({ rx: sink === "app" ? rx.splice(0) : [], maxLines });
+        errors = 0;
+      } catch (e) {
+        if (++errors >= 5) { if (onError) onError(e); return { error: e, rounds, last }; }
+        await sleep(500);
+        continue;
+      }
+      rounds++;
+      last = r;
+      for (const l of r.lines || []) {
+        if (backlog.length || !sim.feedLine(l)) backlog.push(l);
+      }
+      step();
+      if (onState) onState(sim.getState(), r);
+      const finished = r.done && !(r.lines && r.lines.length) && !backlog.length;
+      if (finished) {
+        // let the sim finish what it holds (real time x speed), then report
+        while (!stopped && !sim.isIdle()) { await sleep(intervalMs); step(); if (onState) onState(sim.getState(), r); }
+        return { done: true, rounds, last };
+      }
+      if (!(r.lines && r.lines.length) && !rx.length) await sleep(intervalMs * 2);
+      else if (Number(speed()) > 0) await sleep(intervalMs);
+    }
+  };
+  const done = loop().then((info) => { sim.onReply = prev; if (onEnd) onEnd(info); return info; });
+  return { stop() { stopped = true; }, done, get rounds() { return rounds; } };
 }

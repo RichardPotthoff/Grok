@@ -1,0 +1,106 @@
+/**
+ * v104: the app ends of a stream (esp32-stream POST /gcode/exchange). No dependencies, no allocation per byte.
+ *
+ *   sink "uart"  UART2 only (as before).
+ *   sink "app"   loopback: uart-stream writes into a lineQueue instead of UART2 (io.write = q.write); the app's
+ *                PrinterSim gets the lines from POST /gcode/exchange and sends its "ok" replies back in the next
+ *                request (feedRx -> stream.readable), so paced mode's inflight backpressure works end to end.
+ *   sink "both"  live mirror: UART2 keeps the ok flow control; every byte UART2 accepted is also copied into a
+ *                lineQueue with drop = true (full: the oldest whole line goes, q.dropped counts them).
+ *
+ *   const q = lineQueue(2048);           bytes; whole lines only leave it
+ *   q.write(pos, k, src)                 copy src[pos..pos+k) (the gcodeRing buffer); returns the bytes taken
+ *                                        (0 = full, uart-stream retries on its 8 ms kick); drop: never refuses
+ *   q.popLines(max)                      up to max complete lines (strings without "\n")
+ *   feedRx(stream, rx, scratch)          rx: array of reply lines ("ok", "ok T:..."); each goes to stream.readable
+ *   exchange({rx, maxLines}, ctx)        the POST /gcode/exchange reply object (see esp32-stream/README.md v104)
+ */
+export const SINKS = ["uart", "app", "both"];
+export const sinkOf = (v) => (v === "app" || v === "both" ? v : "uart");
+
+export function lineQueue(capacity, drop) {
+  const cap = capacity | 0;
+  const q = new Uint8Array(cap);
+  let rd = 0, n = 0, lines = 0, dropped = 0;
+  function dropLine() {
+    while (n > 0) {
+      const b = q[rd];
+      rd = rd + 1 === cap ? 0 : rd + 1;
+      n--;
+      if (b === 10) { lines--; break; }
+    }
+    dropped++;
+  }
+  return {
+    write(pos, k, src) {
+      if (drop) { while (n > 0 && cap - n < k) dropLine(); }
+      let m = cap - n;
+      if (m > k) m = k;
+      let w = rd + n; if (w >= cap) w -= cap;
+      for (let i = 0; i < m; i++) {
+        const b = src[pos + i];
+        q[w] = b;
+        if (b === 10) lines++;
+        w = w + 1 === cap ? 0 : w + 1;
+      }
+      n += m;
+      return m;
+    },
+    popLines(max) {
+      const out = [];
+      while (lines > 0 && out.length < max) {
+        let s = "";
+        for (;;) {
+          const b = q[rd];
+          rd = rd + 1 === cap ? 0 : rd + 1;
+          n--;
+          if (b === 10) break;
+          if (b !== 13) s += String.fromCharCode(b);
+        }
+        lines--;
+        out.push(s);
+      }
+      return out;
+    },
+    clear() { rd = n = lines = 0; },
+    get bytes() { return n; },
+    get lines() { return lines; },
+    get dropped() { return dropped; },
+  };
+}
+
+/** each reply line (+ "\n") into stream.readable, through a small scratch buffer (ASCII; longer lines are cut) */
+export function feedRx(stream, rx, scratch) {
+  if (!stream || !rx || !rx.length) return 0;
+  const buf = scratch || new Uint8Array(64);
+  const L = buf.length - 1;
+  let n = 0;
+  for (let j = 0; j < rx.length; j++) {
+    const t = String(rx[j]);
+    const k = t.length < L ? t.length : L;
+    for (let i = 0; i < k; i++) buf[i] = t.charCodeAt(i) & 255;
+    buf[k] = 10;
+    stream.readable(buf, k + 1);
+    n++;
+  }
+  return n;
+}
+
+/**
+ * ctx: {sink, stream, queue, scratch}. sink "app": rx goes to the stream first (acks free inflight slots, the
+ * stream refills the queue at once), then up to maxLines lines are taken. "both": rx is ignored (UART2 acks).
+ */
+export function exchange(req, ctx) {
+  const sink = ctx.sink || "uart";
+  const stream = ctx.stream, q = ctx.queue;
+  let max = req && req.maxLines > 0 ? req.maxLines | 0 : 32;
+  if (max > 64) max = 64;
+  if (sink === "app" && req && Array.isArray(req.rx)) feedRx(stream, req.rx, ctx.scratch);
+  const lines = q ? q.popLines(max) : [];
+  const s = stream ? stream.stats() : { state: "idle", lines: 0, bytes: 0, acks: 0 };
+  const running = s.state === "running";
+  const out = { ok: true, sink, state: s.state, done: !running && (!q || q.lines === 0), lines,
+    stats: { lines: s.lines, bytes: s.bytes, fnv: s.fnv, inflight: (s.lines || 0) - (s.acks || 0) } };
+  if (q && q.dropped) out.dropped = q.dropped;
+  return out;
+}
