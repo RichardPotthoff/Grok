@@ -259,6 +259,7 @@ export function tubeMesh(block, printer = {}) {
   const pose = [0, 0, 0];
   const state = { s: 0, e: 0, z: 0, wq: null, fw: 0 };
   const rings = [];
+  const moveRings = []; // v103: rings.length after each sample = after each G1 of gcodeLines
   // A strand ends at a travel, and where the flow stays at zero (a wipe):
   // the next ring then starts a new strand, so no ribbon joins the jogs.
   let brk = true;
@@ -269,11 +270,13 @@ export function tubeMesh(block, printer = {}) {
       if (pt.travel) {
         brk = true;
         lastZero = false;
+        moveRings.push(rings.length);
         continue;
       }
       const zero = pt.hl <= 1e-9;
       if (zero && lastZero) {
         brk = true;
+        moveRings.push(rings.length);
         continue;
       }
       const ring = ringAt(pose, pt.z, (pt.width || 0.4) / 2, pt.hl);
@@ -281,9 +284,26 @@ export function tubeMesh(block, printer = {}) {
       brk = false;
       lastZero = zero;
       rings.push(ring);
+      moveRings.push(rings.length);
     }
   }
-  return loft(rings);
+  const mesh = loft(rings, moveRings);
+  mesh.moveOffset = startMoveCount(p);
+  hideMethod(mesh, "getLines", () => [...gcodeLines(block, printer)]);
+  return mesh;
+}
+
+/** v103: G0/G1 lines in the start text, which come before the first sample (offset of mesh.moveEndIdx). */
+export function startMoveCount(printer = {}) {
+  const p = printerDefaults(printer);
+  let n = 0;
+  for (const l of startText(p).split("\n")) if (/^\s*G0?[01](?![0-9])/i.test(l)) n++;
+  return n;
+}
+
+// Non-enumerable, so a mesh that is copied or serialized loses it silently instead of failing.
+function hideMethod(obj, name, fn) {
+  Object.defineProperty(obj, name, { value: fn, enumerable: false, configurable: true, writable: true });
 }
 
 function ringAt(pose, z, w, hl) {
@@ -305,9 +325,25 @@ function ringAt(pose, z, w, hl) {
   ];
 }
 
-function loft(rings) {
+/**
+ * v103: moveRings[k] = ring count after the k-th G0/G1; the mesh gets moveEndIdx[k] = number of
+ * indices to draw (gl.drawElements count) to show the print up to the end of that move.
+ * Faces of ring i (i >= 1) are 24 indices unless it starts a strand, and are in ring order, so
+ * every prefix of the index array is a partial print.
+ */
+function loft(rings, moveRings) {
+  const withMoves = (mesh) => {
+    if (!moveRings) return mesh;
+    const nR = rings.length;
+    const at = new Uint32Array(nR + 1);
+    for (let n = 2; n <= nR; n++) at[n] = at[n - 1] + (rings[n - 1].brk ? 0 : 24);
+    const out = new Uint32Array(moveRings.length);
+    for (let k = 0; k < out.length; k++) out[k] = at[Math.min(moveRings[k], nR)];
+    mesh.moveEndIdx = out;
+    return mesh;
+  };
   if (rings.length < 2) {
-    return { vertices: new Float32Array(0), indices: new Uint32Array(0) };
+    return withMoves({ vertices: new Float32Array(0), indices: new Uint32Array(0) });
   }
   const nRings = rings.length;
   const nPer = 4;
@@ -392,10 +428,10 @@ function loft(rings) {
     verts[v + 5] = nrm[p + 2];
   }
 
-  return {
+  return withMoves({
     vertices: verts,
     indices: new Uint32Array(idx),
-  };
+  });
 }
 
 /**
@@ -417,6 +453,7 @@ export async function gcodeToMesh(source, printer = {}) {
   let heading = 0;
   let wasExtruding = false;
   const rings = [];
+  const moveRings = []; // v103, see loft()
 
   const parseWords = (line) => {
     const out = {};
@@ -466,11 +503,22 @@ export async function gcodeToMesh(source, printer = {}) {
     } else {
       wasExtruding = false;
     }
+    moveRings.push(rings.length);
 
     x = nx; y = ny; z = nz; e = ne;
   }
 
-  return loft(rings);
+  const mesh = loft(rings, moveRings);
+  mesh.moveOffset = 0;
+  // Lines can be read again from a string or a File/Blob, not from a one-shot async iterable.
+  if (typeof source === "string" || (source && typeof source.stream === "function")) {
+    hideMethod(mesh, "getLines", async () => {
+      const out = [];
+      for await (const l of linesOf(source)) out.push(String(l));
+      return out;
+    });
+  }
+  return mesh;
 }
 
 /** Async iterable of lines from a string, File/Blob, or existing async iterable. */

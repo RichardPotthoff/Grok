@@ -521,6 +521,13 @@ Flash v81, then on the Pi: `python3 pi/printer_sim.py --expect 2f230e05` on `/de
 page set `driver=idf` and **start paced**. Progress should show `acks` rising with `lines`, and the
 simulator should finish with checksum `2f230e05`.
 
+## v103: printer digital twin, 3D Print Sim (app + Pi tool, firmware unchanged)
+
+* `es6/printer-sim.js`: Marlin-like printer model (planner buffer, ok pacing, M104/M109/M140/M190/M105/M400, G28, G90/G91, M82/M83, G92, N/checksum, FNV-1a 32 of all bytes like printer_sim.py). One file for the app and the Pi.
+* `pi/printer_sim.mjs`: Node version of printer_sim.py, no npm packages: `node pi/printer_sim.mjs --port /dev/gcode-uart --baud 115200 --expect 2f230e05` (`--speed` is now a time factor; moves run at the F of the file; `--stdio` and `--selftest` for tests without a port). Run it from the repo checkout: it imports `../../es6/printer-sim.js`.
+* App: 3D view has a **Print Sim** bar (play / pause / restart, 1–100×, timeline, temperatures, buffer, line count, nozzle cone). Details in Progress.md.
+* Service worker `sw.js`: `cutter-offline-v103-20261212` (`.css` network-first; `printer-sim.js` cached).
+
 ## v102: Z clip RGBA + Δz with presets; rail and stacked-view polish (app only)
 
 * 3D settings: Z clip checkbox, top/bottom inside color + alpha, Δz, presets See through / Solid / Depth / Hot filament. Translucent insides use a two-pass draw. Old clipMode sessions migrate.

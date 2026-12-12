@@ -8,6 +8,7 @@
  */
 
 import * as M4 from "./m4.js";
+import { GcodePlayer } from "./printer-sim.js";
 
 const DEG = Math.PI / 180;
 // v102: Z clip on/off; inside (cut) faces fade from top RGBA at the clip plane to bottom RGBA Δz below.
@@ -170,6 +171,9 @@ export class PathView {
     this.clipDz = CLIP_DEFAULTS.dz;
     this.zMin = 0;
     this.zMax = 0;
+    this.span = 10;
+    this.drawCount = null; // v103 Print Sim: indices to draw (null = the whole mesh)
+    this.nozzle = null;    // v103 Print Sim: { x, y, z } of the nozzle cone, null = none
     this._dragging = false;
     this._prev = [0, 0];
     this._pinch = 0;
@@ -182,7 +186,9 @@ export class PathView {
   }
 
   setMesh(mesh) {
+    const same = !!mesh && mesh === this.mesh;
     this.mesh = mesh && mesh.indices && mesh.indices.length ? mesh : null;
+    if (!same) { this.drawCount = null; this.nozzle = null; }
     if (!this.mesh) { this.zMin = 0; this.zMax = 0; }
     if (!this.gl) return;
     const gl = this.gl;
@@ -195,6 +201,14 @@ export class PathView {
     }
     if (this.clipOn && this.mesh && (this.clipZ == null || this.clipZ > this.zMax)) this.clipZ = this.zMax;
     this._clipChanged();
+    if (this.onMesh) this.onMesh();
+  }
+
+  /** v103 Print Sim: s = { count, nozzle: {x, y, z} } or null (back to the whole mesh, no nozzle). */
+  setSim(s) {
+    this.drawCount = s && s.count != null ? s.count : null;
+    this.nozzle = s && s.nozzle ? s.nozzle : null;
+    this.draw();
   }
 
   /** v102: c = { on, z, top: [r,g,b,a], bot: [r,g,b,a], dz }; undefined fields stay as they are. */
@@ -243,6 +257,7 @@ export class PathView {
     this.zMin = minZ;
     this.zMax = maxZ;
     const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 10);
+    this.span = span;
     this.camera.dist = span * 2.4;
   }
 
@@ -253,6 +268,7 @@ export class PathView {
     this._progs.line = this._makeProg(VS_LINE, FS_LINE);
     this.vbo = gl.createBuffer();
     this.ibo = gl.createBuffer();
+    this.nozVbo = gl.createBuffer();
     this._plate = buildPlate();
     this.plateVbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.plateVbo);
@@ -373,15 +389,16 @@ export class PathView {
       }
 
       const n = this.mesh.indices.length;
+      const nDraw = this.drawCount == null ? n : Math.max(0, Math.min(n, this.drawCount)); // v103
       const type = n > 65535 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
       let draw;
       if (type === gl.UNSIGNED_INT && !gl.getExtension("OES_element_index_uint")) {
-        draw = () => gl.drawElements(gl.TRIANGLES, Math.min(n, 65535), gl.UNSIGNED_SHORT, 0);
+        draw = () => gl.drawElements(gl.TRIANGLES, Math.min(nDraw, 65535), gl.UNSIGNED_SHORT, 0);
       } else {
         if (type === gl.UNSIGNED_SHORT && this.mesh.indices instanceof Uint32Array) {
           gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(this.mesh.indices), gl.STATIC_DRAW);
         }
-        draw = () => gl.drawElements(gl.TRIANGLES, n, type, 0);
+        draw = () => gl.drawElements(gl.TRIANGLES, nDraw, type, 0);
       }
       // v102: inside-face alpha. Both ~0: see through (back faces culled). Both ~1: opaque, one draw.
       // Otherwise translucent inside: pass 1 opaque front faces, pass 2 blended back faces (no depth writes).
@@ -405,6 +422,9 @@ export class PathView {
         draw();
       }
     }
+
+    // v103: nozzle cone of the Print Sim (opaque, depth tested, not cut by the Z clip)
+    if (this.nozzle) this._drawNozzle(mvp);
 
     // Build plate (lines). Same alpha from above and below. Depth test
     // keeps the mesh in front when looking down; depth writes are off so
@@ -435,9 +455,66 @@ export class PathView {
     }
   }
 
+  _drawNozzle(mvp) {
+    const gl = this.gl;
+    const h = Math.max(3, Math.min(14, this.span * 0.08));
+    const verts = nozzleVerts(this.nozzle.x, this.nozzle.y, this.nozzle.z, h, h * 0.38);
+    const prog = this._progs.line;
+    gl.useProgram(prog);
+    const pos = gl.getAttribLocation(prog, "a_position");
+    const col = gl.getAttribLocation(prog, "a_color");
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.nozVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(pos);
+    gl.vertexAttribPointer(pos, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(col);
+    gl.vertexAttribPointer(col, 3, gl.FLOAT, false, 24, 12);
+    gl.uniformMatrix4fv(gl.getUniformLocation(prog, "u_matrix"), false, new Float32Array(mvp));
+    gl.uniform1f(gl.getUniformLocation(prog, "u_alpha"), 1);
+    gl.disable(gl.CULL_FACE);
+    gl.drawArrays(gl.TRIANGLES, 0, verts.length / 6);
+  }
+
   destroy() {
     this._ro?.disconnect();
+    this.onMesh = null;
   }
+}
+
+/**
+ * v103: brass nozzle cone, tip at (x, y, z) pointing down, base h above it, plus a short collar.
+ * Returns xyz + rgb per vertex (the "line" program) with the light baked into the colors.
+ */
+export function nozzleVerts(x, y, z, h, r, seg = 14) {
+  const out = [];
+  const L = [0.3, 0.4, 0.8];
+  const ll = Math.hypot(...L);
+  const shade = (nx, ny, nz, base) => {
+    const d = Math.max(0, (nx * L[0] + ny * L[1] + nz * L[2]) / ll);
+    const k = 0.45 + 0.55 * d;
+    return [base[0] * k, base[1] * k, base[2] * k];
+  };
+  const brass = [0.92, 0.72, 0.28];
+  const tri = (a, b, c, n, base) => {
+    const col = shade(n[0], n[1], n[2], base);
+    for (const p of [a, b, c]) out.push(p[0], p[1], p[2], col[0], col[1], col[2]);
+  };
+  const cone = h * 0.6; // conical part; above it a cylinder collar
+  const tip = [x, y, z];
+  const ring = (zz, rr, i) => [x + rr * Math.cos((i / seg) * 2 * Math.PI), y + rr * Math.sin((i / seg) * 2 * Math.PI), zz];
+  const slope = r / cone;
+  for (let i = 0; i < seg; i++) {
+    const a = ring(z + cone, r, i), b = ring(z + cone, r, i + 1);
+    const am = ((i + 0.5) / seg) * 2 * Math.PI;
+    const n = [Math.cos(am), Math.sin(am), slope]; // outward and a bit down
+    tri(tip, b, a, n, brass);
+    const a2 = ring(z + h, r, i), b2 = ring(z + h, r, i + 1);
+    const nc = [Math.cos(am), Math.sin(am), 0];
+    tri(a, b, a2, nc, [0.78, 0.60, 0.22]);
+    tri(b, b2, a2, nc, [0.78, 0.60, 0.22]);
+    tri([x, y, z + h], a2, b2, [0, 0, 1], [0.78, 0.60, 0.22]);
+  }
+  return new Float32Array(out);
 }
 
 function compile(gl, type, src) {
@@ -523,7 +600,168 @@ export function renderPreview3d({ model, el }) {
   syncClip();
   for (const k of ["clipOn", "clipTop", "clipBot", "clipDz"]) model.on("change:" + k, syncClip);
   addClipSlider(el, view);
+  addPrintSim(el, view);
   requestAnimationFrame(() => view.draw());
+}
+
+/**
+ * v103 Print Sim: plays the G-code of the mesh through the printer digital twin (es6/printer-sim.js)
+ * and shows the print growing, with a nozzle cone and the printer state. Collapsed by default;
+ * with the bar closed, or at 100% and stopped, the view is the plain full mesh as in v102.
+ * G-code comes from mesh.getLines() (tubeMesh / gcodeToMesh) and is generated on the first Play
+ * or scrub only; mesh.moveEndIdx[k] is the index count after the k-th G0/G1 (shifted by mesh.moveOffset).
+ */
+function addPrintSim(el, view) {
+  const css = (e, s) => { e.style.cssText = s; return e; };
+  const box = css(document.createElement("div"), "position:absolute;left:8px;right:60px;bottom:8px;z-index:2;display:flex;"
+    + "flex-direction:column;align-items:flex-start;gap:4px;font:12px system-ui,sans-serif;color:#e8e0d0;touch-action:manipulation;user-select:none;-webkit-user-select:none;");
+  const btnCss = "font:inherit;color:#e8e0d0;background:rgba(232,224,208,.12);border:1px solid rgba(232,224,208,.28);border-radius:6px;"
+    + "min-width:32px;height:28px;padding:0 8px;cursor:pointer;";
+  const mkBtn = (txt, title) => { const b = css(document.createElement("button"), btnCss); b.type = "button"; b.textContent = txt; b.title = title; return b; };
+  const toggle = mkBtn("▶ Print Sim", "Print simulator: play the G-code through the printer model");
+  const bar = css(document.createElement("div"), "display:none;flex-direction:column;gap:4px;max-width:100%;box-sizing:border-box;padding:6px 8px;"
+    + "background:rgba(30,28,25,.86);border:1px solid rgba(232,224,208,.25);border-radius:8px;");
+  const row = css(document.createElement("div"), "display:flex;align-items:center;gap:6px;");
+  const close = mkBtn("✕", "Close the simulator (full mesh again)");
+  const play = mkBtn("▶", "Play / pause");
+  const reset = mkBtn("⏮", "Back to the start");
+  const speed = css(document.createElement("select"), btnCss + "padding:0 4px;");
+  for (const v of [1, 5, 20, 100]) speed.append(new Option(v + "×", String(v), false, v === 20));
+  speed.title = "Simulation speed";
+  const scrub = document.createElement("input");
+  scrub.type = "range"; scrub.min = "0"; scrub.max = "1000"; scrub.value = "0"; scrub.step = "1";
+  scrub.title = "Timeline (0–100% of the moves)";
+  css(scrub, "flex:1 1 120px;min-width:80px;accent-color:#e07a38;margin:0;");
+  row.append(close, play, reset, speed, scrub);
+  const info = css(document.createElement("div"), "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;opacity:.92;");
+  bar.append(row, info);
+  box.append(toggle, bar);
+  el.append(box);
+
+  let open = false, active = false, playing = false, dragging = false;
+  let player = null, loading = null, lastState = null, raf = 0, lastT = 0, seekTo = null;
+  let meshRef = null;
+
+  const mm = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(r).padStart(2, "0"); };
+  const canSim = () => !!(view.mesh && typeof view.mesh.getLines === "function" && view.mesh.moveEndIdx);
+
+  const show = () => {
+    toggle.style.display = open ? "none" : "";
+    bar.style.display = open ? "flex" : "none";
+    const ok = canSim();
+    for (const e of [play, reset, speed, scrub]) { e.disabled = !ok; e.style.opacity = ok ? "1" : "0.45"; }
+    play.textContent = playing ? "⏸" : "▶";
+    play.style.background = playing ? "#e07a38" : "rgba(232,224,208,.12)";
+    const s = lastState;
+    if (!ok) info.textContent = view.mesh ? "No G-code for this mesh" : "No mesh yet";
+    else if (!s) info.textContent = loading ? "Generating G-code…" : "Press ▶ to simulate the print";
+    else {
+      const wait = s.blocked && s.blocked !== "buffer" ? " · wait " + s.blocked : "";
+      info.textContent = "T: " + Math.round(s.nozzle.temp) + "/" + Math.round(s.nozzle.target) + "°  B: " + Math.round(s.bed.temp) + "/" + Math.round(s.bed.target)
+        + "°  buf " + s.bufferUsed + "/" + s.bufferSize + "  line " + s.linesCompleted + "/" + s.totalLines + "  " + mm(s.simTime) + wait;
+    }
+    if (s && !dragging) scrub.value = String(Math.round(s.fraction * 1000));
+  };
+
+  /** Mesh indices to draw after n completed G0/G1 moves. */
+  const countFor = (n) => {
+    const t = view.mesh.moveEndIdx;
+    const k = Math.min(n - (view.mesh.moveOffset || 0), t.length);
+    return k <= 0 ? 0 : t[k - 1];
+  };
+  const apply = (s) => {
+    lastState = s;
+    if (active) view.setSim({ count: countFor(s.moveIndex), nozzle: { x: s.pos.x, y: s.pos.y, z: s.pos.z } });
+    else view.setSim(null);
+    show();
+  };
+  const ensure = async () => {
+    if (player) return player;
+    if (!canSim()) return null;
+    const mesh = view.mesh;
+    loading = (async () => { await new Promise((r) => setTimeout(r, 0)); return mesh.getLines(); })(); // lets "Generating" paint
+    show();
+    const lines = await loading;
+    loading = null;
+    if (view.mesh !== mesh) return null; // another mesh arrived meanwhile
+    player = new GcodePlayer(lines, {});
+    return player;
+  };
+  const stop = () => { playing = false; if (raf) cancelAnimationFrame(raf); raf = 0; };
+  const finish = (s) => { stop(); active = false; apply(s); };
+  const frame = (t) => {
+    raf = 0;
+    if (!playing || !player) return;
+    const dt = Math.min(0.1, Math.max(0, (t - lastT) / 1000));
+    lastT = t;
+    if (!dragging) {
+      const s = player.update(dt * Number(speed.value));
+      if (s.done) return finish(s);
+      apply(s);
+    }
+    raf = requestAnimationFrame(frame);
+  };
+
+  toggle.addEventListener("click", () => { open = true; show(); });
+  close.addEventListener("click", () => { open = false; stop(); active = false; view.setSim(null); show(); });
+  play.addEventListener("click", async () => {
+    if (playing) { stop(); show(); return; }
+    const p = await ensure();
+    if (!p) { show(); return; }
+    if (p.done || p.getState().fraction >= 1) p.reset();
+    active = true;
+    playing = true;
+    lastT = performance.now();
+    apply(p.getState());
+    raf = requestAnimationFrame(frame);
+  });
+  reset.addEventListener("click", async () => {
+    const p = await ensure();
+    if (!p) return;
+    stop();
+    p.reset();
+    active = true;
+    apply(p.getState());
+  });
+  const doSeek = async () => {
+    const f = seekTo;
+    seekTo = null;
+    const p = await ensure();
+    if (!p || f == null) return;
+    const s = p.seekFraction(f);
+    active = s.fraction < 1;
+    apply(s);
+  };
+  scrub.addEventListener("input", () => {
+    const first = seekTo === null;
+    seekTo = Number(scrub.value) / 1000;
+    if (first) requestAnimationFrame(doSeek); // at most one seek per frame while dragging
+  });
+  scrub.addEventListener("pointerdown", () => { dragging = true; });
+  const undrag = () => { dragging = false; if (playing && !raf) { lastT = performance.now(); raf = requestAnimationFrame(frame); } };
+  scrub.addEventListener("pointerup", undrag);
+  scrub.addEventListener("pointercancel", undrag);
+  scrub.addEventListener("change", undrag);
+
+  const stopEv = (e) => e.stopPropagation();
+  for (const t of ["pointerdown", "pointermove", "pointerup", "touchstart", "touchmove", "touchend", "wheel", "mousedown", "mousemove"]) {
+    box.addEventListener(t, stopEv, { passive: true });
+  }
+
+  view.onMesh = () => {
+    if (view.mesh === meshRef) return;
+    meshRef = view.mesh;
+    stop();
+    active = false;
+    player = null;
+    loading = null;
+    lastState = null;
+    seekTo = null;
+    show();
+  };
+  meshRef = view.mesh;
+  show();
 }
 
 /**
