@@ -24,6 +24,7 @@ import {
   loadSession,
   newScript,
   saveSession,
+  isPrintable,
 } from "./es6/drawing-repl.js";
 import { LogWidget, ObjectsWidget, ScriptWidget, StageWidget, Preview3dWidget } from "./es6/drawing-ui-cls.js";
 import { RAIL } from "./es6/rail-icons.js";
@@ -46,6 +47,7 @@ import {
   runLoopback,
 } from "./es6/device-client.js";
 import { PrinterSim } from "./es6/printer-sim.js";
+import { printerDefaults, gcodeToMesh } from "./es6/gcode.js";
 
 const fill = {
   display: "flex",
@@ -78,6 +80,7 @@ const hiddenScripts = new Set();
 
 // Opened built-in example (not stored). null when a user script is active.
 let examplePath = null;
+const printable = new Set(); // v105: paths of printable scripts (cutter.printableScripts)
 let exampleDirty = false;
 let exampleOriginal = ""; // the text it was opened with (built-in example or the device copy)
 
@@ -175,10 +178,18 @@ const btnClearCanvas = new Button({ description: "Clear" });
 const btnRename = new Button({ description: "Rename" });
 const btnEmptyTrash = new Button({ description: "Empty trash" });
 const btnSaveCopy = new Button({ description: "Save copy" });
-const btnDone = new Button({ description: "Done" });
-const btnHideOutput = new Button({ description: "Output" });
+// v105: Done and Output on/off are gone (Editor and Files are separate views; Output hid a script's 2D drawing).
+// Printable scripts (return {print3D}) get three icon buttons in the Editor bar.
+const svgI = (d) => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + d + "</svg>";
+const ED_ICON = {
+  send: svgI('<path d="M3 11l18-8-8 18-2-8z"/><path d="M11 13l10-10"/>'),
+  download: svgI('<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/>'),
+  simulate: svgI('<path d="M4 20h16"/><path d="M6 16h12"/><path d="M9 4l7 5-7 5z"/>'),
+};
+const btnEdSend = new Button({ description: "Send job (print on the ESP32)", icon: ED_ICON.send });
+const btnEdDownload = new Button({ description: "Download G-code", icon: ED_ICON.download });
+const btnEdSimulate = new Button({ description: "Simulate G-code (3D Print Sim)", icon: ED_ICON.simulate });
 const btnToDevice = new Button({ description: "To device" });
-const btnSendJob = new Button({ description: "Send job" });
 const btnDevAddr = new Button({ description: "Address" });
 const btnDevStop = new Button({ description: "Stop" });
 const btnDevScripts = new Button({ description: "Refresh" });
@@ -349,6 +360,7 @@ const simCtl = new Html({
     '<option value="app">App Sim (offline)</option><option value="uart">ESP32 → UART</option><option value="loop">ESP32 → App Sim</option>' +
     "</select></label>" +
     '<label class="psim-mirror" title="ESP32 → UART: the board also copies every line it sends to the app, which replays them in the 3D view (sink both; UART2 keeps the flow control)"><input type="checkbox" class="psim-mir"> Mirror to 3D</label>' +
+    '<select class="psim-job" title="Printable script for ▶ Run / Send job (scripts that return {print3D})"></select>' +
     '<button type="button" class="psim-run" data-ps="run">▶ Run</button>' +
     '<button type="button" data-ps="stop" title="Stop the app simulator (and, for ESP32 → App Sim, the board stream)">■</button>' +
     '<select class="psim-speed" title="Simulation speed (App Sim, loopback, mirror)"><option value="1">1×</option><option value="5">5×</option><option value="20">20×</option><option value="100">100×</option><option value="0">max</option></select>' +
@@ -415,7 +427,7 @@ const filesView = new VBox({
 const editorHead = new HBox({
   wrap: true,
   gap: "4px",
-  children: [btnDone, btnRun, btnHideOutput, btnCopy, scriptNameLabel],
+  children: [btnRun, btnCopy, scriptNameLabel],
   layout: {
     display: "flex",
     flexWrap: "wrap",
@@ -656,14 +668,6 @@ function renameFolder(dir) {
   publishLog();
 }
 
-function updateHideOutputButton() {
-  const id = examplePath ? exampleScriptId(examplePath) : scripts[active]?.id;
-  const hidden = id && hiddenScripts.has(id);
-  btnHideOutput.set("description", hidden ? "Output off" : "Output on");
-  btnHideOutput.set("button_style", hidden ? "" : "primary");
-  btnHideOutput.save_changes();
-}
-
 function clearExampleState() {
   examplePath = null;
   exampleDirty = false;
@@ -812,7 +816,6 @@ function openExample(path, text = EXAMPLES[path]) {
   scriptNameLabel.set("value", `<span class="panel-label">${path} (${isDevicePath(path) ? "on the device" : "example"})</span>`);
   scriptNameLabel.save_changes();
   updateEditorHead();
-  updateHideOutputButton();
   revealEditor();
   applyLayout();
   refreshFilesList();
@@ -821,9 +824,10 @@ function openExample(path, text = EXAMPLES[path]) {
 }
 
 function updateEditorHead() {
-  const kids = [btnDone, btnRun, btnHideOutput, btnCopy];
+  const kids = [btnRun, btnCopy];
   if (examplePath) kids.push(btnSaveCopy);
-  kids.push(btnToDevice, btnSendJob);
+  kids.push(btnToDevice);
+  if (printable.has(currentPath())) kids.push(btnEdSend, btnEdDownload, btnEdSimulate); // v105
   if (isDevicePath(examplePath)) kids.push(btnDevDelete);
   kids.push(scriptNameLabel);
   editorHead.set("children", kids);
@@ -840,7 +844,6 @@ function showEditor(idx) {
   scriptNameLabel.set("value", `<span class="panel-label">${scriptName(idx)}</span>`);
   scriptNameLabel.save_changes();
   updateEditorHead();
-  updateHideOutputButton();
 }
 
 async function openEditor(idx) {
@@ -889,7 +892,7 @@ function openSide(side) {
   }
   setOpen(side, true);
 }
-/** v101: Done — close the editor view; if that empties its side, show Files there instead. */
+/** v101: close the editor view; if that empties its side, show Files there instead (v105: no Done button; unused) */
 async function showFiles() {
   if (!(await confirmLeaveExample())) return;
   for (const side of ["left", "right"]) {
@@ -1287,7 +1290,6 @@ btnClearCanvas.onClick(() => {
   publishLog();
   if (stage.fit) stage.fit();
 });
-btnDone.onClick(() => showFiles());
 btnRename.onClick(() => {
   if (examplePath) {
     repl.note("Examples is read-only — use Save copy");
@@ -1431,17 +1433,6 @@ fileTree.on("msg:custom", (msg) => {
     fileTree.set("open", [...open]);
     fileTree.save_changes();
   }
-});
-btnHideOutput.onClick(() => {
-  const id = examplePath ? exampleScriptId(examplePath) : scripts[active]?.id;
-  if (!id) return;
-  if (hiddenScripts.has(id)) hiddenScripts.delete(id);
-  else hiddenScripts.add(id);
-  updateHideOutputButton();
-  publishStrokes();
-  const label = examplePath || scriptName(active);
-  repl.note(hiddenScripts.has(id) ? "output hidden for " + label : "output shown for " + label);
-  publishLog();
 });
 
 // v102: visual polish (classes styled in drawing_anyui.css).
@@ -1927,6 +1918,101 @@ function currentScript() {
   if (examplePath) return { path: examplePath, text: exampleEditor.get("value") || "" };
   return { path: scriptName(active), text: editorText(active) };
 }
+// ---- v105: Printable registry (scripts whose result has print3D), Download / Simulate G-code -------------------
+const PRINTABLE_KEY = "cutter.printableScripts";
+const PRINT_PICK_KEY = "cutter.printPick";
+const PRINTABLE_RE = /\bprint3D\s*[:(]/;
+function currentPath() {
+  return examplePath || (scripts[active] ? scriptName(active) : "");
+}
+function pathExists(path) {
+  return EXAMPLES[path] != null || isDevicePath(path) || scripts.some((s, i) => scriptName(i) === path);
+}
+function savePrintable() {
+  lsSet(PRINTABLE_KEY, JSON.stringify([...printable]));
+}
+function loadPrintable() {
+  let list = [];
+  try { list = JSON.parse(lsGet(PRINTABLE_KEY) || "[]"); } catch { list = []; }
+  for (const p of Array.isArray(list) ? list : []) if (typeof p === "string" && pathExists(p)) printable.add(p);
+  for (const [p, text] of Object.entries(EXAMPLES)) if (PRINTABLE_RE.test(text)) printable.add(p); // built-in printable examples
+  savePrintable();
+}
+function notePrintable(path, result) {
+  if (!path) return;
+  const was = printable.has(path);
+  if (isPrintable(result)) printable.add(path);
+  else printable.delete(path);
+  if (was === printable.has(path)) return;
+  savePrintable();
+  if (path === currentPath()) updateEditorHead();
+}
+/** text of a script by path: the Editor's live text if it is open there, else the stored / built-in / device copy */
+async function scriptText(path) {
+  if (!path || path === currentPath()) return currentScript();
+  persist();
+  const idx = scripts.findIndex((s, i) => scriptName(i) === path);
+  if (idx >= 0) return { path, text: editorText(idx) };
+  if (EXAMPLES[path] != null) return { path, text: EXAMPLES[path] };
+  if (isDevicePath(path)) return { path, text: String(await device.read(path.slice(DEVICE_DIR.length + 1))) };
+  throw new Error("no script " + path);
+}
+/** run a script in the app (as Run does) and return its result object (null: error / not a script result) */
+async function scriptResult({ path, text }) {
+  const idx = scripts.findIndex((s, i) => scriptName(i) === path);
+  const id = idx >= 0 && path !== examplePath ? scripts[idx].id : exampleScriptId(path);
+  repl.result = null;
+  try {
+    await repl.run(text, { scriptId: id, scriptName: path, quiet: false });
+  } catch {
+    /* logged by the REPL */
+  }
+  publishObjects();
+  publishStrokes();
+  return repl.result;
+}
+/** the G-code source of a printable script: {name, block, p} or null (noted in the log) */
+async function scriptGcode(script) {
+  const r = await scriptResult(script);
+  if (!isPrintable(r)) {
+    repl.note("err " + script.path + ": not printable (return {print3D: (p) => block, …})");
+    publishLog();
+    return null;
+  }
+  const p = printerDefaults(r.printer || {});
+  const block = await r.print3D(p);
+  return { name: (r.name || String(script.path).split("/").pop() || "part") + ".gcode", block, p };
+}
+async function downloadScriptGcode() {
+  const g = await scriptGcode(currentScript());
+  if (!g) return;
+  try {
+    repl.note("gcode " + (await repl.api().downloadGcode(g.name, g.block, g.p)));
+  } catch (err) {
+    repl.note("err gcode " + (err && err.message ? err.message : String(err)));
+  }
+  publishLog();
+}
+/** Simulate G-code: the script's real G-code → gcodeToMesh → 3D view → Print Sim plays it (no download / upload) */
+async function simulateScript(script = null) {
+  const g = await scriptGcode(script || currentScript());
+  if (!g) return false;
+  const lines = [...repl.api().gcode(g.block, g.p)];
+  const mesh = await gcodeToMesh(lines.join("\n"), g.p);
+  preview3d.setMesh(mesh);
+  showView("3d");
+  await new Promise((res) => requestAnimationFrame(res));
+  const ps = printSim();
+  const ok = !!(ps && (await ps.play()));
+  repl.note("simulate " + g.name + ": " + lines.length + " lines" + (ok ? "" : " (no 3D view)"));
+  publishLog();
+  return ok;
+}
+async function printPick() {
+  const path = lsGet(PRINT_PICK_KEY) || "";
+  return path && printable.has(path) ? scriptText(path) : null;
+}
+
 function ensureAddress() {
   if (deviceBase) return true;
   const next = prompt("Printer (esp32-stream) address, e.g. 10.0.0.39");
@@ -1968,11 +2054,14 @@ function jobSettings() {
     return { temp: 200, bed: 60, filament: 1.75, nozzle: 0.4, mode: "paced", baud: 115200 };
   }
 }
-btnSendJob.onClick(() => sendJob());
-/** Send job (also the Printer panel's ▶ Run for the ESP32 sources); v104: sink "app" / "both" start the loopback */
-async function sendJob() {
+btnEdSend.onClick(() => sendJob());
+btnEdDownload.onClick(() => downloadScriptGcode());
+btnEdSimulate.onClick(() => simulateScript());
+/** Send job (also the Printer panel's ▶ Run for the ESP32 sources); v104: sink "app" / "both" start the loopback;
+ * v105: script = {path, text} (the Printer panel's printable pick), default the Editor's script (live text) */
+async function sendJob(script = null) {
   if (!ensureAddress()) return;
-  const { path, text } = currentScript();
+  const { path, text } = script || currentScript();
   const bad = checkSyntax(text);
   if (bad) {
     noteSyntax(bad);
@@ -2039,7 +2128,7 @@ function showView(v) {
 }
 function startLoop(sink) {
   if (loop) loop.lb.stop();
-  const sim = new PrinterSim({ instantTemp: simSpeed === 0, rxLimit: sink === "both" ? 1e6 : 64 });
+  const sim = new PrinterSim({ instantTemp: simSpeed === 0, preheatFirst: true, rxLimit: sink === "both" ? 1e6 : 64 }); // v105 preheatFirst
   const label = sink === "app" ? "ESP32 → App Sim" : "Mirror";
   showView("3d");
   requestAnimationFrame(() => { const v = printSim(); if (v && loop && loop.sim === sim) v.follow(sim, label); }); // after the 3D view rendered
@@ -2047,6 +2136,7 @@ function startLoop(sink) {
   const me = {
     sim,
     sink,
+    label,
     lb: runLoopback({
       device,
       sim,
@@ -2070,7 +2160,10 @@ function startLoop(sink) {
   repl.note(label + ": started (speed " + (simSpeed || "max") + ")");
 }
 async function simRun() {
-  if (simSource !== "app") return sendJob();
+  let pick = null;
+  try { pick = await printPick(); } catch (err) { repl.note("err " + err.message); publishLog(); return; }
+  if (simSource !== "app") return sendJob(pick);
+  if (pick) return simulateScript(pick); // v105: the picked printable script
   showView("3d");
   await new Promise((r) => requestAnimationFrame(r)); // the 3D view renders
   const ps = printSim();
@@ -2131,7 +2224,19 @@ function renderSim() {
     const run = box.querySelector(".psim-run");
     if (run) { run.textContent = simSource === "app" ? "▶ Run" : "▶ Send job"; run.title = simSource === "app" ? "Play the 3D view's G-code through the app's printer simulator" : "Send the current script to the ESP32 (" + (jobSink() === "uart" ? "UART2" : jobSink() === "app" ? "sink app: the app simulates the printer" : "sink both: UART2 + 3D mirror") + ")"; }
     for (const b of box.querySelectorAll("[data-ps=T],[data-ps=B],[data-ps=F]")) b.disabled = !st;
+    const job = box.querySelector(".psim-job");
+    if (job && document.activeElement !== job) {
+      const key = simSource + "|" + [...printable].join("|");
+      if (job.dataset.key !== key) {
+        job.dataset.key = key;
+        job.replaceChildren(new Option(simSource === "app" ? "3D view" : "Editor script", ""), ...[...printable].sort().map((p) => new Option(p, p)));
+      }
+      const pick = lsGet(PRINT_PICK_KEY) || "";
+      job.value = printable.has(pick) ? pick : "";
+    }
   }
+  // v105: a re-rendered 3D view follows the live loopback / mirror sim again
+  if (loop) { const v = printSim(); if (v && v.sim() !== loop.sim) v.follow(loop.sim, loop.label); }
 }
 document.addEventListener("click", (e) => {
   const b = e.target && e.target.closest ? e.target.closest(".psim [data-ps]") : null;
@@ -2147,6 +2252,7 @@ document.addEventListener("change", (e) => {
   if (t.classList.contains("psim-src")) { simSource = t.value; lsSet(SIM_KEY, simSource); }
   else if (t.classList.contains("psim-mir")) simMirror = t.checked;
   else if (t.classList.contains("psim-speed")) simSpeed = Number(t.value) || 0;
+  else if (t.classList.contains("psim-job")) lsSet(PRINT_PICK_KEY, t.value);
   renderSim();
 });
 setInterval(() => { if (printerVisible() && !document.hidden) renderSim(); }, 250);
@@ -2221,6 +2327,8 @@ async function importFromDevice(key) {
 }
 
 async function boot() {
+  loadPrintable(); // v105
+  repl.onResult = (name, result) => notePrintable(name, result);
   await root.create_view({ el: mount });
   refreshFilesList();
   applyLayout();
@@ -2230,6 +2338,7 @@ async function boot() {
     editors,
     runScript,
     applyLayout,
+    preview3d, // v105: the 3D widget (its _view: PathView + printSim), for tests and the console
     show3d(mesh) {
       preview3d.setMesh(mesh);
     },

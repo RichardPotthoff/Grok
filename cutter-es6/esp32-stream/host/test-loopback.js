@@ -143,5 +143,27 @@ for (const [label, interval, rate] of [["fast poll", 1, 60], ["slow poll", 60, 3
   if (label === "slow poll") ok(dropped > 0, "slow poll drops old lines instead of stalling UART2 (" + dropped + ")");
   console.log("ok   sink both (" + label + "): UART " + end.lines + " lines in " + (end.elapsedMs / 1000).toFixed(1) + " s; mirror " + got.length + " lines, dropped " + dropped + ", " + info.rounds + " exchanges");
 }
+
+// v105: a failed /gcode/exchange keeps the ok replies; the retry sends them (v104 lost them: board "stuck" after 60 s)
+{
+  const sim = new PrinterSim({ bufferSize: 4, instantTemp: true });
+  const calls = [];
+  let n = 0;
+  const device = {
+    async exchange(req) {
+      calls.push(req.rx.slice());
+      n++;
+      if (n === 1) return { ok: true, lines: ["G1 X1 F600", "G1 X2", "G1 X3"], done: false, stats: {} };
+      if (n === 2) throw new Error("network hiccup");
+      return { ok: true, lines: [], done: true, stats: {} };
+    },
+  };
+  const lb = runLoopback({ device, sim, sink: "app", speed: () => 0, intervalMs: 1, sleep: () => Promise.resolve() });
+  const info = await lb.done;
+  ok(info.done, "retry: the loopback finishes after one failed exchange");
+  ok(calls[1].length === 3 && calls[1].every((t) => t === "ok"), "retry: the failed request carried the 3 oks");
+  ok(calls[2].length === 3 && calls[2].every((t) => t === "ok"), "retry: the next request sends the same 3 oks again (" + JSON.stringify(calls[2]) + ")");
+  ok(calls.length === 3, "retry: nothing sent twice after success");
+}
 console.log("all " + pass + " loopback checks passed");
 process.exit(0);

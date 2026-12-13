@@ -1335,3 +1335,14 @@ tio -m INLCRNL /dev/gcode-uart -b 115200
 
 Tests: `node host/test-loopback.js`, `MODDABLE=... node host/test-loopback-http.mjs` (host build, real HTTP server),
 `node host/test-printer-sim.js`. `printer_sim.mjs` no longer counts sim time while it waits for the first line.
+
+## v105: print3D, preheated simulator, loopback retry
+
+* **Script result key renamed `print` → `print3D`** (no fallback): the job runner calls only `print3D(p)` and reports `via: "print3D"`;
+  a script without it (and without stream / downloadGcode / show3D) is "printed nothing". Reflash so the board matches the app.
+* **App loopback retry:** `es6/device-client.js runLoopback` removes the sim's ok replies from its queue only after `POST /gcode/exchange`
+  answered; a failed request sends them again on the retry (v104 lost them and the board's stuck watchdog stopped the job after 60 s).
+* **PrinterSim `preheatFirst`** (the app's loopback / mirror sim and the 3D Print Sim): the first non-zero nozzle and bed setpoints
+  are reached at once; later changes ramp at 3 / 1.5 °C/s (nozzle) and 1 / 0.5 °C/s (bed).
+* Tests: `node host/test-printer-sim.js` (preheatFirst), `node host/test-loopback.js` (retry keeps the oks), `node host/test-job.js`,
+  `MODDABLE=... node host/test-loopback-http.mjs` (duck job via print3D, fnv 5caddcf2).

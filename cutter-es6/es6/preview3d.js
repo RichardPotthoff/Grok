@@ -575,6 +575,11 @@ export function renderPreview3d({ model, el }) {
   canvas.style.height = "100%";
   canvas.style.display = "block";
   el.append(canvas);
+  // v105: a re-render (the layout changed: anyui boxes re-create their children) hands the Print Sim over
+  // to the new view: the player, a followed live sim, Play state and the drawn progress survive.
+  const old = model._view;
+  const keep = old && old.printSim && old.printSim.detach ? old.printSim.detach() : null;
+  if (old && old.destroy) old.destroy();
   const view = new PathView(canvas);
   model._view = view;
   const mesh = model.get("mesh");
@@ -600,7 +605,7 @@ export function renderPreview3d({ model, el }) {
   syncClip();
   for (const k of ["clipOn", "clipTop", "clipBot", "clipDz"]) model.on("change:" + k, syncClip);
   addClipSlider(el, view);
-  addPrintSim(el, view);
+  addPrintSim(el, view, keep);
   requestAnimationFrame(() => view.draw());
 }
 
@@ -610,12 +615,12 @@ export function renderPreview3d({ model, el }) {
  * with the bar closed, or at 100% and stopped, the view is the plain full mesh as in v102.
  * G-code comes from mesh.getLines() (tubeMesh / gcodeToMesh) and is generated on the first Play
  * or scrub only; mesh.moveEndIdx[k] is the index count after the k-th G0/G1 (shifted by mesh.moveOffset).
- * v104: "Fast heat" toggle (default on: heaters jump to their targets, Play starts at once; off = realistic
- * M109 / M190 ramps); fan % in the readout; view.printSim = {play, pause, sim, state, follow, onState} for the
+ * v104: fan % in the readout; v105: "Preheated" / "Cold start" toggle (default Preheated: PrinterSim
+ * preheatFirst, the first setpoints are reached at once so Play starts printing, later changes ramp in real time); view.printSim = {play, pause, sim, state, follow, onState} for the
  * Printer panel (App Sim source, temperature controls) and the ESP32 loopback / mirror (follow(sim): draw the
  * mesh up to a live PrinterSim's moveIndex, without the local player).
  */
-function addPrintSim(el, view) {
+function addPrintSim(el, view, keep = null) {
   const css = (e, s) => { e.style.cssText = s; return e; };
   const box = css(document.createElement("div"), "position:absolute;left:8px;right:60px;bottom:8px;z-index:2;display:flex;"
     + "flex-direction:column;align-items:flex-start;gap:4px;font:12px system-ui,sans-serif;color:#e8e0d0;touch-action:manipulation;user-select:none;-webkit-user-select:none;");
@@ -632,14 +637,14 @@ function addPrintSim(el, view) {
   const speed = css(document.createElement("select"), btnCss + "padding:0 4px;");
   for (const v of [1, 5, 20, 100]) speed.append(new Option(v + "×", String(v), false, v === 20));
   speed.title = "Simulation speed";
-  let fastHeat = true; // v104
+  let preheated = keep ? keep.preheated : true; // v105
   const heat = mkBtn("", "");
   const showHeat = () => {
-    heat.textContent = fastHeat ? "🔥 Fast heat" : "🌡 Real heat";
-    heat.title = fastHeat
-      ? "Fast heat ON: heaters jump to their targets, so M109 / M190 do not wait. Tap for realistic heat-up times."
-      : "Real heat: M109 / M190 wait while the simulated heaters warm up (nozzle 3 °C/s, bed 1 °C/s). Tap for fast heat.";
-    heat.style.background = fastHeat ? "rgba(224,122,56,.35)" : "rgba(232,224,208,.12)";
+    heat.textContent = preheated ? "🔥 Preheated" : "🌡 Cold start";
+    heat.title = preheated
+      ? "Preheated: the heaters start at the job's first setpoints, so the print starts at once; later changes and cooldown ramp in real time. Tap to start cold (22 °C)."
+      : "Cold start: M109 / M190 wait while the heaters warm up from 22 °C (nozzle 3 °C/s, bed 1 °C/s). Tap for preheated.";
+    heat.style.background = preheated ? "rgba(224,122,56,.35)" : "rgba(232,224,208,.12)";
   };
   showHeat();
   const scrub = document.createElement("input");
@@ -703,7 +708,7 @@ function addPrintSim(el, view) {
     const lines = await loading;
     loading = null;
     if (view.mesh !== mesh) return null; // another mesh arrived meanwhile
-    player = new GcodePlayer(lines, { instantTemp: fastHeat });
+    player = new GcodePlayer(lines, { instantTemp: false, preheatFirst: preheated });
     return player;
   };
   const stop = () => { playing = false; if (raf) cancelAnimationFrame(raf); raf = 0; };
@@ -722,9 +727,14 @@ function addPrintSim(el, view) {
   };
 
   heat.addEventListener("click", () => {
-    fastHeat = !fastHeat;
-    if (player) player.sim.opts.instantTemp = fastHeat;
+    preheated = !preheated;
     showHeat();
+    if (!player) return;
+    player.sim.opts.preheatFirst = preheated; // from the start again, so the choice applies
+    stop();
+    player.reset();
+    active = true;
+    apply(player.getState());
   });
   toggle.addEventListener("click", () => { open = true; show(); });
   close.addEventListener("click", () => { open = false; stop(); unfollow(); active = false; view.setSim(null); show(); });
@@ -783,6 +793,16 @@ function addPrintSim(el, view) {
       show();
     },
   };
+  /** v105: hand over to the next view of this widget (re-render): stop this one's frame loops, return the state */
+  api.detach = () => {
+    const was = { open, playing, active, player, follow, lastState, meshRef, preheated, speed: speed.value };
+    stop();
+    if (followRaf) cancelAnimationFrame(followRaf);
+    followRaf = 0;
+    follow = null;
+    view.onMesh = null;
+    return was;
+  };
   view.printSim = api;
   reset.addEventListener("click", async () => {
     const p = await ensure();
@@ -829,6 +849,23 @@ function addPrintSim(el, view) {
     show();
   };
   meshRef = view.mesh;
+  if (keep) {
+    // v105: continue where the previous view of this widget was (see renderPreview3d)
+    open = keep.open;
+    speed.value = keep.speed;
+    showHeat();
+    if (keep.meshRef === view.mesh) { player = keep.player; lastState = keep.lastState; active = keep.active; }
+    if (keep.follow) {
+      follow = keep.follow;
+      active = true;
+      followRaf = requestAnimationFrame(followFrame);
+    } else if (keep.playing && player) {
+      playing = true;
+      lastT = performance.now();
+      raf = requestAnimationFrame(frame);
+    }
+    if (lastState && !follow) apply(lastState);
+  }
   show();
 }
 

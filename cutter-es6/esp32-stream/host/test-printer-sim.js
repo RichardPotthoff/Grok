@@ -2,7 +2,7 @@
 // v104 unit tests of es6/printer-sim.js: simTime stops while idle, M106 / M107 fan, dashboard setTarget / setFan.
 //   node host/test-printer-sim.js
 import assert from "node:assert/strict";
-import { PrinterSim } from "../../es6/printer-sim.js";
+import { PrinterSim, GcodePlayer, preheatFromLines } from "../../es6/printer-sim.js";
 
 let n = 0;
 const ok = (c, m) => { assert.ok(c, m); n++; };
@@ -62,4 +62,35 @@ const mk = (o = {}) => { const out = []; return { sim: new PrinterSim({ ...o, on
   const it = new PrinterSim({ instantTemp: true });
   it.setTarget("bed", 60); ok(it.getState().bed.temp === 60, "instantTemp: the dashboard target is reached at once");
 }
-console.log("printer-sim v104: all " + n + " checks passed");
+// v105 preheatFirst: the first non-zero setpoints are reached at once, later changes ramp at the real rates
+{
+  const { sim, out } = mk({ preheatFirst: true });
+  sim.feedLine("M140 S0"); sim.feedLine("M140 S60"); sim.feedLine("M104 S200");
+  near(sim.getState().bed.temp, 60, "preheatFirst: bed at the first non-zero setpoint (M140 S0 ignored)");
+  near(sim.getState().nozzle.temp, 200, "preheatFirst: nozzle at the first setpoint");
+  sim.feedLine("M190 S60"); sim.feedLine("M109 S200");
+  ok(out.length === 5 && sim.isIdle(), "M190 / M109 at the setpoint: no wait");
+  near(sim.simTime, 0, "no warm-up time");
+  sim.feedLine("M104 S230"); sim.step(5);
+  near(sim.getState().nozzle.temp, 215, "second change ramps (200 + 3 x 5)");
+  sim.feedLine("M109 S230"); const n0 = out.length; sim.step(4);
+  ok(out.length === n0, "M109 S230 still waits while heating");
+  sim.step(2); ok(out.length === n0 + 1, "then answers");
+  sim.feedLine("M104 S0"); sim.feedLine("M140 S0"); sim.step(10);
+  near(sim.getState().nozzle.temp, 215, "cooldown ramps (230 - 1.5 x 10)");
+  near(sim.getState().bed.temp, 55, "bed cools at 0.5 °C/s");
+  sim.setTarget("nozzle", 250); sim.step(1);
+  near(sim.getState().nozzle.temp, 218, "dashboard setTarget ramps too (215 + 3)");
+  sim.reset(); sim.feedLine("M104 S180");
+  near(sim.getState().nozzle.temp, 180, "reset(): preheats again on the next job");
+  const cold = mk().sim; cold.feedLine("M104 S200");
+  near(cold.getState().nozzle.temp, 22, "without preheatFirst: starts cold");
+  const pf = preheatFromLines(["G21", "M140 S0", "M190 S60", "M109 S205", "G1 X1"]);
+  ok(pf.nozzle === 205 && pf.bed === 60, "preheatFromLines finds the first non-zero setpoints");
+  const s2 = new PrinterSim({}); s2.preheat(pf.nozzle, pf.bed);
+  ok(s2.getState().nozzle.temp === 205 && s2.getState().bed.temp === 60, "preheat(nozzle, bed)");
+  const pl = new GcodePlayer(["M190 S60", "M109 S200", "G1 X10 F600", "G1 X20"], { preheatFirst: true });
+  const st = pl.update(1.5);
+  ok(st.moveIndex >= 1 && st.pos.x > 10, "GcodePlayer + preheatFirst: printing after 1.5 s (no heat-up wait)");
+}
+console.log("printer-sim v104/v105: all " + n + " checks passed");

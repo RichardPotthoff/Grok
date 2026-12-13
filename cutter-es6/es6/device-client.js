@@ -227,8 +227,12 @@ export function runLoopback({ device, sim, sink = "app", speed = () => 1, maxLin
       if (stopped) return { stopped: true, rounds, last };
       step();
       let r;
+      // v105: the ok replies leave rx only after the exchange succeeded (a failed request keeps them for the retry;
+      // v104 dropped them, the board then waited for 32 acks until its 60 s watchdog said "stuck")
+      const batch = sink === "app" ? rx.slice() : [];
       try {
-        r = await device.exchange({ rx: sink === "app" ? rx.splice(0) : [], maxLines });
+        r = await device.exchange({ rx: batch, maxLines });
+        if (batch.length) rx.splice(0, batch.length);
         errors = 0;
       } catch (e) {
         if (++errors >= 5) { if (onError) onError(e); return { error: e, rounds, last }; }

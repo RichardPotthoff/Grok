@@ -107,7 +107,7 @@ const runner = (store) => makeJobRunner({ DrawingRepl, printerDefaults, store, l
 await t("job: the app's spine example -> duck, cutter-cb, V8 checksum 5caddcf2", async () => {
   const r = await runner(null).run({ script: SPINE_PRINT_SCRIPT });
   assert.equal(r.ok, true, JSON.stringify(r.error));
-  assert.equal(r.via, "print");
+  assert.equal(r.via, "print3D");
   assert.deepEqual(drain(r), { kind: "cutter-cb", bytes: 1122556, lines: 35247, fnv: "5caddcf2" });
 });
 await t("job: printer settings reach printer() (and change the G-code)", async () => {

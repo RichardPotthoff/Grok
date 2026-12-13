@@ -9,6 +9,9 @@
  *   - "ok" is held back while the planner buffer is full, and while M109 / M190 / M400 / G28 run;
  *   - lines, bytes and FNV-1a 32 over all received bytes (each line plus "\n") are counted,
  *     the checksum that esp32-bench / esp32-stream print.
+ * v105 preheatFirst: the first non-zero M104 / M109 and M140 / M190 set the heater straight to the setpoint
+ * (no warm-up wait, Play starts at once); later changes, cooldown and setTarget() ramp at the real rates.
+ * Works the same for a line array and for lines streamed in batches (ESP32 loopback). preheat() / preheatFromLines().
  * Additions: optional N<line> and *<checksum> (XOR) with Marlin's "Error:" / "Resend:" replies,
  * M105 report "ok T:21.9 /0.0 B:22.0 /0.0", temperatures with ramp rates.
  *
@@ -46,6 +49,7 @@ export const SIM_DEFAULTS = {
   homeSpeed: 50,     // mm/s of G28
   feed: 1500,        // initial F in mm/min
   okOnEmpty: true,
+  preheatFirst: false, // v105: the first non-zero M104/M109 and M140/M190 start at their setpoint (then real ramps)
 };
 
 export const FNV_INIT = 0x811c9dc5;
@@ -128,8 +132,8 @@ export class PrinterSim {
     this.absE = true;
     this.feed = o.feed;
     this.fan = 0;
-    this.nozzle = { cur: o.ambient, target: 0 };
-    this.bed = { cur: o.ambient, target: 0 };
+    this.nozzle = { cur: o.ambient, target: 0, preheated: false };
+    this.bed = { cur: o.ambient, target: 0, preheated: false };
     this.lastLine = 0;       // last N accepted
     this.linesReceived = 0;
     this.linesParsed = 0;
@@ -241,8 +245,8 @@ export class PrinterSim {
       case "M82": this.absE = true; break;
       case "M83": this.absE = false; break;
       case "G92": this._setPos(rec, w); break;
-      case "M104": if (w.S !== undefined) this._target(this.nozzle, w.S); break;
-      case "M140": if (w.S !== undefined) this._target(this.bed, w.S); break;
+      case "M104": if (w.S !== undefined) this._target(this.nozzle, w.S, true); break;
+      case "M140": if (w.S !== undefined) this._target(this.bed, w.S, true); break;
       case "M109": return this._waitTemp(rec, this.nozzle, w);
       case "M190": return this._waitTemp(rec, this.bed, w);
       case "M105":
@@ -261,16 +265,24 @@ export class PrinterSim {
     return true;
   }
 
-  _target(h, v) {
+  _target(h, v, gcode = false) {
     h.target = Math.max(0, v);
     if (this.opts.instantTemp) h.cur = h.target > 0 ? h.target : this.opts.ambient;
+    else if (gcode && this.opts.preheatFirst && !h.preheated && h.target > 0) h.cur = h.target; // v105
+    if (gcode && h.target > 0) h.preheated = true;
+  }
+
+  /** v105: start the heaters at these temperatures (°C; 0 / undefined = leave), as if preheated before the job. */
+  preheat(nozzle, bed) {
+    if (nozzle > 0) { this.nozzle.cur = nozzle; this.nozzle.preheated = true; }
+    if (bed > 0) { this.bed.cur = bed; this.bed.preheated = true; }
   }
 
   _waitTemp(rec, h, w) {
     const heater = h === this.nozzle ? "nozzle" : "bed";
     const both = w.R !== undefined; // M109 R: wait also while cooling down
     const t = w.S !== undefined ? w.S : w.R;
-    if (t !== undefined) this._target(h, t);
+    if (t !== undefined) this._target(h, t, true);
     this._blocker = { type: "temp", rec, heater, both, name: heater === "nozzle" ? "M109" : "M190" };
     return true;
   }
@@ -490,6 +502,21 @@ export class PrinterSim {
  * Host side for a G-code line array: sends lines with up to "window" lines waiting for their ok,
  * like the ESP32 does, and steps the printer. Lines may hold several lines (start / end text).
  */
+/** v105: the first non-zero nozzle (M104 / M109) and bed (M140 / M190) setpoints of a G-code stream: {nozzle, bed}. */
+export function preheatFromLines(lines, maxLines = 2000) {
+  const out = { nozzle: 0, bed: 0 };
+  let i = 0;
+  for (const l of lines) {
+    if (++i > maxLines || (out.nozzle && out.bed)) break;
+    const p = parseGcodeLine(l);
+    const v = p.w.S !== undefined ? p.w.S : p.w.R;
+    if (!(v > 0)) continue;
+    if ((p.cmd === "M104" || p.cmd === "M109") && !out.nozzle) out.nozzle = v;
+    else if ((p.cmd === "M140" || p.cmd === "M190") && !out.bed) out.bed = v;
+  }
+  return out;
+}
+
 export class GcodePlayer {
   constructor(lines, simOpts = {}, { window = 4 } = {}) {
     this.lines = [];

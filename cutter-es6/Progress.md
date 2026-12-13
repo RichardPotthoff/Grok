@@ -1,6 +1,6 @@
 # Drawing REPL — progress
 
-Handoff for the next chat. Last updated 2026-12-07.
+Handoff for the next chat. Last updated 2026-12-12 (v105).
 
 **Goal:** arc-only turtle. Primitive is the circular arc. Live geometry is `[[s, Δθ], …]` plus a start pose. The document is a tree of **blocks** (stream operators); flatten only to draw, hit-test, or export. 3D-printing extrusion paths are the goal.
 
@@ -55,6 +55,24 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Examples is a read-only folder: opening an example uses the JS string constant and is not copied into localStorage. Stored `Examples/...` copies that still match the built-in text are dropped on load; edited copies are moved to `trash/Examples/...`. Edits can be kept with **Save copy** under a user path.
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
+
+## print3D, Printable scripts, Editor Send / Download / Simulate, preheated sim (v105)
+- **`print` → `print3D`** (no backwards compatibility): a script returns `{print3D: (p) => block, render3D, render2D, info, printer}`.
+  Renamed in `es6/drawing-repl.js` (isScriptResult, `isPrintable`, Examples/spinePrint + duckCookieCutter), `esp32-stream/job-runner.js`
+  (`via: "print3D"`), host tests. Reflash the board (`~/bin/flash-cutter.sh`) so its job runner accepts `print3D`.
+- **Printable registry:** every Run of a script records whether its result has `print3D` (`localStorage cutter.printableScripts`;
+  built-in printable examples are seeded, paths that no longer exist are dropped on load). The "Save G-code?" question after Run is gone.
+- **Editor bar:** Done and Output on/off removed (Output hid the script's drawing in the 2D Preview). For a printable script three icon
+  buttons: Send job (ESP32), Download G-code, Simulate G-code (script → G-code → `gcodeToMesh` → 3D view → Print Sim plays it at once).
+- **Printer panel:** printable-script picker beside ▶ Run / Send job (default: the Editor's script / the 3D view). A picked script open in
+  the Editor uses the live text, else its stored / built-in / device copy. App Sim + a picked script = Simulate G-code of that script.
+- **printer-sim.js `preheatFirst`:** the first non-zero M104/M109 and M140/M190 start at their setpoint; later changes, cooldown and
+  dashboard Set ramp at the real rates; same for line arrays and streamed loopback batches. Also `preheat(n, b)`, `preheatFromLines()`.
+  3D Print Sim toggle `🔥 Preheated` (default) / `🌡 Cold start`; the ESP32 loopback / mirror sim uses preheatFirst too.
+- **Fixes from the v104 board test:** `runLoopback` keeps the ok replies until `/gcode/exchange` succeeds (a failed request lost 32 acks →
+  board "stuck: no ack for 60 s"). A 3D view re-render (layout change) hands the Print Sim over to the new view: player, Play state,
+  drawn progress, nozzle and a followed loopback sim survive.
+- `window.drawingRepl.preview3d` (tests / console). sw.js cache `cutter-offline-v105-20261212`.
 
 ## Printer dashboard, ESP32 loopback / mirror, anyui rail fix (v104)
 - **Rail / panel styles on the ESP32 /app/ bundle:** the bundle's minifier squeezed the space out of `/^(Hide|Show) (left|right)$/`

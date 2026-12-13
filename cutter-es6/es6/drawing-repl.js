@@ -33,9 +33,13 @@ import { downloadLines, gcodeLines, gcodeStats, printerDefaults, tubeMesh, gcode
 
 export const STORAGE_KEY = "arc-drawing-repl-v2";
 
-/** v98: a script's returned object {print?, render3D?, render2D?, info?, printer?, name?} */
+/** v98: a script's returned object {print3D?, render3D?, render2D?, info?, printer?, name?} (v105: print → print3D) */
 export function isScriptResult(r) {
-  return !!r && typeof r === "object" && ["print", "render3D", "render2D", "info"].some((k) => typeof r[k] === "function");
+  return !!r && typeof r === "object" && ["print3D", "render3D", "render2D", "info"].some((k) => typeof r[k] === "function");
+}
+/** v105: a printable script result (the board and the Editor's Send / Download / Simulate use print3D(p)) */
+export function isPrintable(r) {
+  return !!r && typeof r === "object" && typeof r.print3D === "function";
 }
 
 export const DEFAULT_SCRIPT = `// Spoke × 4  (same moves as the Forth pan example)
@@ -302,7 +306,7 @@ const job = arrange([place(cutter, plateCenter(duck))]);
 return {
   name: "cutter",
   printer: { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 },
-  print: (p) => job,
+  print3D: (p) => job,
   render3D: (p) => show3D(job, p),
   render2D: () => {
     show(duck, { name: "duck", stroke: "ink" });
@@ -348,8 +352,8 @@ export const API_HELP = [
   "  spineWithBlade(outline, cross, {…spine opts, blade:{H, ew_bottom, ew_top}})  = stack(spine, blade), .spine .helix",
   "  printInfo(block, printer) {volume mm³, minutes} without walking the rows",
   "stack(a, b, …)       parts in one frame, one after the other; a pen-up move between them (none if poses match)",
-  "script result        return {print(p) → block, render3D(p), render2D(), info(p) → {volume, minutes}, printer}",
-  "                     the board calls only print(); old scripts (stream / downloadGcode / show3D) still work",
+  "script result        return {print3D(p) → block, render3D(p), render2D(), info(p) → {volume, minutes}, printer}",
+  "                     the board calls only print3D(); old scripts (stream / downloadGcode / show3D) still work",
   "printer({nominalWidth=0.75, nominalSpeed=20, maxSpeed=30, speed, travel, tol, seg, flow, …})",
   "  bead speed v = min(maxSpeed, nominalSpeed*nominalWidth/width) mm/s; nominalSpeed 0 uses speed (mm/min)",
   "  arc extra {z, hl, dhl, width, dw, speed}: E = ∫ width*hl ds, speed in mm/min overrides the rule",
@@ -770,10 +774,11 @@ export class DrawingRepl {
     try {
       const fn = new Function(...names, `"use strict";\nreturn (async () => {\n${src}\n})();\n`);
       const result = await fn(...names.map((k) => api[k]));
-      // v98: a script may return {print, render3D, render2D, info, printer}; nothing is computed until
-      // one of them is called. The app calls the preview ones here; the board's job runner only print().
+      // v98: a script may return {print3D, render3D, render2D, info, printer}; nothing is computed until
+      // one of them is called. The app calls the preview ones here; the board's job runner only print3D().
       if (!quiet) {
         this.result = isScriptResult(result) ? result : null;
+        if (typeof this.onResult === "function") this.onResult(scriptName, this.result); // v105: Printable registry
         if (this.result && this.consumeResult !== false) await this.consume(this.result, api);
       }
       if (scriptId) {
@@ -799,8 +804,9 @@ export class DrawingRepl {
   }
 
   /**
-   * v98: the app's use of a returned script object: render2D(), render3D(p), info(p), then offer the
-   * G-code file of print(p) (p = printer(result.printer)).
+   * v98: the app's use of a returned script object: render2D(), render3D(p), info(p).
+   * v105: no "Save G-code?" question any more: the Editor shows Send job / Download G-code / Simulate G-code
+   * buttons for a printable script (print3D(p), p = printer(result.printer)).
    */
   async consume(r, api) {
     const p = printerDefaults(r.printer || {});
@@ -811,10 +817,6 @@ export class DrawingRepl {
       if (i && Number.isFinite(i.volume)) {
         this.note(`volume ${i.volume.toFixed(0)} mm³` + (Number.isFinite(i.minutes) ? ` · about ${i.minutes.toFixed(1)} min` : ""));
       }
-    }
-    if (typeof r.print === "function" && typeof window !== "undefined" && window.drawingRepl && window.drawingRepl.form) {
-      const ask = await api.form("Save G-code?", [{ key: "save", label: "Save file (1 = yes)", value: 0 }]);
-      if (ask && Number(ask.save) === 1) api.print("gcode", await api.downloadGcode((r.name || "part") + ".gcode", await r.print(p), p));
     }
   }
 
