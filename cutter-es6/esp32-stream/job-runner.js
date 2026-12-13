@@ -3,7 +3,7 @@
  *
  * The script is the same language as in the app (es6/drawing-repl.js DrawingRepl.run: an async function body
  * compiled with `new Function(...apiNames, body)`, the API injected as parameters): seg, turn, seq, ata,
- * biarc, place, arrange, helix, spokeMesh, printer, store, load, print, …, and `await load("brickwork")`.
+ * biarc, goto (v106 placement: seq + goto), place, arrange, helix, spokeMesh, printer, store, load, print, …, and `await load("brickwork")`.
  * What it prints (first that applies):
  *   return {print3D(p) → block, printer?, …}   v98: only print3D() is called (v105: renamed from print) (render3D / render2D / info are for
  *                               the app); p = printer(result.printer) on top of job.printer

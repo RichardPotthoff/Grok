@@ -1643,7 +1643,7 @@ function openForm3d(current) {
       ["See through", "#000000", 0, "#000000", 0, null],
       ["Solid", "#e07a38", 1, "#e07a38", 1, null],
       ["Depth", "#ffb857", 1, "#3d1c0d", 1, 0.2],
-      ["Hot filament", "#ff3b1f", 1, "#ff3b1f", 0, 0.4],
+      ["Hot filament", "#ff3b1f", 1, "#ff3b1f", 0, 0.1], // v106: Δz 0.1 (0.4 hid half the band in the layer below)
     ];
     for (const [name, tc, ta, bc, ba, d] of PRESETS) {
       const b = document.createElement("button");

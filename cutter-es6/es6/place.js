@@ -1,124 +1,77 @@
 /**
- * Absolute placement of relative blocks, with collision-avoiding travels.
- *
- * A part stays in its own frame. Place holds the target pose [x, y, θ, z].
- * arrange() walks the places with a running pose and inserts a zero-width
- * travel before each one:
- *   next z higher  → Z first, then XY
- *   next z lower   → XY first, then Z
- * Same z → XY only.
+ * v106: placement is seq + goto. goto([x, y, θ, z?]) inside a seq travels (pen up) to that pose in the
+ * seq's own local frame, aiming at target ∘ part.start (block.start / startPose(), see blocks.js), so
+ *   seq(goto([60, 100, 0]), primer, goto([60, 100, 0]), cutter)
+ * is itself a relative block: place it again (rotated, translated) and it moves rigidly.
+ * place(block, pose) = seq(goto(pose), block); arrange(items) = seq(goto, block, goto, block, …) (kept so
+ * older scripts still run; v105's Arrange composed its travels in the wrong frame).
  */
 
-import { Arc, Block, Seq, asBlock, composeInto, pose3 } from "./blocks.js";
-import { line } from "./connector.js";
+import { Block, Goto, Scale, Seq, asBlock, composeInto, goto, pose3, startPoseOf, travelBlock } from "./blocks.js";
+import { TurtlePathLengthArea } from "./turtle-graphics.js";
 
-export class Place extends Block {
-  /** @param {Block} of @param {Array|object} at [x, y, θ, z] */
-  constructor(of, at, fields = {}) {
-    super("place", fields);
-    this.of = asBlock(of);
-    this.at = pose3(at);
-  }
+export { Goto, goto, startPoseOf, travelBlock };
 
-  computeInterface(ctx) {
-    return this.of.interface(ctx);
-  }
-
-  *arcs(ctx = {}) {
-    yield* this.of.arcs(ctx);
-  }
+/** seq(goto(at), block) */
+export function place(block, at) {
+  return new Seq([new Goto(at), asBlock(block)]);
 }
 
-export function place(block, at) {
-  return new Place(block, at);
+function invPose(a) {
+  const c = Math.cos(a[2]), s = Math.sin(a[2]);
+  return [-(c * a[0] + s * a[1]), -(-s * a[0] + c * a[1]), -a[2], 0];
 }
 
 /**
- * Sequence of placed parts. Inserts travels between them.
- * @param {Array<Place|{block: Block, at: Array}>} items
- * @param {{start?: Array}} [opts]
+ * Compatibility: a seq of goto + block pairs. items: place(b, at) results, or {block|of, at}.
+ * opts.start: the absolute pose the walk starts from (targets are absolute).
  */
 export function arrange(items, opts = {}) {
-  const places = items.map((it) =>
-    it instanceof Place ? it : new Place(it.block || it.of, it.at),
-  );
-  return new Arrange(places, pose3(opts.start));
+  const st = opts.start ? pose3(opts.start) : null;
+  const kids = [];
+  for (const it of items) {
+    let at, b;
+    if (it instanceof Seq && it.items.length === 2 && it.items[0] instanceof Goto) {
+      at = it.items[0].at; b = it.items[1];
+    } else if (it && !(it instanceof Block) && (it.block || it.of)) {
+      at = pose3(it.at); at[3] = it.at && it.at[3] != null ? it.at[3] : null; b = asBlock(it.block || it.of);
+    } else {
+      kids.push(asBlock(it));
+      continue;
+    }
+    if (st) {
+      const q = composeInto([0, 0, 0, 0], invPose(st), [at[0], at[1], at[2], 0]);
+      at = [q[0], q[1], q[2], at[3]];
+    }
+    kids.push(new Goto(at), b);
+  }
+  return new Seq(kids, { name: "arrange" });
 }
 
-class Arrange extends Block {
-  constructor(places, start) {
-    super("arrange");
-    this.places = places;
-    this.start = start;
-    this._pose = [0, 0, 0, 0];
-    this._tmp = [0, 0, 0, 0];
-  }
+/**
+ * v106: {area, cx, cy, length} of a closed path, from its leaf rows (TurtlePathLengthArea: exact arcs).
+ * area > 0 for a CCW outline. Pen-up rows are not part of an outline; do not pass a placed seq.
+ */
+export function centroid(block) {
+  const segs = [];
+  for (const r of asBlock(block).arcs()) segs.push([r[0], r[1] || 0]);
+  const [length, area, , , c] = TurtlePathLengthArea(segs, 0);
+  return { area, cx: c[0], cy: c[1], length };
+}
 
-  computeInterface(ctx) {
-    let acc = { dx: 0, dy: 0, dtheta: 0, dz: 0 };
-    const pose = this.start.slice();
-    for (const pl of this.places) {
-      const target = pl.at;
-      const travel = {
-        dx: target[0] - pose[0],
-        dy: target[1] - pose[1],
-        dtheta: target[2] - pose[2],
-        dz: target[3] - pose[3],
-      };
-      acc = composeInto(acc, acc, travel);
-      const child = pl.of.interface(ctx);
-      acc = composeInto(acc, acc, child);
-      pose[0] = target[0] + child[0];
-      pose[1] = target[1] + child[1];
-      pose[2] = target[2] + child[2];
-      pose[3] = target[3] + child[3];
-    }
-    return acc;
-  }
+/** v106: block scaled uniformly so |area| = targetArea (mm² in, mm² out: scale k = √(target / |area|)). */
+export function scaleToArea(block, targetArea) {
+  const b = asBlock(block);
+  const a = Math.abs(b.area());
+  if (!(a > 0) || !(targetArea > 0)) return b;
+  return new Scale(b, Math.sqrt(targetArea / a));
+}
 
-  *arcs(ctx = {}) {
-    const pose = this.start.slice();
-    const extra = { width: 0, dw: 0, hl: 0, dhl: 0, dz: 0 };
-    const row = [0, 0, extra];
-    for (const pl of this.places) {
-      const target = pl.at;
-      yield* this._travel(pose, target, extra, row);
-      // child arcs are relative; the walker continues from the pose we just reached
-      yield* pl.of.arcs(ctx);
-      const child = pose3(pl.of.interface(ctx));
-      composeInto(this._tmp, target, child);
-      pose[0] = this._tmp[0];
-      pose[1] = this._tmp[1];
-      pose[2] = this._tmp[2];
-      pose[3] = this._tmp[3];
-    }
-  }
-
-  /**
-   * Zero-width travel. Z-up goes vertical first; Z-down goes horizontal first.
-   */
-  *_travel(from, to, extra, row) {
-    const dz = to[3] - from[3];
-    const xy = Math.hypot(to[0] - from[0], to[1] - from[1]) > 1e-9
-      || Math.abs(to[2] - from[2]) > 1e-9;
-    const up = dz > 1e-9;
-
-    if (up && Math.abs(dz) > 1e-9) yield* this._z(dz, extra, row);
-    if (xy) yield* line(from, [to[0], to[1], to[2], from[3]], { width: 0 }).arcs();
-    if (!up && Math.abs(dz) > 1e-9) yield* this._z(dz, extra, row);
-  }
-
-  *_z(dz, extra, row) {
-    extra.width = 0;
-    extra.dw = 0;
-    extra.hl = 0;
-    extra.dhl = 0;
-    extra.dz = dz;
-    row[0] = 0;
-    row[1] = 0;
-    row[2] = extra;
-    yield row;
-  }
+/** v106: set part.start so goto(target) puts the outline's centroid on the target; returns part. */
+export function centerOn(part, outline) {
+  const c = centroid(outline);
+  part.start = [-c.cx, -c.cy, 0, null];
+  return part;
 }
 
 /* ------------------------------------------------------------------------- *

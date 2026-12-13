@@ -1,6 +1,6 @@
 # Drawing REPL — progress
 
-Handoff for the next chat. Last updated 2026-12-12 (v105).
+Handoff for the next chat. Last updated 2026-12-13 (v106).
 
 **Goal:** arc-only turtle. Primitive is the circular arc. Live geometry is `[[s, Δθ], …]` plus a start pose. The document is a tree of **blocks** (stream operators); flatten only to draw, hit-test, or export. 3D-printing extrusion paths are the goal.
 
@@ -55,6 +55,26 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Examples is a read-only folder: opening an example uses the JS string constant and is not copied into localStorage. Stored `Examples/...` copies that still match the built-in text are dropped on load; edited copies are moved to `trash/Examples/...`. Edits can be kept with **Save copy** under a user path.
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
+
+## seq + goto placement, block.start, cookie area, build plate (v106)
+- **goto([x, y, θ, z?])** (es6/blocks.js, re-exported by place.js, on the REPL): inside seq(...) a pen-up travel to that pose in
+  the seq's **own local frame** (the seq starts at [0, 0, 0, 0]), aimed at target ∘ next.start. z (optional) = absolute travel height
+  (higher: Z up first; lower: Z down last; omitted: keep z). The seq resolves its gotos once into zero-width Arc travels (Seq._kids), so
+  every row stays relative and the whole seq is rigid: seq(goto(P), seq(goto([0,0,0]), primer, goto([0,0,0]), cutter)) moves as one part.
+  A seq without goto keeps the old fast path.
+- **block.start = [x, y, θ, z?]** (else startPose(), else 0): where a part's path starts relative to its origin (cookie centroid,
+  spiral centre). place(b, pose) = seq(goto(pose), b); arrange([...]) is a thin wrapper building the same seq (v105's
+  Arrange.computeInterface composed travels in the wrong frame; the Place / Arrange classes are gone).
+- **Cookie area:** centroid(b) → {area mm², cx, cy} (exact arcs, TurtlePathLengthArea), scaleToArea(b, mm2), centerOn(part, outline).
+  load("brickwork"): cookieCutter(outline, {area = 2000 mm², hs, H, hl, …}) (spine + blade, start = centroid) and spineCross().
+- **Examples:** spinePrint / duckCookieCutter return {DuckCutter, duckOutline, block, print3D, …}; the duck centroid is now at
+  (100, 100) (was: bound centre) → duck checksum **667f07fc** (35,247 lines, 1,135,887 B; was 5caddcf2). New Examples/hotendPrimer
+  (Richard's spiral, start = centre, z 0.2 on its rows), Examples/starCutter (one 3-segment ata ray, mirrored + repeated n, all
+  parameters + area), Examples/buildPlate (primer inside a 2500 mm² duck as a rigid sub-assembly at (52, 100) + a 2500 mm² star at
+  (150, 100, 90°)). The Python 3-segment example was not found in this repo (only star6 / spokeCam); StarCutter is the parametric version.
+- es6-cb/cutter-cb.js streams seq + goto jobs (travel rows stored); duck and star stay on the ESP32 cutter-cb fast path (bit-identical to
+  block.arcs()); buildPlate (custom primer block) uses the generator path. printInfo walks seqs.
+- Hot filament preset Δz 0.4 → 0.1. sw.js cache cutter-offline-v106-20261213. Test: node esp32-stream/host/test-place.js (63 checks).
 
 ## print3D, Printable scripts, Editor Send / Download / Simulate, preheated sim (v105)
 - **`print` → `print3D`** (no backwards compatibility): a script returns `{print3D: (p) => block, render3D, render2D, info, printer}`.

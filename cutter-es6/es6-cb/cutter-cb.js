@@ -63,7 +63,7 @@
  * v97: no bead list; the bricks are streamed from sp.bricks() (the outline
  * table, the layout and the captured cross-section come from setup).
  */
-import { walkCtx, pose3, composeInto, helixPassCount, helixBeadHl } from "../es6/blocks.js";
+import { walkCtx, helixPassCount, helixBeadHl } from "../es6/blocks.js";
 import { moveTo } from "../es6/place.js";
 
 // Parts are recognised by Block.type, not instanceof: xst does not collapse ".." in
@@ -91,10 +91,16 @@ export function hlAt(u, R, Lo, Ro, hlFull) {
   return 0;
 }
 
-/** Throws unless every part of `block` can be streamed here (spine, helix, stack / place of those). */
+// v106: placement is seq + goto (place.js). A seq's children come from its _kids(): goto targets resolved into
+// travel seqs (Arc leaves, name "travel") that are stored as rows; everything else is a part or a nested seq.
+const isTravel = (b) => !!b && b.type === "seq" && b.name === "travel";
+const seqKids = (b) => (typeof b._kids === "function" ? b._kids({}) : b.items);
+
+/** Throws unless every part of block can be streamed here (spine, helix, stack / seq + goto of those). */
 function checkParts(block) {
   if (isSpine(block) || isHelix(block)) return;
-  if (block && block.type === "place") return checkParts(block.of);
+  if (block && (block.type === "goto" || isTravel(block))) return;
+  if (block && block.type === "seq") { for (const k of seqKids(block)) checkParts(k); return; }
   if (block && block.type === "stack" && typeof block.poses === "function") { for (const p of block.parts) checkParts(p); return; }
   throw new Error("cutter-cb: unsupported block (" + (block && block.type) + "); use block.arcs()");
 }
@@ -108,7 +114,7 @@ function rowsOp(gen) {
 
 /**
  * One-time setup (allocates; walks generators once).
- * @param {Block} job arrange([...place(...)]) | stack(spine, blade) | spineWithBlade(...) | SpineBrickwork | Helix
+ * @param {Block} job seq(goto(pose), cutter, …) | stack(spine, blade) | spineWithBlade(...) | SpineBrickwork | Helix
  */
 export function cutterCbState(job) {
   const ops = []; // [{kind:"rows", S, DA, EX} | {kind:"spine", sp} | {kind:"helix", hx, L, hs, m}]
@@ -117,7 +123,9 @@ export function cutterCbState(job) {
     // v98: only the outline table, the spine height and the captured cross-section (no counting pass);
     // the bricks are streamed from sp.bricks() while printing, no bead list
     if (isSpine(b)) { const T = b.table(), hs = b.zTop(); b.bricks(); ops.push({ kind: "spine", sp: b, T, hs }); return; }
-    if (b.type === "place") { addPart(b.of); return; }
+    if (b.type === "goto") return;
+    if (isTravel(b)) { const op = rowsOp(b.arcs(c)); if (op) ops.push(op); return; }
+    if (b.type === "seq") { for (const k of seqKids(b)) addPart(k); return; }
     if (b.type === "stack") {
       // v98: the parts, and between them the stack's move-to (stored; empty when the poses coincide)
       const P = b.poses(), from = [0, 0, 0, 0], ex = {}, row = [0, 0, ex];
@@ -136,26 +144,8 @@ export function cutterCbState(job) {
     for (const a of b.outline.arcs(c)) tmp.push(a[0], a[1]);
     ops.push({ kind: "helix", hx: b, L, hs: new Float64Array(tmp), m: tmp.length >> 1 });
   };
-  if (job && job.type === "arrange") {
-    // Same pose bookkeeping as Arrange.arcs (place.js); the travel rows are
-    // produced by Arrange._travel itself, once, and stored.
-    const pose = job.start.slice();
-    const tmp = [0, 0, 0, 0];
-    const ex0 = { width: 0, dw: 0, hl: 0, dhl: 0, dz: 0 };
-    for (const pl of job.places) {
-      checkParts(pl.of); // throws before any work if unsupported
-      const S = [], DA = [], EX = [];
-      for (const r of job._travel(pose, pl.at, ex0, [0, 0, ex0])) { S.push(r[0]); DA.push(r[1]); EX.push({ ...r[2] }); }
-      ops.push({ kind: "rows", S, DA, EX });
-      addPart(pl.of);
-      const child = pose3(pl.of.interface({})); // v98: direct (stack / spine / helix poses), no walk
-      composeInto(tmp, pl.at, child);
-      pose[0] = tmp[0]; pose[1] = tmp[1]; pose[2] = tmp[2]; pose[3] = tmp[3];
-    }
-  } else {
-    checkParts(job);
-    addPart(job);
-  }
+  checkParts(job); // throws before any work if unsupported
+  addPart(job);
   return {
     ops,
     row: [0, 0, null],

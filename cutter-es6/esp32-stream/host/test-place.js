@@ -1,0 +1,168 @@
+#!/usr/bin/env node
+// v106 unit tests: seq + goto placement (blocks.js / place.js), block.start, rigid nesting, arrange compatibility,
+// centroid / scaleToArea / centerOn, the v106 examples (hotendPrimer, duckCookieCutter, starCutter, buildPlate) as jobs,
+// and cutter-cb rows == block.arcs() rows through seq + goto.
+//   node host/test-place.js
+import assert from "node:assert/strict";
+import { Arc, Seq, Scale, Goto } from "../../es6/blocks.js";
+import { place, arrange, goto, centroid, scaleToArea, centerOn } from "../../es6/place.js";
+import { DrawingRepl, EXAMPLES } from "../../es6/drawing-repl.js";
+import { gcodeLines, printerDefaults, tubeMesh, gcodeToMesh } from "../../es6/gcode.js";
+import { cutterCbState } from "../../es6-cb/cutter-cb.js";
+import { cutterCursor, cursorReset, cursorNext } from "../../es6-cb/cutter-cursor.js";
+import { gcodeRing, DONE } from "../../es6-cb/gcode-ring.js";
+import { makeJobRunner } from "../job-runner.js";
+import { jobCursor } from "../job-cursor.js";
+
+let n = 0;
+const ok = (c, m) => { assert.ok(c, m); n++; if (process.env.V) console.log("ok  ", m); };
+const near = (a, b, m, e = 1e-6) => ok(Math.abs(a - b) < e, m + " (" + a + " vs " + b + ")");
+const seg = (s, a = 0, f) => new Arc(s, a, f);
+const seq = (...a) => new Seq(a);
+
+/** world points [x, y, θ, drawn] after every row, starting at pose0 */
+function walk(block, pose0 = [0, 0, 0]) {
+  let [x, y, th] = pose0;
+  const out = [];
+  for (const [s, d = 0, ex] of block.arcs()) {
+    const h = d / 2, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+    x += ch * Math.cos(th + h); y += ch * Math.sin(th + h); th += d;
+    out.push([x, y, th, !(ex && ex.width === 0) && Math.abs(s) > 1e-12]);
+  }
+  return out;
+}
+const drawn = (pts) => pts.filter((p) => p[3]);
+
+// goto: travel in the seq's local frame, then the part
+{
+  const b = seq(new Goto([10, 5, Math.PI / 2]), seg(4));
+  const I = b.interface();
+  near(I[0], 10, "goto x"); near(I[1], 9, "goto y + part along θ = 90°"); near(I[2], Math.PI / 2, "goto θ (wrapped turns)");
+  const pts = drawn(walk(b));
+  near(pts[0][0], 10, "first drawn row ends at x 10"); near(pts[0][1], 9, "… y 9");
+  const fast = seq(seg(3), seg(4, Math.PI));
+  ok(!fast._hasGoto() && fast._kids({}) === fast.items, "seq without goto: untouched fast path");
+}
+// block.start: goto puts the part's origin on the target
+{
+  const part = seg(10, 2 * Math.PI); // circle, start at the bottom
+  part.start = [0, -10 / (2 * Math.PI), 0, null];
+  const b = seq(goto([50, 50, 0]), part);
+  const pts = drawn(walk(b));
+  const r = 10 / (2 * Math.PI);
+  near(pts[0][0], 50, "start: closed circle ends where it starts, x 50"); near(pts[0][1], 50 - r, "… y 50 - r (origin = centre)");
+  const rot = drawn(walk(seq(goto([50, 50, Math.PI / 2]), part)));
+  near(rot[0][0], 50 + r, "rotated 90°: start at x 50 + r"); near(rot[0][1], 50, "… y 50");
+}
+// rigid nesting: placing a sub-assembly = transforming all its points
+{
+  const A = seq(seg(10), seg(5, Math.PI / 2), seg(3));
+  const B = seg(8, Math.PI);
+  B.start = [1, -2, 0.3, null];
+  const sub = seq(goto([0, 0, 0]), A, goto([20, 5, Math.PI / 4]), B, goto([-3, 7, 1]), A);
+  const P = [100, 100, Math.PI / 3];
+  const placed = seq(goto(P), sub);
+  const p0 = walk(sub), p1 = walk(placed);
+  const off = p1.length - p0.length;
+  ok(off >= 0, "placed walk has the extra travel rows");
+  const c = Math.cos(P[2]), s = Math.sin(P[2]);
+  let worst = 0;
+  for (let i = 0; i < p0.length; i++) {
+    const [x, y] = p0[i], q = p1[i + off];
+    worst = Math.max(worst, Math.hypot(P[0] + c * x - s * y - q[0], P[1] + s * x + c * y - q[1]));
+  }
+  near(worst, 0, "every point of the placed sub-assembly is the rigid image", 1e-9);
+  const Is = sub.interface(), Ip = placed.interface();
+  near(Ip[0], P[0] + c * Is[0] - s * Is[1], "interface x composes"); near(Ip[1], P[1] + s * Is[0] + c * Is[1], "interface y composes");
+  near(Ip[2], P[2] + Is[2], "interface θ composes", 1e-9);
+  const last = p0[p0.length - 1];
+  near(Is[0], last[0], "interface = final local pose x", 1e-9); near(Is[1], last[1], "… y", 1e-9);
+  let L = 0; for (const r of sub.arcs()) L += Math.abs(r[0]);
+  near(sub.length(), L, "length() matches the rows (travels included)", 1e-9);
+}
+// z: higher → Z up first, lower → Z down last (absolute extra.z)
+{
+  const b = seq(goto([0, 0, 0, 5]), seg(1), goto([10, 0, 0, 0.2]), seg(1));
+  const rows = []; for (const r of b.arcs()) rows.push([r[0], r[1], r[2] && r[2].z, r[2] && r[2].width]);
+  ok(rows[0][0] === 0 && rows[0][2] === 5, "Z up first");
+  const down = rows.findIndex((r, i) => i > 1 && r[2] === 0.2);
+  ok(down > 0 && rows[down][0] === 0 && rows[down - 1][2] === 5, "XY at z 5, then Z down to 0.2");
+}
+// arrange compatibility: same rows as seq + goto; place = seq(goto, block)
+{
+  const a = seg(5, 1), b = seg(7, -0.5);
+  const x = arrange([place(a, [10, 0, 0]), place(b, [20, 10, 1.2])]);
+  const y = seq(goto([10, 0, 0]), a, goto([20, 10, 1.2]), b);
+  const wx = walk(x), wy = walk(y);
+  ok(wx.length === wy.length && wx.every((p, i) => Math.hypot(p[0] - wy[i][0], p[1] - wy[i][1]) < 1e-12), "arrange == seq + goto");
+  const wb = drawn(wx);
+  const ib = a.interface();
+  // the second part starts at (20, 10) whatever the first part's end heading (v105 Arrange composed in the wrong frame)
+  near(wb[1][0], 20 + Math.cos(1.2 + -0.25) * 7 * Math.sin(0.25) / 0.25, "second part placed absolutely (x)", 1e-9);
+}
+// area scaling + centroid handle
+{
+  const sq = seq(seg(10), seg(0, Math.PI / 2), seg(20), seg(0, Math.PI / 2), seg(10), seg(0, Math.PI / 2), seg(20), seg(0, Math.PI / 2));
+  const c = centroid(sq);
+  near(c.area, 200, "centroid(): rectangle area"); near(c.cx, 5, "cx"); near(c.cy, 10, "cy");
+  const big = scaleToArea(sq, 3000);
+  ok(Math.abs(Math.abs(big.area()) - 3000) / 3000 < 0.01, "scaleToArea: |area| within 1 % of 3000 mm²");
+  centerOn(big, big);
+  for (const th of [0, 0.7]) {
+    const pts = drawn(walk(seq(goto([100, 100, th]), big)));
+    const poly = pts.map((p) => [p[0], p[1]]);
+    let A = 0, X = 0, Y = 0;
+    for (let i = 0; i < poly.length; i++) { const [x0, y0] = poly[i], [x1, y1] = poly[(i + 1) % poly.length]; const k = x0 * y1 - x1 * y0; A += k; X += (x0 + x1) * k; Y += (y0 + y1) * k; }
+    near(X / (3 * A), 100, "centroid lands on the target x (θ " + th + ")", 1e-6); near(Y / (3 * A), 100, "… y", 1e-6);
+  }
+}
+
+// the examples as jobs (the board's path: job-runner + DrawingRepl + print3D)
+const runner = makeJobRunner({ DrawingRepl, printerDefaults, store: null, log: () => {} });
+const fnvOf = (block, printer, deps) => {
+  const jc = jobCursor(block, deps);
+  jc.reset();
+  const g = gcodeRing(printer, jc.cursor, { next: jc.next, now: Date.now });
+  let h = 0x811c9dc5;
+  for (;;) {
+    const st = g.produce(Date.now() + 1000);
+    let k = g.ready();
+    while (k > 0) { const pos = g.pos(), m = Math.min(k, g.R - pos); for (let i = 0; i < m; i++) { h ^= g.buf[pos + i]; h = Math.imul(h, 16777619) >>> 0; } g.consume(m); k -= m; }
+    if (st === DONE) break;
+  }
+  return { kind: jc.kind, fnv: h.toString(16) };
+};
+const CB = { cutterCbState, cutterCursor, cursorReset, cursorNext };
+const GEN = { ...CB, cutterCbState: () => { throw new Error("unsupported (forced)"); } };
+const jobs = {};
+for (const [name, want] of [["Examples/hotendPrimer", "HotendPrimer"], ["Examples/duckCookieCutter", "DuckCutter"], ["Examples/starCutter", "StarCutter"], ["Examples/buildPlate", "plate"]]) {
+  const r = await runner.run({ script: EXAMPLES[name] });
+  ok(r.ok && r.via === "print3D", name + " runs, via print3D " + JSON.stringify(r.error || ""));
+  const repl = new DrawingRepl();
+  repl.consumeResult = false;
+  await repl.run(EXAMPLES[name], { scriptName: name });
+  repl.result.render2D();
+  ok(repl.uses.length > 0, name + ": render2D() shows " + repl.uses.length + " use(s)");
+  ok(repl.result && want in repl.result && typeof repl.result.render2D === "function" && typeof repl.result.render3D === "function", name + " returns " + want + " + render2D / render3D");
+  let lines = 0, bad = 0, ext = 0, minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity;
+  for (const chunk of gcodeLines(r.block, r.printer)) for (const l of chunk.split("\n")) {
+    lines++;
+    if (/NaN|undefined|Infinity/.test(l)) bad++;
+    const m = /^G1 X(\S+) Y(\S+)(?: Z(\S+))?(?: E(\S+))?/.exec(l);
+    if (m && m[4]) { ext++; const x = +m[1], y = +m[2]; minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
+  }
+  ok(bad === 0 && ext > 10, name + ": " + lines + " G-code lines, " + ext + " extruding, no NaN");
+  ok(minX > 0 && maxX < 200 && minY > 0 && maxY < 200, name + ": on the 200 mm plate x " + minX.toFixed(1) + "…" + maxX.toFixed(1) + " y " + minY.toFixed(1) + "…" + maxY.toFixed(1));
+  const mesh = tubeMesh(r.block, r.printer);
+  const pos = mesh.positions || mesh.pos || mesh.vertices;
+  ok(pos && pos.length > 0 && [...pos].every(Number.isFinite), name + ": tubeMesh " + (pos ? pos.length / 3 : 0) + " vertices, finite");
+  const text = [...gcodeLines(r.block, r.printer)].join("\n");
+  const gm = await gcodeToMesh(text, r.printer);
+  const gpos = gm && (gm.positions || gm.pos || gm.vertices);
+  ok(gpos && gpos.length > 0, name + ": gcodeToMesh " + (gpos ? gpos.length / 3 : 0) + " vertices");
+  const b = fnvOf(r.block, r.printer, GEN), a = fnvOf(r.block, r.printer, CB); // cutter-cb drops the trees: last
+  ok(a.fnv === b.fnv, name + ": " + a.kind + " fnv " + a.fnv + " == generator " + b.fnv);
+  jobs[name] = { r, minX, maxX, kind: a.kind };
+}
+ok(jobs["Examples/duckCookieCutter"].kind === "cutter-cb" && jobs["Examples/starCutter"].kind === "cutter-cb", "duck / star stay on the ESP32 cutter-cb fast path through seq + goto");
+console.log("place v106: all " + n + " checks passed");

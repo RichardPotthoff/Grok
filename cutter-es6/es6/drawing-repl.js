@@ -27,7 +27,7 @@ import {
 import { asPose, ataArcs, biarc, line } from "./connector.js";
 import { ata } from "./ata.js"; // v98: oo is a true straight side (see ata.js)
 import { SpokeMesh } from "./spoke-mesh.js";
-import { arrange as arrangeParts, place as placePart, plateCenter as plateCenterOf, stack as stackParts } from "./place.js";
+import { arrange as arrangeParts, place as placePart, plateCenter as plateCenterOf, stack as stackParts, goto as gotoPose, centroid as centroidOf, scaleToArea as scaleToAreaOf, centerOn as centerOnOf } from "./place.js";
 import { siteGet, siteHas, siteList } from "./site.js";
 import { downloadLines, gcodeLines, gcodeStats, printerDefaults, tubeMesh, gcodeToMesh } from "./gcode.js";
 
@@ -217,11 +217,11 @@ const spineBeam = repeat(
 );
 
 // the whole cross-section: outer outline + void + beam
-const spine = arrange([
-  place(spineOutline, [0, 0, 0]),
-  place(spineVoid, [0, w, 180 * deg]),
-  place(spineBeam, [0, w, 0]),
-]);
+const spine = seq(
+  goto([0, 0, 0]), spineOutline,
+  goto([0, w, 180 * deg]), spineVoid,
+  goto([0, w, 0]), spineBeam,
+);
 store("spine", spine);
 
 // bricks: [x_center (offset), z_top (nozzle), width, layer, span, brick]
@@ -241,25 +241,17 @@ return {
 };
 `;
 
-export const SPINE_PRINT_SCRIPT = `// Print the cookie-cutter spine, then the blade on top of it.
-// Every brick of every layer is one bead along the outline, offset by the
-// brick's x. A bead starts thin (hl 0 -> full over rampLen), is full for one
-// lap, and ends over its own start with the complementary ramp (overlap) and
-// a zero-flow wipe. The next bead starts 'transition' mm after that (the seam
-// runs on by overlap + wipe + transition per bead). After the last bead the
-// nozzle follows the outline at z = hs back to its start, where the blade
-// (a helix on the outline, its own widths) begins: stack(spine, blade).
-// Speed per bead: v = min(maxSpeed, nominalSpeed * nominalWidth / width).
-// v98: the script only DEFINES the job and returns {print, render3D, render2D,
-// info}; nothing is computed until one of them is called (the board calls print).
-const { spine, blade, printInfo, brickPreview } = await load("brickwork");
-const oo = Infinity;
-const hs = 5.0;   // spine height
-const wst = 1.2;  // width of the neck at the top
-const w = 0.71;   // wall thickness
-const hl = 0.2;   // layer height
+export const SPINE_PRINT_SCRIPT = `// Duck cookie cutter: the spine, then the blade on top of it (v106: seq + goto placement).
+// Every brick of every layer is one bead along the outline, offset by the brick's x
+// (ramp in, one lap, complementary ramp + wipe; the seam moves on per bead). After the
+// last bead the nozzle follows the outline at z = hs to its start, where the blade
+// (a helix on the outline) begins: cookieCutter = stack(spine, blade).
+// The script only DEFINES the job; the app / the board call print3D(p) etc.
+// Reuse: load this script's result in your own script (DuckCutter({area}) is a printable
+// block whose start pose is the cookie centroid: seq(goto([x, y, θ]), cutter)).
+const { cookieCutter, spineCross, brickPreview, printInfo } = await load("brickwork");
 
-// the cutter outline: duck, scaled to 2000 mm2
+// the cutter outline: duck (closed, CCW)
 const duckData = [
   [94 / 6, 94 * deg], [5, -90 * deg], [5, 20 * deg], [3, 170 * deg],
   [2, -20 * deg], [3, -90 * deg], [15, 220 * deg], [5.4, -135 * deg],
@@ -267,52 +259,176 @@ const duckData = [
 ];
 const open = seq(...duckData.map((s) => seg(...s)));
 const closed = seq(open, biarc(open.interface(), [0, 0, 0]));
-const duck = scale(closed, Math.sqrt(2000 / Math.abs(closed.area())));
+const duck = scale(closed, Math.sqrt(2000 / Math.abs(closed.area()))); // 2000 mm² = 20 cm²
 
-// the cross-section (as in Examples/spineBrickwork)
-let outerHalf = seq(ata([0, 0, 0], [2.5, 1.8, 90 * deg], oo, 3, 0.5));
-outerHalf = seq(
-  outerHalf,
-  ata(outerHalf.interface(), [0.5 * wst, hs, 180 * deg], 1.5, 0, oo),
-  seg(0.5 * wst),
-);
-const spineOutline = seq(outerHalf, reverse(outerHalf));
-const voidHalf = seq(
-  ata([0, w, 0], [2.5 - w, 1.8, 90 * deg], oo, 3 - w, 0.5),
-  ata([2.5 - w, 1.8, 90 * deg], [0.25, hs - 1.2 * w, 180 * deg], 1.5 - w, 0, oo),
-  seg(0.25, 0),
-);
-const spineVoid = mirror(seq(voidHalf, reverse(voidHalf)));
-const spineBeam = repeat(
-  seq(seg(0.25), turn(90 * deg), seg(hs - 2.2 * w), turn(90 * deg), seg(0.25)),
-  2,
-);
-const cross = arrange([
-  place(spineOutline, [0, 0, 0]),
-  place(spineVoid, [0, w, 180 * deg]),
-  place(spineBeam, [0, w, 0]),
-]);
-
-const opts = { hl, wmin: 0.5, wmax: 1.0, z0: 0, z1: hs, rampLen: 10, overlap: 10, wipe: 5, transition: 5 };
-const cutter = stack(
-  spine(duck, cross, opts),
-  blade(duck, { hl, H: 10, ew_bottom: 1.0, ew_top: 0.5 }),
-);
+// parametric cutter: area = cookie area in mm² (2000 mm² = 20 cm²), hs = spine height,
+// H = blade height, hl = layer height; see help("brickwork/cookieCutter")
+const DuckCutter = (o = {}) => cookieCutter(duck, { area: 2000, ...o });
+const cutter = DuckCutter({ area: 2000, hs: 5, H: 10, hl: 0.2 });
 store("cutter", cutter);
 
-// plate placement: the duck is centred on the 200 mm plate
-const job = arrange([place(cutter, plateCenter(duck))]);
+// plate placement: the cookie centroid at the centre of the 200 mm plate
+const job = seq(goto([100, 100, 0]), cutter);
 
 return {
   name: "cutter",
+  DuckCutter,
+  duckOutline: duck,
+  block: cutter,
   printer: { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 },
   print3D: (p) => job,
   render3D: (p) => show3D(job, p),
   render2D: () => {
-    show(duck, { name: "duck", stroke: "ink" });
-    show(brickPreview(cross, opts), { width: 0.05 });
+    show(cutter.outline, { name: "duck", stroke: "ink" });
+    show(brickPreview(cutter.cross, cutter.opts), { width: 0.05 });
   },
   info: (p) => printInfo(job, p),
+};
+`;
+
+export const HOTEND_PRIMER_SCRIPT = `// Hotend primer: a flat spiral, n turns inward, one bead of width w (Richard's script).
+// v106: this.start puts the part's origin at the spiral centre, so
+// seq(goto([x, y, 0]), new HotendPrimer()) centres it on (x, y), e.g. inside a cookie cutter.
+class HotendPrimer extends Block {
+  constructor(r = 10, w = 1, n = 5, hl = 0.2) {
+    super("primer");
+    this.r = r;    // outer radius (bead centre), mm
+    this.w = w;    // bead width = pitch per turn, mm
+    this.n = n;    // turns
+    this.hl = hl;  // layer height = nozzle z, mm
+    this.start = [0, -r, 0, null]; // path start relative to the centre (first half turn is CCW)
+  }
+  *arcs(ctx = {}, result) {
+    if (result === undefined) result = [0.0, 0.0, undefined];
+    result[2] = { width: this.w, z: this.hl };
+    const ang = Math.PI; // half circle
+    const dl = 0.5 * this.w * ang; // the radius shrinks by w / 2 per half turn
+    let l = this.r * Math.PI;
+    result[1] = ang;
+    for (let i = 0; i < 2 * this.n; i++) {
+      result[0] = l;
+      l -= dl;
+      yield result;
+    }
+  }
+}
+
+const hp = new HotendPrimer();
+const job = seq(goto([100, 100, 0]), hp);
+
+return {
+  name: "primer",
+  HotendPrimer,
+  block: hp,
+  print3D: (p) => job,
+  render2D: () => show(hp),
+  render3D: (p) => show3D(job, p),
+};
+`;
+
+export const STAR_CUTTER_SCRIPT = `// Parametric star cookie cutter: one 3-segment ata ray (valley arc, straight, tip arc),
+// mirrored (reverse) and repeated n times. All parameters adjustable; area scales it.
+const { cookieCutter, brickPreview, printInfo } = await load("brickwork");
+const oo = Infinity;
+
+// n points; R = tip radius, r = valley radius (before area scaling), rTip / rValley fillets, mm
+function starOutline({ n = 5, R = 30, r = 14, rTip = 2, rValley = 4 } = {}) {
+  const a = Math.PI / n;
+  // from the valley middle (heading CCW) to the tip middle: right turn rValley, straight, left turn rTip
+  const ray = ata([r, 0, 90 * deg], [R * Math.cos(a), R * Math.sin(a), a + 90 * deg], -rValley, rTip, oo);
+  return repeat(seq(ray, reverse(ray)), n);
+}
+
+// area: cookie area in mm² (2500 mm² = 25 cm²); null keeps R / r as given
+const StarCutter = (o = {}) => cookieCutter(starOutline(o), { area: 2500, ...o });
+const cutter = StarCutter({ n: 5, R: 30, r: 14, rTip: 2, rValley: 4, area: 2500 });
+store("star", cutter);
+
+const job = seq(goto([100, 100, 0]), cutter); // centroid at the plate centre
+
+return {
+  name: "star",
+  StarCutter,
+  starOutline,
+  block: cutter,
+  printer: { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 },
+  print3D: (p) => job,
+  render3D: (p) => show3D(job, p),
+  render2D: () => {
+    show(cutter.outline, { name: "star", stroke: "ink" });
+    show(brickPreview(cutter.cross, cutter.opts), { width: 0.05 });
+  },
+  info: (p) => printInfo(job, p),
+};
+`;
+
+export const BUILD_PLATE_SCRIPT = `// Build plate (200 x 200 mm): a hotend primer spiral inside a duck cutter, and a star
+// cutter beside it, laid out with seq + goto. Each part's start pose is its origin
+// (spiral centre, cookie centroid), so goto([x, y, θ]) puts that origin at (x, y).
+// The parts are copies of Examples/hotendPrimer, duckCookieCutter and starCutter, so
+// this one script also runs on the board (Send job).
+const { cookieCutter, printInfo } = await load("brickwork");
+const oo = Infinity;
+
+class HotendPrimer extends Block {
+  constructor(r = 10, w = 1, n = 5, hl = 0.2) {
+    super("primer");
+    Object.assign(this, { r, w, n, hl });
+    this.start = [0, -r, 0, null]; // origin = spiral centre
+  }
+  *arcs(ctx = {}, result) {
+    if (result === undefined) result = [0.0, 0.0, undefined];
+    result[2] = { width: this.w, z: this.hl };
+    let l = this.r * Math.PI;
+    result[1] = Math.PI;
+    for (let i = 0; i < 2 * this.n; i++) {
+      result[0] = l;
+      l -= 0.5 * this.w * Math.PI;
+      yield result;
+    }
+  }
+}
+
+const duckData = [
+  [94 / 6, 94 * deg], [5, -90 * deg], [5, 20 * deg], [3, 170 * deg],
+  [2, -20 * deg], [3, -90 * deg], [15, 220 * deg], [5.4, -135 * deg],
+  [13.297, 25 * deg], [3, -80 * deg], [4, 160 * deg],
+];
+const open = seq(...duckData.map((s) => seg(...s)));
+const duckOutline = seq(open, biarc(open.interface(), [0, 0, 0]));
+
+function starOutline({ n = 5, R = 30, r = 14, rTip = 2, rValley = 4 } = {}) {
+  const a = Math.PI / n;
+  const ray = ata([r, 0, 90 * deg], [R * Math.cos(a), R * Math.sin(a), a + 90 * deg], -rValley, rTip, oo);
+  return repeat(seq(ray, reverse(ray)), n);
+}
+
+// parts (areas in mm²)
+const primer = new HotendPrimer(7, 1, 4);           // 7.5 mm outer radius: fits inside the duck
+const duck = cookieCutter(duckOutline, { area: 2500 });
+const star = cookieCutter(starOutline({ n: 5 }), { area: 2500 });
+
+// a rigid sub-assembly: primer centred on the duck's centroid; place it like one part
+const duckWithPrimer = seq(goto([0, 0, 0]), primer, goto([0, 0, 0]), duck);
+
+// the plate: travel at the blade top (z 15) to the star, then Z down to its first layer
+const plate = seq(
+  goto([52, 100, 0]), duckWithPrimer,       // duck x ≈ 8…100 mm
+  goto([150, 100, 90 * deg, 0.2]), star,   // star x ≈ 106…186 mm (6 mm gap)
+);
+store("plate", plate);
+
+return {
+  name: "plate",
+  HotendPrimer,
+  duckWithPrimer,
+  plate,
+  block: plate,
+  printer: { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 },
+  print3D: (p) => plate,
+  render3D: (p) => show3D(plate, p),
+  render2D: () => show(plate, { name: "plate", stroke: "ink" }),
+  info: (p) => printInfo(plate, p),
 };
 `;
 
@@ -328,6 +444,10 @@ export const EXAMPLES = {
   "Examples/spinePrint": SPINE_PRINT_SCRIPT,
   // Same script as spinePrint: the complete duck cookie cutter (spine + Helix blade).
   "Examples/duckCookieCutter": SPINE_PRINT_SCRIPT,
+  // v106: parts and a whole plate placed with seq + goto
+  "Examples/hotendPrimer": HOTEND_PRIMER_SCRIPT,
+  "Examples/starCutter": STAR_CUTTER_SCRIPT,
+  "Examples/buildPlate": BUILD_PLATE_SCRIPT,
 };
 
 export const API_HELP = [
@@ -341,7 +461,13 @@ export const API_HELP = [
   "offset(b, d)         parallel curve, d to the right",
   "helix(outline, {hl, H, ew_bottom, ew_top})  helical extrusion, mid+gradient extras",
   "spokeMesh({ostart, oline, istart, iline, H, hl, n, m, rfo, rfi, sa, pitchO, pitchI, wo, wi})",
-  "place(block, [x, y, θ, z])   absolute target pose",
+  "goto([x, y, θ, z?])  inside seq: pen-up travel to that pose in the seq's own frame (v106),",
+  "                     aiming at target ∘ next.start; z = absolute travel height (omit: keep z)",
+  "block.start = [x, y, θ, z?]  where the part's path starts relative to its origin (default 0)",
+  "place(block, pose)   = seq(goto(pose), block)",
+  "centroid(b)          {area, cx, cy, length} of a closed path (mm², mm)",
+  "scaleToArea(b, mm2)  uniform scale to |area| = mm2 (2000 mm² = 20 cm²)",
+  "centerOn(part, outline)  part.start = −centroid: goto puts the centroid on the target",
   "load('brickwork')           {brickGenerator, brickPreview, brickRects, spansAt, walkArrange, cutsY, MinHeap, extrusionOrder, spine, blade, printInfo}",
   "  brickGenerator(outline, {hl, wmin, wmax, z0, z1}) yields [x, z_top, width, layer, span, brick]",
   "  brickPreview(outline, opts)  outline + brick rectangles, for show()",
@@ -351,13 +477,14 @@ export const API_HELP = [
   "  blade(outline, {H=10, ew_bottom=1.0, ew_top=0.5, hl})  helix part on the outline (offset 0), its own widths",
   "  spineWithBlade(outline, cross, {…spine opts, blade:{H, ew_bottom, ew_top}})  = stack(spine, blade), .spine .helix",
   "  printInfo(block, printer) {volume mm³, minutes} without walking the rows",
+  "  cookieCutter(outline, {area=2000 mm², hs, H, hl, …}) spine + blade, start = centroid (v106); spineCross({hs, wst, w})",
   "stack(a, b, …)       parts in one frame, one after the other; a pen-up move between them (none if poses match)",
-  "script result        return {print3D(p) → block, render3D(p), render2D(), info(p) → {volume, minutes}, printer}",
+  "script result        return {print3D(p) → block, render3D(p), render2D(), info(p) → {volume, minutes}, printer, block?, classes / factories}",
   "                     the board calls only print3D(); old scripts (stream / downloadGcode / show3D) still work",
   "printer({nominalWidth=0.75, nominalSpeed=20, maxSpeed=30, speed, travel, tol, seg, flow, …})",
   "  bead speed v = min(maxSpeed, nominalSpeed*nominalWidth/width) mm/s; nominalSpeed 0 uses speed (mm/min)",
   "  arc extra {z, hl, dhl, width, dw, speed}: E = ∫ width*hl ds, speed in mm/min overrides the rule",
-  "arrange([place, …])          seq with Z-then-XY or XY-then-Z travels",
+  "arrange([place, …])  old form of seq(goto, block, goto, block, …)",
   "plateCenter(block, plate?)   pose that centers the bound on the plate",
   "circle(b)            bounding circle {cx, cy, r, path, at}",
   "nearest(b, x, y)     nearest point on the path",
@@ -607,6 +734,18 @@ export class DrawingRepl {
       },
       arrange(items, opts) {
         return arrangeParts(items, opts);
+      },
+      goto(at) {
+        return gotoPose(at);
+      },
+      centroid(b) {
+        return centroidOf(b);
+      },
+      scaleToArea(b, area) {
+        return scaleToAreaOf(b, area);
+      },
+      centerOn(part, outline) {
+        return centerOnOf(part, outline);
       },
       stack(...parts) {
         return stackParts(...parts);

@@ -17,8 +17,9 @@
  * if you want to keep it.
  */
 
-import { Arc, Block, Helix, Seq, Paint, asBlock, pose3 } from "./blocks.js";
-import { place, arrange, stack } from "./place.js";
+import { Arc, Block, Goto, Helix, Mirror, Repeat, Reverse, Seq, Paint, asBlock, pose3 } from "./blocks.js";
+import { place, arrange, stack, scaleToArea, centerOn } from "./place.js";
+import { ata } from "./ata.js";
 import { printerDefaults } from "./gcode.js";
 
 const TAU = 2 * Math.PI;
@@ -908,8 +909,7 @@ export function printInfo(block, printer = {}) {
     if (b.type === "spine" && typeof b.volume === "function") volume += b.volume();
     else if (b.type === "helix" && b.outline) volume += b.outline.length() * b.H * 0.5 * (b.ew_bottom + b.ew_top);
     else if (b.type === "stack") b.parts.forEach(visit);
-    else if (b.type === "arrange") b.places.forEach(visit);
-    else if (b.type === "place") visit(b.of);
+    else if (b.type === "seq") b.items.forEach(visit); // v106: placement is seq + goto
   };
   visit(block);
   const p = printerDefaults(printer || {});
@@ -917,4 +917,42 @@ export function printInfo(block, printer = {}) {
     ? p.nominalSpeed * 60 * (p.nominalWidth > 0 ? p.nominalWidth : p.width) * p.layer
     : p.speed * p.width * p.layer;
   return { volume, minutes: rate > 0 ? volume / rate : NaN, rate };
+}
+
+/**
+ * v106: the cookie-cutter spine cross-section of Examples/spineBrickwork as one block (seq + goto):
+ * outer outline, void (mirrored), beam. x = offset from the cutter outline, y = z.
+ */
+export function spineCross({ hs = 5.0, wst = 1.2, w = 0.71 } = {}) {
+  const deg = Math.PI / 180, oo = Infinity;
+  const half1 = new Seq([ata([0, 0, 0], [2.5, 1.8, 90 * deg], oo, 3, 0.5)]);
+  const outerHalf = new Seq([half1, ata(half1.interface(), [0.5 * wst, hs, 180 * deg], 1.5, 0, oo), new Arc(0.5 * wst, 0)]);
+  const outline = new Seq([outerHalf, new Reverse(outerHalf)]);
+  const voidHalf = new Seq([
+    ata([0, w, 0], [2.5 - w, 1.8, 90 * deg], oo, 3 - w, 0.5),
+    ata([2.5 - w, 1.8, 90 * deg], [0.25, hs - 1.2 * w, 180 * deg], 1.5 - w, 0, oo),
+    new Arc(0.25, 0),
+  ]);
+  const hole = new Mirror(new Seq([voidHalf, new Reverse(voidHalf)]), 0);
+  const beam = new Repeat(new Seq([new Arc(0.25, 0), new Arc(0, 90 * deg), new Arc(hs - 2.2 * w, 0), new Arc(0, 90 * deg), new Arc(0.25, 0)]), 2);
+  return new Seq([new Goto([0, 0, 0]), outline, new Goto([0, w, 180 * deg]), hole, new Goto([0, w, 0]), beam], { name: "spineCross" });
+}
+
+/**
+ * v106: a printable cookie cutter (spine + Helix blade) on a closed CCW outline, scaled so the cookie
+ * area is area mm² (2000 mm² = 20 cm²; null keeps the outline's size). Its start pose is set so
+ * seq(goto([x, y, θ]), cutter) puts the cookie's centroid at (x, y), rotated by θ.
+ * Extra fields: .outline (the scaled outline), .cross, .opts.
+ */
+export function cookieCutter(outline, o = {}) {
+  const { area = 2000, hs = 5.0, wst = 1.2, w = 0.71, hl = 0.2, H = 10, ew_bottom = 1.0, ew_top = 0.5 } = o;
+  const shape = area ? scaleToArea(outline, area) : asBlock(outline);
+  const cross = o.cross || spineCross({ hs, wst, w });
+  const opts = { hl, wmin: 0.5, wmax: 1.0, z0: 0, z1: hs, rampLen: 10, overlap: 10, wipe: 5, transition: 5, ...(o.spine || {}) };
+  const cutter = stack(spine(shape, cross, opts), blade(shape, { hl, H, ew_bottom, ew_top }));
+  centerOn(cutter, shape);
+  cutter.outline = shape;
+  cutter.cross = cross;
+  cutter.opts = opts;
+  return cutter;
 }

@@ -718,7 +718,57 @@ export class Seq extends Block {
 
   _kids(ctx) {
     const c = walkCtx(ctx);
-    return c.reverse ? this.items.slice().reverse() : this.items;
+    const items = this._hasGoto() ? this._gotoKids(c) : this.items;
+    return c.reverse ? items.slice().reverse() : items;
+  }
+
+  /** v106: any goto(pose) child? (cached; scripts may push items after construction) */
+  _hasGoto() {
+    if (this._gn !== this.items.length) {
+      this._gn = this.items.length;
+      this._gk = null;
+      this._g = this.items.some((b) => b instanceof Goto);
+    }
+    return this._g;
+  }
+
+  /**
+   * v106: the children with every goto(target) replaced by a zero-width pen-up travel (Arc leaves) from
+   * the running local pose p (the seq starts at [0, 0, 0, 0]) to target ∘ start of the next child.
+   * Resolved once in the plain frame (no reverse / mirror / scale / offset); the travel leaves then
+   * take the walk flags like any other arc, so the whole seq stays relative (rigid under placement).
+   */
+  _gotoKids(c) {
+    const paint = c.paint || null;
+    if (this._gk && this._gp === paint) return this._gk;
+    const ctx = walkCtx({ paint });
+    const out = [];
+    const p = [0, 0, 0, 0];
+    const items = this.items;
+    for (let i = 0; i < items.length; i++) {
+      const b = items[i];
+      if (b instanceof Goto) {
+        const next = items[i + 1] instanceof Goto ? null : items[i + 1];
+        const st = next ? startPoseOf(next) : [0, 0, 0, null];
+        const t = b.at;
+        const dest = composeInto([0, 0, 0, 0], [t[0], t[1], t[2], 0], [st[0], st[1], st[2], 0]);
+        dest[3] = t[3] != null ? t[3] : p[3];
+        const tr = travelBlock(p, dest);
+        if (tr) out.push(tr);
+        p[0] = dest[0]; p[1] = dest[1]; p[2] = dest[2]; p[3] = dest[3];
+        continue;
+      }
+      out.push(b);
+      const z0 = p[3];
+      composeInto(p, p, b.interface(ctx));
+      if (typeof b.endPose === "function") {
+        const e = b.endPose(z0);
+        if (e && e[3] != null) p[3] = e[3];
+      }
+    }
+    this._gk = out;
+    this._gp = paint;
+    return out;
   }
 
   computeInterface(ctx) {
@@ -794,6 +844,78 @@ export class Seq extends Block {
     }
     return best;
   }
+}
+
+const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/**
+ * v106: goto([x, y, θ, z?]) — a placement connector, only meaningful as a child of seq(). The target is in
+ * the enclosing seq's own local frame (the seq starts at [0, 0, 0, 0]); the seq replaces it by a pen-up
+ * travel to target ∘ next.start (see startPoseOf). z (optional) is the absolute nozzle height for the
+ * travel: higher → Z up first, lower → Z down last; null keeps the current z. Alone it draws nothing.
+ */
+export class Goto extends Block {
+  constructor(at, fields = {}) {
+    super("goto", fields);
+    const a = at == null ? [0, 0, 0] : at;
+    const q = pose3(a);
+    const z = typeof a.length === "number" ? a[3] : (a.z ?? a.dz);
+    this.at = [q[0], q[1], q[2], z == null ? null : Number(z)];
+  }
+
+  computeInterface() {
+    return { ...IFACE0 };
+  }
+
+  *arcs() {}
+}
+
+export function goto(at) {
+  return new Goto(at);
+}
+
+/**
+ * v106: where a part's path starts, relative to the part's own origin: block.start ([x, y, θ, z?]) if set,
+ * else block.startPose() (Stack, SpineBrickwork, …), else [0, 0, 0, null]. goto(target) before the part
+ * travels to target ∘ start, so the part's origin (e.g. the cookie centroid, the spiral centre) lands
+ * on the target.
+ */
+export function startPoseOf(b) {
+  const s = b && b.start;
+  if (s && typeof s.length === "number" && s.length >= 2) {
+    return [Number(s[0]) || 0, Number(s[1]) || 0, Number(s[2]) || 0, s[3] == null ? null : Number(s[3])];
+  }
+  if (b && typeof b.startPose === "function") {
+    const q = b.startPose();
+    return [q[0] || 0, q[1] || 0, q[2] || 0, q[3] == null ? null : q[3]];
+  }
+  return [0, 0, 0, null];
+}
+
+/**
+ * v106: zero-width pen-up travel between two poses [x, y, θ, z] of one frame, as relative Arc leaves:
+ * Z up first, turn, line, turn, Z down last (extra.z absolute). null when nothing moves.
+ */
+export function travelBlock(from, to) {
+  const f = { width: 0, dw: 0, hl: 0, dhl: 0 };
+  const zFrom = from[3], zTo = to[3] == null ? zFrom : to[3];
+  const up = zTo > zFrom + 1e-9, down = zTo < zFrom - 1e-9;
+  const kids = [];
+  if (up) kids.push(new Arc(0, 0, { ...f, z: zTo }));
+  const zf = up || down ? { ...f, z: up ? zTo : zFrom } : f;
+  const c = Math.cos(from[2]), s = Math.sin(from[2]);
+  const dx = to[0] - from[0], dy = to[1] - from[1];
+  const rx = c * dx + s * dy, ry = -s * dx + c * dy;
+  const len = Math.hypot(rx, ry);
+  const dh = wrapAngle(to[2] - from[2]);
+  if (len > 1e-9) {
+    const aim = Math.atan2(ry, rx);
+    kids.push(new Arc(0, aim, zf), new Arc(len, 0, zf), new Arc(0, wrapAngle(dh - aim), zf));
+  } else if (Math.abs(dh) > 1e-12) {
+    kids.push(new Arc(0, dh, zf));
+  }
+  if (down) kids.push(new Arc(0, 0, { ...f, z: zTo }));
+  return kids.length ? new Seq(kids, { name: "travel" }) : null;
 }
 
 /** Replay the child n times. Implemented as a wrapping slice of n periods. */

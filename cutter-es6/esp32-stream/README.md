@@ -1346,3 +1346,16 @@ Tests: `node host/test-loopback.js`, `MODDABLE=... node host/test-loopback-http.
   are reached at once; later changes ramp at 3 / 1.5 °C/s (nozzle) and 1 / 0.5 °C/s (bed).
 * Tests: `node host/test-printer-sim.js` (preheatFirst), `node host/test-loopback.js` (retry keeps the oks), `node host/test-job.js`,
   `MODDABLE=... node host/test-loopback-http.mjs` (duck job via print3D, fnv 5caddcf2).
+
+## v106: seq + goto placement, examples
+
+* Placement is seq(goto(pose), part, …) (es6/blocks.js Goto, place.js); place / arrange build the same seq. es6-cb/cutter-cb.js
+  follows seq + goto (stored travel rows), so cutter jobs keep the allocation-free cutter-cb path; no new modules in manifest.json
+  (place.js now imports turtle-graphics.js, already in the manifest).
+* The duck example puts its centroid at (100, 100): **duck checksum 667f07fc** (35,247 lines, 1,135,887 B; v99–v105: 5caddcf2), updated in
+  host/test-job.js, test-loopback-http.mjs, cdp-app.mjs, run-host.sh, test-job-http.sh (test-idf-free.js / test-loopback.js build
+  their own duck with the old arrange([place(...)]) form and still get 5caddcf2 — the compatibility check).
+* New examples hotendPrimer, starCutter, buildPlate run on the board as they are (load("brickwork").cookieCutter). Reflash
+  (~/bin/flash-cutter.sh) so the board and 10.0.0.39/app/ get v106.
+* Tests: node host/test-place.js (goto / start / rigid nesting / arrange compat / area + centroid / the four examples as jobs,
+  cutter-cb == generator), node host/test-job.js, MODDABLE=... node host/test-loopback-http.mjs (duck job, fnv 667f07fc).
