@@ -1,6 +1,6 @@
 # Drawing REPL — progress
 
-Handoff for the next chat. Last updated 2026-12-14 (v107c).
+Handoff for the next chat. Last updated 2026-12-14 (v107d).
 
 **Goal:** arc-only turtle. Primitive is the circular arc. Live geometry is `[[s, Δθ], …]` plus a start pose. The document is a tree of **blocks** (stream operators); flatten only to draw, hit-test, or export. 3D-printing extrusion paths are the goal.
 
@@ -454,3 +454,7 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Walkers start at z = 0. No phantom first ring.
 - Right rail: Preview / 3D / Objects / Log. Run does not auto-open views.
 - SW was `cutter-offline-v68-20261124`. Bump it.
+
+## v107d: mirror scratch buffer made at run time (reflash)
+- v107c board test: every POST /gcode/exchange failed with "not extensible or not writable". Cause: v107b put the 160 B line scratch (`const LINE = new Uint8Array(160)`) at module level in es6-cb/app-sink.js; preloaded modules are frozen into flash on the board, so writing it threw. Node tests could not see it. Fix: the scratch is created inside lineQueue() at run time. Rule: no mutable module-level objects in preloaded es6-cb modules.
+- Next (agreed, not built): v108 placeat composition, pose patterns (grid/hexGrid/ring), Block chain methods; see GB plan in memory / v108-plan.md.

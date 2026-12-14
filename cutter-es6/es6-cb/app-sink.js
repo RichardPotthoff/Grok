@@ -18,9 +18,10 @@
 export const SINKS = ["uart", "app", "both"];
 export const sinkOf = (v) => (v === "app" || v === "both" ? v : "uart");
 
-const LINE = new Uint8Array(160);   // one line at a time (G-code lines are < 160 B; longer ones are joined from pieces)
+// v107d: the 160 B line scratch is made per queue at run time (inside lineQueue). A module-level typed array in a
+// preloaded module is frozen into flash on the board, so writing it threw "not extensible or not writable".
 /** the first k bytes of LINE as a string (one allocation; a plain loop if apply() cannot take a typed array) */
-function piece(k) {
+function piece(LINE, k) {
   const v = LINE.subarray(0, k);
   try { return String.fromCharCode.apply(null, v); }
   catch (e) { let t = ""; for (let i = 0; i < k; i++) t += String.fromCharCode(v[i]); return t; }
@@ -29,6 +30,7 @@ function piece(k) {
 export function lineQueue(capacity, drop) {
   const cap = capacity | 0;
   const q = new Uint8Array(cap);
+  const LINE = new Uint8Array(160);   // one line at a time (G-code lines are < 160 B; longer ones are joined from pieces)
   let rd = 0, n = 0, lines = 0, dropped = 0;
   function dropLine() {
     while (n > 0) {
@@ -66,11 +68,11 @@ export function lineQueue(capacity, drop) {
           n--;
           if (b === 10) break;
           if (b === 13) continue;
-          if (k === LINE.length) { s += piece(k); k = 0; }
+          if (k === LINE.length) { s += piece(LINE, k); k = 0; }
           LINE[k++] = b;
         }
         lines--;
-        out.push(k ? (s ? s + piece(k) : piece(k)) : s);
+        out.push(k ? (s ? s + piece(LINE, k) : piece(LINE, k)) : s);
       }
       return out;
     },
