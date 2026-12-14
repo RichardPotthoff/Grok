@@ -53,7 +53,7 @@ export function makeDevice({ fetch, base, timeoutMs = 6000, pageProtocol = "" })
       throw new DeviceError("an https page cannot reach " + b + " (mixed content): open the app from " + b + "/app/", { unreachable: true });
     const ctl = typeof AbortController === "function" ? new AbortController() : null;
     const timer = ctl ? setTimeout(() => ctl.abort(), timeout) : null;
-    let r;
+    let r, data;
     try {
       r = await fetch(b + path, {
         method,
@@ -62,13 +62,16 @@ export function makeDevice({ fetch, base, timeoutMs = 6000, pageProtocol = "" })
         cache: "no-store",
         signal: ctl ? ctl.signal : undefined,
       });
+      // v107c: the timeout also covers reading the body (v107 cleared it after the headers: a stalled body hung forever)
+      const ct = (r.headers && r.headers.get && r.headers.get("content-type")) || "";
+      data = /json/.test(ct) ? await r.json().catch(() => null) : await r.text();
+      if (r.ok && /json/.test(ct) && data === null) throw new DeviceError("unreadable reply (not JSON) from " + b + path, { unreachable: true });
     } catch (e) {
+      if (e instanceof DeviceError) throw e;
       throw new DeviceError(b + " unreachable" + (e && e.name === "AbortError" ? " (timeout)" : ""), { unreachable: true, cause: e });
     } finally {
       if (timer) clearTimeout(timer);
     }
-    const ct = (r.headers && r.headers.get && r.headers.get("content-type")) || "";
-    const data = /json/.test(ct) ? await r.json().catch(() => null) : await r.text();
     if (!r.ok) {
       const msg = data && typeof data === "object" && data.error
         ? (typeof data.error === "string" ? data.error : formatJobError(data.error))
@@ -201,18 +204,26 @@ export function treeNodes(list, state) {
  * request, so the board's paced inflight window waits for the simulated printer like for a real one.
  * The sim is stepped by real time x speed() (speed 0 = as fast as the board sends: runUntilIdle each round).
  *   const lb = runLoopback({ device, sim, sink: "app", speed: () => 20, onState(s, r), onEnd(info) });
- *   lb.stop();   lb.done (a promise)
+ *   lb.stop();   lb.done (a promise, never rejects: onEnd always runs)
  * Needs sim.onReply to be routed here: runLoopback sets it (a previous onReply is still called).
  * now / sleep can be replaced (tests).
+ * v107c: nothing stops silently any more (v107: an exception in the loop rejected the unobserved promise, a request that never
+ * settled hung it; either way the board waited for acks until "stuck: no ack for 60 s"):
+ *   exchangeTimeoutMs  each POST /gcode/exchange is also raced against this timer (iOS Safari can leave a fetch pending)
+ *   onRetry(err, n)    a failed / unreadable / timed out exchange; retried (oks kept) up to `retries` times, then onError + end
+ *   onStall(s, why)    watchdog: no exchange finished and the sim did not move for stallMs (why: pending request, sim not taking lines,
+ *                      page hidden, ...); repeats every stallMs while the stall lasts
  */
 export function runLoopback({ device, sim, sink = "app", speed = () => 1, maxLines = 32, intervalMs = 40,
   now = () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
-  sleep = (ms) => new Promise((r) => setTimeout(r, ms)), onState = null, onEnd = null, onError = null }) {
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)), onState = null, onEnd = null, onError = null,
+  onRetry = null, onStall = null, stallMs = 15000, exchangeTimeoutMs = 12000, retries = 5 }) {
   const rx = [];
   const backlog = []; // lines the sim's receive queue did not take yet
   const prev = sim.onReply;
   sim.onReply = (t) => { if (sink === "app") rx.push(t); if (prev) prev(t); };
-  let stopped = false, rounds = 0, errors = 0, last = null;
+  let stopped = false, finished = false, rounds = 0, errors = 0, last = null;
+  let reqSince = null, progressAt = now(), warnAt = 0, simKey = "";
   let t = now();
   const step = () => {
     const t1 = now();
@@ -221,6 +232,15 @@ export function runLoopback({ device, sim, sink = "app", speed = () => 1, maxLin
     else sim.runUntilIdle(3600);
     t = t1;
     while (backlog.length && sim.feedLine(backlog[0])) backlog.shift();
+  };
+  /** one POST /gcode/exchange: a reply object, or an Error (also when the fetch never settles or the body is not JSON) */
+  const exchangeOnce = (batch) => {
+    let timer;
+    const limit = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("no reply from the board for " + Math.round(exchangeTimeoutMs / 1000) + " s")), exchangeTimeoutMs); });
+    return Promise.race([device.exchange({ rx: batch, maxLines }), limit]).then((r) => {
+      if (!r || typeof r !== "object" || (r.lines !== undefined && !Array.isArray(r.lines))) throw new Error("unreadable reply from the board");
+      return r;
+    }).finally(() => clearTimeout(timer));
   };
   const loop = async () => {
     for (;;) {
@@ -231,23 +251,28 @@ export function runLoopback({ device, sim, sink = "app", speed = () => 1, maxLin
       // v104 dropped them, the board then waited for 32 acks until its 60 s watchdog said "stuck")
       const batch = sink === "app" ? rx.slice() : [];
       try {
-        r = await device.exchange({ rx: batch, maxLines });
+        reqSince = now();
+        r = await exchangeOnce(batch);
+        reqSince = null;
         if (batch.length) rx.splice(0, batch.length);
         errors = 0;
       } catch (e) {
-        if (++errors >= 5) { if (onError) onError(e); return { error: e, rounds, last }; }
+        reqSince = null;
+        if (++errors >= retries) { if (onError) onError(e); return { error: e, rounds, last }; }
+        if (onRetry) onRetry(e, errors);
         await sleep(500);
         continue;
       }
       rounds++;
+      progressAt = now();
       last = r;
       for (const l of r.lines || []) {
         if (backlog.length || !sim.feedLine(l)) backlog.push(l);
       }
       step();
       if (onState) onState(sim.getState(), r);
-      const finished = r.done && !(r.lines && r.lines.length) && !backlog.length;
-      if (finished) {
+      const over = r.done && !(r.lines && r.lines.length) && !backlog.length;
+      if (over) {
         // let the sim finish what it holds (real time x speed), then report
         while (!stopped && !sim.isIdle()) { await sleep(intervalMs); step(); if (onState) onState(sim.getState(), r); }
         return { done: true, rounds, last };
@@ -256,6 +281,34 @@ export function runLoopback({ device, sim, sink = "app", speed = () => 1, maxLin
       else if (Number(speed()) > 0) await sleep(intervalMs);
     }
   };
-  const done = loop().then((info) => { sim.onReply = prev; if (onEnd) onEnd(info); return info; });
+  // watchdog: a loop that hangs cannot report itself, so this runs on its own timer
+  const why = () => {
+    if (reqSince !== null) return "waiting " + Math.round((now() - reqSince) / 1000) + " s for the board's reply to POST /gcode/exchange";
+    let s = null;
+    try { s = sim.getState(); } catch (e) { /* reported below */ }
+    if (backlog.length) return "the simulated printer takes no lines: " + backlog.length + " waiting" + (s ? ", buffer " + s.bufferUsed + "/" + s.bufferSize + (s.blocked ? ", wait " + s.blocked : "") : "");
+    if (typeof document !== "undefined" && document.hidden) return "the page is hidden (the browser pauses timers)";
+    return "no exchange finished";
+  };
+  const watch = () => {
+    if (stopped || finished) return;
+    const t1 = now();
+    const key = sim.linesReceived + ":" + sim.moveIndex;
+    if (key !== simKey) { simKey = key; progressAt = t1; return; }
+    if (t1 - progressAt >= stallMs && t1 - warnAt >= stallMs) {
+      warnAt = t1;
+      if (onStall) onStall(Math.round((t1 - progressAt) / 1000), why());
+    }
+  };
+  const wd = typeof setInterval === "function" && stallMs > 0 ? setInterval(watch, Math.max(10, Math.min(1000, stallMs >> 2))) : null;
+  const done = loop()
+    .catch((e) => ({ error: e, rounds, last }))
+    .then((info) => {
+      finished = true;
+      if (wd !== null) clearInterval(wd);
+      sim.onReply = prev;
+      if (onEnd) onEnd(info);
+      return info;
+    });
   return { stop() { stopped = true; }, done, get rounds() { return rounds; } };
 }

@@ -12,7 +12,7 @@ import { cutterCursor, cursorReset } from "../../es6-cb/cutter-cursor.js";
 import { gcodeRing } from "../../es6-cb/gcode-ring.js";
 import { uartStream } from "../../es6-cb/uart-stream.js";
 import { lineQueue, exchange, feedRx, sinkOf } from "../../es6-cb/app-sink.js";
-import { runLoopback } from "../../es6/device-client.js";
+import { runLoopback, makeDevice } from "../../es6/device-client.js";
 import { PrinterSim, fnv1a, FNV_INIT } from "../../es6/printer-sim.js";
 
 const DUCK = { lines: 35247, bytes: 1122556 };
@@ -90,6 +90,42 @@ const ok = (c, msg) => { assert.ok(c, msg); pass++; };
   ok(idle.ok && idle.done && idle.lines.length === 0 && idle.state === "idle", "exchange without a stream");
 }
 
+// v107b: a mirrored exchange allocates per LINE, not per character (board: XS slot / chunk heap growth -> "memory full")
+{
+  const long = "G1 X" + "9".repeat(200);   // > the 160 B line buffer: joined from pieces
+  const src = new TextEncoder().encode("G1 X1.000 Y2.000 E3.000\r\n" + long + "\n\nG1 X5\n");
+  const q = lineQueue(300, true);
+  for (let i = 0; i < 40; i++) q.popLines(9);   // move rd around the ring so lines wrap
+  q.write(0, src.length, src);
+  let calls = 0;
+  const fcc = String.fromCharCode;
+  String.fromCharCode = function (...a) { calls++; return fcc.apply(String, a); };
+  let got;
+  try { got = q.popLines(9); } finally { String.fromCharCode = fcc; }
+  ok(JSON.stringify(got) === JSON.stringify(["G1 X1.000 Y2.000 E3.000", long, "", "G1 X5"]), "popLines: CR dropped, long line joined, blank kept");
+  ok(calls <= got.length + 1, "popLines: one fromCharCode per line, not per char (" + calls + " calls, " + got.length + " lines; v107: " + src.length + ")");
+  // exchange() while the stream runs must not build stream.stats() (26 fields + strings) on every poll
+  const { block, printer } = buildDuck();
+  const cur = cutterCursor(cutterCbState(block));
+  cursorReset(cur);
+  const ring = gcodeRing(printer, cur, { ring: 2048, now: Date.now });
+  const q2 = lineQueue(2048, true);
+  const st = uartStream(ring, { write: (pos, k) => { q2.write(pos, k, ring.buf); return k; }, defer: (fn) => setImmediate(fn), later, now: Date.now },
+    { mode: "paced", inflight: 4, sliceMs: 5, hash: true, onDone() {} });
+  st.start();
+  await tick();
+  let statsCalls = 0;
+  const real = st.stats;
+  st.stats = () => { statsCalls++; return real(); };
+  const r = exchange({ maxLines: 64 }, { sink: "both", stream: st, queue: q2 });
+  st.stats = real;
+  ok(st.state === "running" && statsCalls === 0, "exchange while running: no stream.stats() call (" + statsCalls + ")");
+  ok(r.state === "running" && r.done === false && r.stats.lines === st.linesSent && r.stats.bytes === st.bytes && r.stats.inflight === st.linesSent - st.acks, "exchange counters = stream counters");
+  st.stop();
+  const r2 = exchange({}, { sink: "both", stream: st, queue: q2 });
+  ok(r2.state === "stopped" && typeof r2.stats.fnv === "string", "final exchange carries the fnv (" + r2.stats.fnv + ")");
+}
+
 // 1. sink "app": a slow printer (buffer 4, 1x) holds the stream at inflight 16; then fast, to the end
 {
   const b = board("app", 16);
@@ -164,6 +200,61 @@ for (const [label, interval, rate] of [["fast poll", 1, 60], ["slow poll", 60, 3
   ok(calls[1].length === 3 && calls[1].every((t) => t === "ok"), "retry: the failed request carried the 3 oks");
   ok(calls[2].length === 3 && calls[2].every((t) => t === "ok"), "retry: the next request sends the same 3 oks again (" + JSON.stringify(calls[2]) + ")");
   ok(calls.length === 3, "retry: nothing sent twice after success");
+}
+
+// v107c: the loopback never stops silently (v107: an unreadable reply threw inside the async loop, the rejected promise had no
+// observer, onEnd never ran and the board waited for acks until "stuck"; a request that never settled hung it the same way)
+{
+  const mkSim = () => new PrinterSim({ bufferSize: 4, instantTemp: true });
+  const fast = { speed: () => 0, intervalMs: 1, sleep: () => new Promise((r) => setTimeout(r, 2)), stallMs: 0 };
+  // a) unreadable replies (null / not an object): retried, logged, then the loop ends with an error and onEnd runs
+  {
+    const retries = [], ends = [];
+    const lb = runLoopback({ ...fast, device: { exchange: async () => null }, sim: mkSim(), sink: "app", onRetry: (e, k) => retries.push(k), onEnd: (i) => ends.push(i) });
+    const info = await lb.done;
+    ok(info.error && /unreadable/.test(info.error.message) && retries.join() === "1,2,3,4" && ends.length === 1, "null reply: 4 retries logged, then error + onEnd (" + (info.error && info.error.message) + ")");
+  }
+  // b) an exception inside the loop (the sim throws) ends it with onEnd instead of an unhandled rejection
+  {
+    const sim = mkSim();
+    sim.feedLine = () => { throw new Error("boom"); };
+    const ends = [];
+    const lb = runLoopback({ ...fast, device: { exchange: async () => ({ ok: true, lines: ["G1 X1"], done: false, stats: {} }) }, sim, sink: "app", onEnd: (i) => ends.push(i) });
+    const info = await lb.done;
+    ok(info.error && info.error.message === "boom" && ends.length === 1, "exception in the loop: done resolves with the error, onEnd ran");
+  }
+  // c) a request that never settles (iOS fetch): exchange timeout -> retry, and the watchdog reports it
+  {
+    let calls = 0;
+    const stalls = [], retries = [];
+    const device = { exchange: () => { calls++; return calls === 1 ? new Promise(() => {}) : Promise.resolve({ ok: true, lines: [], done: true, stats: {} }); } };
+    const lb = runLoopback({ ...fast, device, sim: mkSim(), sink: "app", stallMs: 60, exchangeTimeoutMs: 150, onStall: (s, why) => stalls.push(why), onRetry: (e) => retries.push(e.message) });
+    const info = await lb.done;
+    ok(info.done && calls === 2 && /no reply from the board/.test(retries[0]), "hung request: timed out after 0.15 s, retried, finished (" + retries[0] + ")");
+    ok(stalls.length >= 1 && /waiting .* for the board's reply/.test(stalls[0]), "watchdog logged the stall: " + stalls[0]);
+  }
+  // d) a healthy run never calls onStall
+  {
+    const stalls = [];
+    let n = 0;
+    const device = { exchange: async () => (++n < 30 ? { ok: true, lines: ["G1 X" + n], done: false, stats: {} } : { ok: true, lines: [], done: true, stats: {} }) };
+    const lb = runLoopback({ ...fast, device, sim: mkSim(), sink: "app", stallMs: 200, onStall: (s, why) => stalls.push(why) });
+    const info = await lb.done;
+    ok(info.done && stalls.length === 0, "healthy loop: no stall report");
+  }
+  // e) makeDevice: the timeout covers the body, and a non-JSON reply is an error (v107 returned null and the loop crashed on r.lines)
+  {
+    const slowBody = (url, o) => Promise.resolve({ ok: true, status: 200, headers: new Map([["content-type", "application/json"]]),
+      json: () => new Promise((_, rej) => o.signal.addEventListener("abort", () => rej(Object.assign(new Error("aborted"), { name: "AbortError" })))) });
+    const dev = makeDevice({ fetch: slowBody, base: "10.0.0.39", timeoutMs: 80 });
+    let err = null;
+    try { await dev.exchange({}); } catch (e) { err = e; }
+    ok(err && err.unreachable, "exchange with a stalled body fails after the timeout (" + (err && err.message) + ")");
+    const garbled = () => Promise.resolve({ ok: true, status: 200, headers: new Map([["content-type", "application/json"]]), json: async () => { throw new SyntaxError("bad json"); } });
+    err = null;
+    try { await makeDevice({ fetch: garbled, base: "10.0.0.39" }).exchange({}); } catch (e) { err = e; }
+    ok(err && /unreadable reply/.test(err.message), "a 200 reply that is not JSON throws (" + (err && err.message) + ")");
+  }
 }
 console.log("all " + pass + " loopback checks passed");
 process.exit(0);

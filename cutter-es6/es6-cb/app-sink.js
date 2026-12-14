@@ -18,6 +18,14 @@
 export const SINKS = ["uart", "app", "both"];
 export const sinkOf = (v) => (v === "app" || v === "both" ? v : "uart");
 
+const LINE = new Uint8Array(160);   // one line at a time (G-code lines are < 160 B; longer ones are joined from pieces)
+/** the first k bytes of LINE as a string (one allocation; a plain loop if apply() cannot take a typed array) */
+function piece(k) {
+  const v = LINE.subarray(0, k);
+  try { return String.fromCharCode.apply(null, v); }
+  catch (e) { let t = ""; for (let i = 0; i < k; i++) t += String.fromCharCode(v[i]); return t; }
+}
+
 export function lineQueue(capacity, drop) {
   const cap = capacity | 0;
   const q = new Uint8Array(cap);
@@ -49,16 +57,20 @@ export function lineQueue(capacity, drop) {
     popLines(max) {
       const out = [];
       while (lines > 0 && out.length < max) {
-        let s = "";
+        // v107b: ONE string per line. v107 built it with s += String.fromCharCode(b): ~25 temporary strings (slot + chunk each)
+        // per line, 750 per 30-line reply; on the board that filled the 45 KB chunk heap and made XS grow into the system heap
+        let k = 0, s = "";
         for (;;) {
           const b = q[rd];
           rd = rd + 1 === cap ? 0 : rd + 1;
           n--;
           if (b === 10) break;
-          if (b !== 13) s += String.fromCharCode(b);
+          if (b === 13) continue;
+          if (k === LINE.length) { s += piece(k); k = 0; }
+          LINE[k++] = b;
         }
         lines--;
-        out.push(s);
+        out.push(k ? (s ? s + piece(k) : piece(k)) : s);
       }
       return out;
     },
@@ -97,10 +109,14 @@ export function exchange(req, ctx) {
   if (max > 64) max = 64;
   if (sink === "app" && req && Array.isArray(req.rx)) feedRx(stream, req.rx, ctx.scratch);
   const lines = q ? q.popLines(max) : [];
-  const s = stream ? stream.stats() : { state: "idle", lines: 0, bytes: 0, acks: 0 };
-  const running = s.state === "running";
-  const out = { ok: true, sink, state: s.state, done: !running && (!q || q.lines === 0), lines,
-    stats: { lines: s.lines, bytes: s.bytes, fnv: s.fnv, inflight: (s.lines || 0) - (s.acks || 0) } };
+  // v107b: stream.stats() builds a 26-field object + the fnv strings; at ~4 exchanges / s on the board that was garbage for nothing.
+  // While the job runs the reply carries the counters only; the final reply (stream over) carries stats().fnv too.
+  const state = stream ? stream.state : "idle";
+  const running = state === "running";
+  const fin = stream && !running ? stream.stats() : null;
+  const nl = stream ? stream.linesSent : 0, na = stream ? stream.acks : 0;
+  const out = { ok: true, sink, state, done: !running && (!q || q.lines === 0), lines,
+    stats: { lines: nl, bytes: stream ? stream.bytes : 0, fnv: fin ? fin.fnv : undefined, inflight: nl - na } };
   if (q && q.dropped) out.dropped = q.dropped;
   return out;
 }

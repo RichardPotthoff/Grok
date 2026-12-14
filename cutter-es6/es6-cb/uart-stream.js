@@ -215,5 +215,9 @@ export function uartStream(ring, io, opts) {
     },
     stats,
     get state() { return state; },
+    // v107b: cheap counters for POST /gcode/exchange (stats() builds a 26-field object and strings)
+    get linesSent() { return ring.linesSent; },
+    get bytes() { return ring.consumed; },
+    get acks() { return acks; },
   };
 }

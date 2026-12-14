@@ -1384,3 +1384,43 @@ Tests: `node host/test-loopback.js`, `MODDABLE=... node host/test-loopback-http.
   `node pi/printer_sim.mjs --stdio --instant-temp --speed 100000 --out job.gcode < part.gcode` cleans a G-code file the same way.
 * Tests: `node host/test-place.js` (71 checks, incl. an early-ending block and a Helix cut off at z = 2), `node pi/printer_sim.mjs --selftest`
   (13), `node ../es6-cb/test-helix.js`, `node host/test-job.js`. sw.js cache cutter-offline-v107-20261213. Reflash (~/bin/flash-cutter.sh) to get v107 on the board.
+
+## v107b: mirror memory fix (sink "both" / POST /gcode/exchange)
+
+* Board log of a mirrored buildPlate (generator cursor): system free 46,792 B before the stream, ~20,000 at its start, then 10,812 -> 1,628 as the XS
+  heaps grew once (slot 130,928 -> 139,088 B, chunk 40,960 -> 45,056 B), network bytes 0, "XS abort: memory full", SW_CPU_RESET. Slot used was
+  115-135 K of 131 K and chunk used 33-42 K of 41-45 K throughout; sink uart with the same job is fine.
+* es6-cb/app-sink.js popLines: one string per line (was one per character, ~25 temporaries per line). exchange() uses new uartStream
+  getters linesSent, bytes, acks; stats() (with fnv) only when the stream is over. Reply format unchanged.
+* Heap creation (manifest.json: slot heap 4096 slots + 512, chunk 40960 + 4096) is left as is: the increments only size the growth steps.
+* Test: node host/test-loopback.js (37 checks). Confirm on the board: instruments "System bytes free" stays > ~10,000 during a mirrored buildPlate and
+  slot / chunk available stop growing. Reflash (~/bin/flash-cutter.sh); the app / sw.js are unchanged.
+
+## v107c: App Sim / mirror loop never stops silently (app side; includes v107b)
+
+* Board log (sink app, buildPlate): 896 lines sent, 864 acks, no network traffic, "stuck: no ack for 60074 ms with 32 lines outstanding".
+  The board was fine; the app had stopped polling POST /gcode/exchange without a message.
+* es6/device-client.js: runLoopback races each exchange against exchangeTimeoutMs (12 s), retries failed / unreadable replies with the oks kept
+  (onRetry, 5 times), ends through .catch so onEnd always runs, and has a watchdog (stallMs 15 s, onStall(s, why)). makeDevice.req keeps its timeout
+  while the body is read and throws on a 200 reply that is not JSON. drawing_anyui_main.js logs retries and stalls. sw.js cache cutter-offline-v107c-20261214.
+* No board change: reflash only to get the new app (/app/) onto the board. Test: node host/test-loopback.js (44 checks).
+
+## v107b: mirror memory fix (sink "both" / POST /gcode/exchange)
+
+* Board log of a mirrored buildPlate (generator cursor): system free 46,792 B before the stream, ~20,000 at its start, then 10,812 -> 1,628 as the XS
+  heaps grew once (slot 130,928 -> 139,088 B, chunk 40,960 -> 45,056 B), network bytes 0, "XS abort: memory full", SW_CPU_RESET. Slot used was
+  115-135 K of 131 K and chunk used 33-42 K of 41-45 K throughout; sink uart with the same job is fine.
+* es6-cb/app-sink.js popLines: one string per line (was one per character, ~25 temporaries per line). exchange() uses new uartStream
+  getters linesSent, bytes, acks; stats() (with fnv) only when the stream is over. Reply format unchanged.
+* Heap creation (manifest.json: slot heap 4096 slots + 512, chunk 40960 + 4096) is left as is: the increments only size the growth steps.
+* Test: node host/test-loopback.js (37 checks). Confirm on the board: instruments "System bytes free" stays > ~10,000 during a mirrored buildPlate and
+  slot / chunk available stop growing. Reflash (~/bin/flash-cutter.sh); the app / sw.js are unchanged.
+
+## v107c: App Sim / mirror loop never stops silently (app side; includes v107b)
+
+* Board log (sink app, buildPlate): 896 lines sent, 864 acks, no network traffic, "stuck: no ack for 60074 ms with 32 lines outstanding".
+  The board was fine; the app had stopped polling POST /gcode/exchange without a message.
+* es6/device-client.js: runLoopback races each exchange against exchangeTimeoutMs (12 s), retries failed / unreadable replies with the oks kept
+  (onRetry, 5 times), ends through .catch so onEnd always runs, and has a watchdog (stallMs 15 s, onStall(s, why)). makeDevice.req keeps its timeout
+  while the body is read and throws on a 200 reply that is not JSON. drawing_anyui_main.js logs retries and stalls. sw.js cache cutter-offline-v107c-20261214.
+* No board change: reflash only to get the new app (/app/) onto the board. Test: node host/test-loopback.js (44 checks).

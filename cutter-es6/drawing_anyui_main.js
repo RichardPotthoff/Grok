@@ -2143,6 +2143,8 @@ function startLoop(sink) {
       sink,
       speed: () => simSpeed,
       maxLines: sink === "both" ? 64 : 32,
+      onRetry: (err, n) => { repl.note(label + ": exchange failed (" + err.message + "), retry " + n); publishLog(); },
+      onStall: (s, why) => { repl.note(label + ": no progress for " + s + " s (" + why + ")"); publishLog(); },
       onEnd: (info) => {
         if (loop === me) loop = null;
         const st = sim.getState();

@@ -1,6 +1,6 @@
 # Drawing REPL — progress
 
-Handoff for the next chat. Last updated 2026-12-13 (v107).
+Handoff for the next chat. Last updated 2026-12-14 (v107c).
 
 **Goal:** arc-only turtle. Primitive is the circular arc. Live geometry is `[[s, Δθ], …]` plus a start pose. The document is a tree of **blocks** (stream operators); flatten only to draw, hit-test, or export. 3D-printing extrusion paths are the goal.
 
@@ -55,6 +55,50 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Examples is a read-only folder: opening an example uses the JS string constant and is not copied into localStorage. Stored `Examples/...` copies that still match the built-in text are dropped on load; edited copies are moved to `trash/Examples/...`. Edits can be kept with **Save copy** under a user path.
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
+
+## App Sim / mirror loop never stops silently (v107c, includes v107b; reflash)
+- **Symptom (Richard, source ESP32 -> App Sim, buildPlate, board v107):** the app log ended at "ESP32 -> App Sim: started"; the board got 896 lines,
+  864 acks, then no network traffic at all (sockets 3 -> 1) and stopped itself with "stuck: no ack for 60 s, 32 lines outstanding". The board was healthy.
+- **What the code allows (es6/device-client.js runLoopback, v107):** the loop is an async function whose promise is only observed through
+  .then(onEnd). (1) Any exception in it (a reply that is not an object, a throw from the sim) rejected an unobserved promise: no log, no onEnd,
+  no more polling. makeDevice.req returned null for a 200 reply whose JSON did not parse, and the loop then died on r.lines (reproduced in
+  host/test-loopback.js: "Cannot read properties of null (reading 'lines')"). (2) req() cleared its 8 s timer once the headers had arrived, so a
+  body that never finished (iOS Safari) hung the loop forever; fetch ignoring abort did the same. Both end exactly as logged: no requests, the board
+  waits for its 32 acks, "stuck" after 60 s. Which of the two happened on the iPad is not proven (nothing was logged); the board shows only that the
+  app stopped asking.
+- **Checked and ruled out:** the loop is driven by setTimeout, not requestAnimationFrame; the 3D view only reads sim.getState() in followFrame (with no mesh
+  it calls view.setSim(null) and shows the label), nothing waits for a mesh, index count or the Print Sim player. No planner / rxLimit deadlock: 32 in flight
+  <= rxLimit 64 and the sim frees its 16 slots by time; the host run of Richard's buildPlate (sink app, inflight 32, speed 20) ran 8,500 lines without a stall.
+- **Fix:** runLoopback: each POST /gcode/exchange is raced against exchangeTimeoutMs (12 s); a failed / timed-out / unreadable reply is retried with the oks
+  kept (onRetry -> log "exchange failed (...), retry n"), after 5 failures onError + end; any exception in the loop ends it through .catch so
+  onEnd always runs ("err ESP32 -> App Sim: ..."); watchdog (own timer, stallMs 15 s) logs "ESP32 -> App Sim: no progress for N s (why)" with the
+  reason (waiting for the board's reply / simulated printer takes no lines + buffer / page hidden / no exchange finished). makeDevice.req: the
+  timeout covers the body, and a 200 JSON reply that does not parse throws "unreadable reply". Drawing app: onRetry / onStall write to the log.
+- Tests: node host/test-loopback.js (44; new: null reply, exception in the loop, hung request + watchdog, healthy run without a stall report, stalled body,
+  non-JSON reply). sw.js cache cutter-offline-v107c-20261214. Reflash (~/bin/flash-cutter.sh): the app is served from the board.
+- If it happens again the log now says why. A "waiting N s for the board's reply" means Safari / Wi-Fi; "page hidden" means iPadOS paused the page
+  (screen lock, tab switch): keep the screen on, or use sink uart.
+
+## Mirror memory fix (v107b, on top of v107; reflash)
+- **Symptom (Richard, buildPlate, ESP32 -> UART + Mirror to 3D):** the console showed "XS abort: memory full" ~10 s into the print (UART 1,197 lines,
+  mirror 366), then SW_CPU_RESET; the Wi-Fi was already dead before that. Instruments: system bytes free 46,792 before the stream, ~20,000 at its
+  start, 10,812 -> 1,628 once the XS heaps grew (slot available 130,928 -> 139,088 = +512 slots, chunk 40,960 -> 45,056 = +4,096 B); network bytes
+  went to 0; slot used 115-135 K of 131 K and chunk used 33-42 K of 41-45 K the whole time. The same job with sink uart runs to the end.
+- **Cause:** with ~12 KB of slack in each XS heap and ~20 KB of system heap left after the generator job is compiled, every
+  POST /gcode/exchange has to fit its garbage there. v107 made it large: popLines built each line with s += String.fromCharCode(b), ~25
+  temporary strings (slot + chunk) per line, ~750 per 30-line reply (the app polls ~4 / s with ~30 lines each: network read 1.8-3.2 KB/s, written
+  5-10 KB/s), plus stream.stats() (26 fields, 3 strings) per poll. That garbage forced GCs and the heap growth steps (malloc of 8 KB / 4 KB from
+  the system heap that lwIP and Wi-Fi also use) until malloc failed. The duck (cutter-cb, no generator) leaves much more room, which is why it was fine.
+- **Fix:** es6-cb/app-sink.js popLines makes ONE string per line (String.fromCharCode.apply on a 160-byte scratch view; plain loop fallback;
+  longer lines are joined from pieces). exchange() reads the stream's counters through three new getters in es6-cb/uart-stream.js
+  (linesSent, bytes, acks) instead of stats(); stats() (fnv) is built only once the stream is over. The JSON reply is unchanged for the app.
+  Per 30-line reply: ~750 temporary strings -> 30; no 26-field object per poll. Not changed: queue size (2 KB), maxLines (64), poll interval, heap
+  creation settings (slot incremental 512, chunk incremental 4096 only set the growth steps; a cap would just abort earlier).
+- **Not measured on the board** (no XS here). Watch in the console instruments during a mirrored buildPlate: "System bytes free" (column 12) should
+  stay above ~10,000 for the whole print (v107: 20,000 -> 1,600 in 5 s), slot / chunk available should stop growing (130,928 / 40,960, then flat),
+  and network bytes read / written must not drop to 0. If it still falls, the next step is a governor (stop mirroring when system free < 8 KB).
+- Tests: node host/test-loopback.js (37; new: one fromCharCode per line, long / CR / blank lines across a ring wrap, no stats() while running).
+  All other host tests unchanged. No app file changed, so sw.js stays cutter-offline-v107-20261213. Reflash (~/bin/flash-cutter.sh).
 
 ## placeat (walk-time travel), G-code file output (v107)
 - **placeat([x, y, θ, z?], block)** (es6/blocks.js PlaceAt, re-exported by place.js, on the REPL) replaces v106's goto, which is
