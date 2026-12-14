@@ -1,6 +1,6 @@
 # Drawing REPL — progress
 
-Handoff for the next chat. Last updated 2026-12-14 (v107d).
+Handoff for the next chat. Last updated 2026-12-14 (v107e).
 
 **Goal:** arc-only turtle. Primitive is the circular arc. Live geometry is `[[s, Δθ], …]` plus a start pose. The document is a tree of **blocks** (stream operators); flatten only to draw, hit-test, or export. 3D-printing extrusion paths are the goal.
 
@@ -458,3 +458,10 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 ## v107d: mirror scratch buffer made at run time (reflash)
 - v107c board test: every POST /gcode/exchange failed with "not extensible or not writable". Cause: v107b put the 160 B line scratch (`const LINE = new Uint8Array(160)`) at module level in es6-cb/app-sink.js; preloaded modules are frozen into flash on the board, so writing it threw. Node tests could not see it. Fix: the scratch is created inside lineQueue() at run time. Rule: no mutable module-level objects in preloaded es6-cb modules.
 - Next (agreed, not built): v108 placeat composition, pose patterns (grid/hexGrid/ring), Block chain methods; see GB plan in memory / v108-plan.md.
+
+## v107e: UART progress sync replaces the mirror; views cleared on Run; z-slider reset (reflash)
+- Mirror to 3D (Source ESP32 → UART) now sends a plain sink "uart" job: the board keeps no line queue for the app (the old "both" / POST /gcode/exchange code is still on the board, unused by the app). ESP32 → App Sim (sink "app") is unchanged.
+- The job carries `hash` (FNV-1a 32 of script text + printer settings); the app also saves {name, script, printer, hash} in localStorage `cutter.printJob`. The board stores the hash (16 chars max) and /status reports it as `hash`.
+- App: while the job runs it polls GET /status every 1.5 s, re-runs the saved script in its own DrawingRepl (printer = job.printer + the script's, as the board does; same G-code as Download), shows the mesh in the 3D view (cleared first) and feeds the PrinterSim the first `acks` lines (`lines` in free mode). Lost polls / Safari in the background: the next poll jumps ahead. Hash differs → "Mirror: this preview isn't the job on the printer", sync stops. Stops on done / stopped, a board restart, or 8 failed polls. Not started after a 202 restart-compile.
+- Run clears the 2D and 3D views first (also if the run fails). PathView.setMesh resets clipZ for a new mesh (z-slider back on top).
+- SW `cutter-offline-v107e-20261214`. Reflash needed (board main.js). Untested on the board; host tests: test-loopback, test-device-client, test-job pass.

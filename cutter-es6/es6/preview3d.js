@@ -188,7 +188,7 @@ export class PathView {
   setMesh(mesh) {
     const same = !!mesh && mesh === this.mesh;
     this.mesh = mesh && mesh.indices && mesh.indices.length ? mesh : null;
-    if (!same) { this.drawCount = null; this.nozzle = null; }
+    if (!same) { this.drawCount = null; this.nozzle = null; this.clipZ = null; } // v107e: a new mesh puts the Z clip back on top
     if (!this.mesh) { this.zMin = 0; this.zMax = 0; }
     if (!this.gl) return;
     const gl = this.gl;

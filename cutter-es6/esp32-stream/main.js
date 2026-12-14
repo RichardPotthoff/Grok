@@ -191,7 +191,7 @@ let port = null, stream = null, ring = null, lastLog = 0, startHeap = null, stre
 let portKey = "";
 // v104: where the stream's lines go (POST /job sink): "uart", "app" (loopback to the app's PrinterSim through
 // POST /gcode/exchange) or "both" (UART2 plus a drop-oldest copy for the app's 3D view); appQ: that line queue
-let sink = "uart", appQ = null, rxScratch = null;
+let sink = "uart", appQ = null, rxScratch = null, jobHash = "";   // v107e: jobHash = the app's id of the job (POST /job hash), reported in /status
 /** o: {baud, port, transmit, receive, driver, route, callbacks?, rxPollMs?}; reopened when anything changes */
 function openPortFor(o) {
   const key = JSON.stringify(o);
@@ -314,7 +314,7 @@ function status() {
   const d = port ? port.diag : {};
   const h = sampleHeap();
   const ended = !!streamEnd && stream && stream.state !== RUNNING;     // v87: frozen when the stream ends
-  return { bootId, ...s, sink, appQueue: appQ ? { lines: appQ.lines, bytes: appQ.bytes, dropped: appQ.dropped } : undefined, job: jobStatus(), memdiag: { ...MemDiag.info(), xs: MemDiag.xs(), stackFree: MemDiag.stack() }, baud: port ? port.baud : cfg.baud, maxLoopGapMs: ended ? streamEnd.maxLoopGapMs : beat.maxGap,
+  return { bootId, ...s, sink, hash: jobHash || undefined, appQueue: appQ ? { lines: appQ.lines, bytes: appQ.bytes, dropped: appQ.dropped } : undefined, job: jobStatus(), memdiag: { ...MemDiag.info(), xs: MemDiag.xs(), stackFree: MemDiag.stack() }, baud: port ? port.baud : cfg.baud, maxLoopGapMs: ended ? streamEnd.maxLoopGapMs : beat.maxGap,
     gcDuringStream: ended ? streamEnd.gcDuringStream : (startHeap ? gcState.total - startHeap.gcAcc : undefined),
     maxLoopGapSinceStreamEndMs: ended ? beat.maxGap : undefined, gcSinceStreamEnd: ended ? gcState.total - streamEnd.endGc : undefined,
     onWritable: s.onWritable, lastWritable: s.lastWritable,
@@ -540,6 +540,7 @@ async function postJob(body) {
   closePort();
   stream = ring = null;
   appQ = null; sink = "uart";
+  jobHash = typeof req.hash === "string" ? req.hash.slice(0, 16) : "";   // v107e
   Debug.gc();
   const before = { ...MemDiag.info(), xs: MemDiag.xs() };
   // v94: refuse (or restart for a fresh heap) before the parser runs out: XS aborts (reboots) if a parser chunk

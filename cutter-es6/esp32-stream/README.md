@@ -1405,6 +1405,11 @@ Tests: `node host/test-loopback.js`, `MODDABLE=... node host/test-loopback-http.
   while the body is read and throws on a 200 reply that is not JSON. drawing_anyui_main.js logs retries and stalls. sw.js cache cutter-offline-v107c-20261214.
 * No board change: reflash only to get the new app (/app/) onto the board. Test: node host/test-loopback.js (44 checks).
 
+## v107e: progress sync (Mirror to 3D over UART)
+
+- POST /job accepts `hash` (string, the app's id of the job: FNV-1a of script + printer settings); GET /status returns it as `hash` (first 16 chars). Nothing else is new on the board; the app uses sink "uart" and no longer uses POST /gcode/exchange for UART jobs (still there for sink "app" / "both").
+- The app polls GET /status (`state`, `lines`, `acks`, `mode`, `hash`), re-runs the saved script locally and feeds its printer simulator the first `acks` lines. A different hash means the preview is not the printing job. Reflash needed.
+
 ## v107b: mirror memory fix (sink "both" / POST /gcode/exchange)
 
 * Board log of a mirrored buildPlate (generator cursor): system free 46,792 B before the stream, ~20,000 at its start, then 10,812 -> 1,628 as the XS

@@ -46,7 +46,7 @@ import {
   restartDone,
   runLoopback,
 } from "./es6/device-client.js";
-import { PrinterSim } from "./es6/printer-sim.js";
+import { PrinterSim, fnv1a, FNV_INIT } from "./es6/printer-sim.js";
 import { printerDefaults, gcodeToMesh } from "./es6/gcode.js";
 
 const fill = {
@@ -359,7 +359,7 @@ const simCtl = new Html({
     '<label title="Where the G-code goes and where the readings come from">Source <select class="psim-src">' +
     '<option value="app">App Sim (offline)</option><option value="uart">ESP32 → UART</option><option value="loop">ESP32 → App Sim</option>' +
     "</select></label>" +
-    '<label class="psim-mirror" title="ESP32 → UART: the board also copies every line it sends to the app, which replays them in the 3D view (sink both; UART2 keeps the flow control)"><input type="checkbox" class="psim-mir"> Mirror to 3D</label>' +
+    '<label class="psim-mirror" title="ESP32 → UART: the app re-runs the job script and follows the ack count of the board in the 3D view (polls /status; the board sends the app no lines)"><input type="checkbox" class="psim-mir"> Mirror to 3D</label>' +
     '<select class="psim-job" title="Printable script for ▶ Run / Send job (scripts that return {print3D})"></select>' +
     '<button type="button" class="psim-run" data-ps="run">▶ Run</button>' +
     '<button type="button" data-ps="stop" title="Stop the app simulator (and, for ESP32 → App Sim, the board stream)">■</button>' +
@@ -997,8 +997,15 @@ async function runOne(idx, { quiet = false } = {}) {
   }
 }
 
+/** v107e: a run starts with empty 2D and 3D views: a failed or empty run must not leave an earlier result standing */
+function clearViews() {
+  repl.uses = [];
+  preview3d.setMesh(null);
+  publishStrokes();
+}
 async function runScript() {
   persist();
+  clearViews();
   if (examplePath) {
     try {
       await repl.run(exampleEditor.get("value") || "", {
@@ -2074,6 +2081,9 @@ async function sendJob(script = null) {
   const sink = jobSink();
   const job = { name: path, script: text, printer, start, mode, baud };
   if (sink !== "uart") job.sink = sink;
+  const syncIt = simSource === "uart" && simMirror && start;
+  const rec = syncIt ? { name: path, script: text, printer, hash: jobHash(text, printer) } : null; // v107e
+  if (rec) job.hash = rec.hash;
   repl.note("device: sending job " + path + " (" + text.length + " chars) …");
   publishLog();
   showPrinter();
@@ -2085,8 +2095,9 @@ async function sendJob(script = null) {
       publishLog();
       await waitRestart(r.bootId);
     } else {
-      repl.note("device: job " + r.id + " compiled in " + r.ms + " ms (" + r.cursor + ")" + (r.started ? (r.started.error ? ", not started: " + r.started.error : ", printing " + job.mode + (sink !== "uart" ? " → " + (sink === "app" ? "App Sim (loopback)" : "UART + mirror") : "")) : ", loaded (GET /start to print)"));
+      repl.note("device: job " + r.id + " compiled in " + r.ms + " ms (" + r.cursor + ")" + (r.started ? (r.started.error ? ", not started: " + r.started.error : ", printing " + job.mode + (sink !== "uart" ? " → App Sim (loopback)" : rec ? " → UART + progress sync" : "")) : ", loaded (GET /start to print)"));
       if (r.started && !r.started.error && sink !== "uart") startLoop(sink);
+      else if (r.started && !r.started.error && rec) { lsSet(PRINT_JOB_KEY, JSON.stringify(rec)); startSync(rec); }
     }
   } catch (err) {
     const body = err.body || {};
@@ -2099,7 +2110,7 @@ async function sendJob(script = null) {
 
 // ---- v104: Printer panel Source + dashboard -------------------------------------------------------------
 // Source "app": the 3D Print Sim (es6/preview3d.js view.printSim) plays the current mesh's G-code;
-// "uart": jobs go to the printer on UART2 (Mirror to 3D: sink "both", the app replays a copy);
+// "uart": jobs go to the printer on UART2 (Mirror to 3D: v107e progress sync, the app re-runs the script and follows the board's ack count);
 // "loop": jobs run on the ESP32 with sink "app", the app's PrinterSim is the printer (es6/device-client.js runLoopback).
 // The temperature / fan row reads and sets the active PrinterSim: the loopback / mirror one, else the Print Sim's,
 // else a small idle dashboard sim (heaters ramp in real time).
@@ -2109,10 +2120,11 @@ let simSpeed = 20;
 let loop = null; // {lb, sim, sink}
 let dashSim = null;
 let dashT = 0;
-const jobSink = () => (simSource === "loop" ? "app" : simSource === "uart" && simMirror ? "both" : "uart");
+const jobSink = () => (simSource === "loop" ? "app" : "uart"); // v107e: Mirror to 3D = sink uart + progress sync (no "both")
 const printSim = () => (preview3d._view && preview3d._view.printSim) || null;
 function activeSim() {
   if (loop) return loop.sim;
+  if (sync && sync.sim) return sync.sim;
   const ps = printSim();
   const s = ps && ps.sim();
   if (s) return s;
@@ -2126,7 +2138,84 @@ function showView(v) {
   else rightOpen = true;
   applyLayout();
 }
+// ---- v107e: UART progress sync (Mirror to 3D) -----------------------------------------------------------------
+// The board keeps no line queue for the app. The job carries a hash of script + printer settings (also saved here as the
+// print-job record, separate from the editor); the app polls GET /status, re-runs the record's script locally (same
+// code path as Download G-code, printer = job.printer + the script's), and feeds the 3D PrinterSim the first <acks> lines.
+// A lost poll or a backgrounded page costs nothing: the next poll jumps ahead.
+const PRINT_JOB_KEY = "cutter.printJob";
+let sync = null; // {rec, sim, lines, fed, timer, busy, seen, fails}
+function jobHash(text, printer) {
+  return fnv1a(FNV_INIT, text + "\n" + JSON.stringify(printer || {}))[0].toString(16).padStart(8, "0");
+}
+function stopSync() {
+  if (!sync) return;
+  clearInterval(sync.timer);
+  sync = null;
+}
+async function syncLines(rec) {
+  const sr = new DrawingRepl();
+  sr.consumeResult = false;
+  await sr.run(rec.script, { scriptName: rec.name });
+  const r = sr.result;
+  if (!isPrintable(r)) throw new Error("the saved script is not printable");
+  const p = printerDefaults({ ...(rec.printer || {}), ...(r.printer || {}) }); // as the board: job.printer, then the script's
+  return { lines: [...sr.api().gcode(await r.print3D(p), p)], p };
+}
+async function startSync(rec) {
+  stopSync();
+  if (loop) { loop.lb.stop(); loop = null; }
+  const me = { rec, sim: null, lines: null, fed: 0, timer: 0, busy: false, seen: false, fails: 0 };
+  sync = me;
+  repl.note("Mirror: started (progress sync " + rec.hash + ")");
+  publishLog();
+  try {
+    const g = await syncLines(rec);
+    const mesh = await gcodeToMesh(g.lines.join("\n"), g.p);
+    if (sync !== me) return;
+    me.lines = g.lines;
+    preview3d.setMesh(null); // clear first, then the job's own preview
+    preview3d.setMesh(mesh);
+    me.sim = new PrinterSim({ instantTemp: true, preheatFirst: true, rxLimit: 1e9 });
+    showView("3d");
+    requestAnimationFrame(() => { const v = printSim(); if (v && sync === me) v.follow(me.sim, "Mirror"); });
+  } catch (err) {
+    repl.note("err Mirror: " + (err && err.message ? err.message : String(err)));
+    publishLog();
+    if (sync === me) stopSync();
+    return;
+  }
+  const end = (text) => { if (sync === me) { repl.note("Mirror: " + text); publishLog(); stopSync(); } };
+  const tick = async () => {
+    if (sync !== me || me.busy) return;
+    me.busy = true;
+    try {
+      const s = await device.status();
+      if (sync !== me) return;
+      me.fails = 0;
+      if ((s.hash || "") !== rec.hash) {
+        if (me.seen) return end("the board restarted (job finished or stopped), " + me.fed + " of " + me.lines.length + " lines shown");
+        return end("this preview isn't the job on the printer (board job " + (s.hash || "none") + ", preview " + rec.hash + ")");
+      }
+      me.seen = true;
+      const over = s.state === "done" || s.state === "stopped";
+      const n = over && s.state === "done" ? me.lines.length : Math.min(me.lines.length, (s.mode === "free" ? s.lines : s.acks) || 0);
+      if (n > me.fed) {
+        while (me.fed < n && me.sim.feedLine(me.lines[me.fed])) me.fed++;
+        me.sim.runUntilIdle(3600); // jump: no real-time animation
+      }
+      if (over) end(s.state + ", " + me.fed + " of " + me.lines.length + " lines" + (me.lines.length !== s.lines ? " (board sent " + s.lines + ")" : ""));
+    } catch (err) {
+      if (sync === me && ++me.fails >= 8) end("lost the board: " + err.message);
+    } finally {
+      me.busy = false;
+    }
+  };
+  me.timer = setInterval(tick, 1500);
+  tick();
+}
 function startLoop(sink) {
+  stopSync();
   if (loop) loop.lb.stop();
   const sim = new PrinterSim({ instantTemp: simSpeed === 0, preheatFirst: true, rxLimit: sink === "both" ? 1e6 : 64 }); // v105 preheatFirst
   const label = sink === "app" ? "ESP32 → App Sim" : "Mirror";
@@ -2175,6 +2264,7 @@ async function simRun() {
   }
 }
 async function simStop() {
+  stopSync();
   const ps = printSim();
   if (ps) ps.pause();
   if (loop) {
@@ -2208,7 +2298,7 @@ function renderSim() {
   let text;
   if (!st) text = "ESP32 → UART: the board reports no temperatures";
   else {
-    const what = loop ? (loop.sink === "app" ? "loopback" : "mirror") : sim === dashSim ? "idle" : st.idle ? "done" : "sim";
+    const what = loop ? (loop.sink === "app" ? "loopback" : "mirror") : sync ? "mirror" : sim === dashSim ? "idle" : st.idle ? "done" : "sim";
     text = "T " + r(st.nozzle.temp) + "/" + r(st.nozzle.target) + "°  B " + r(st.bed.temp) + "/" + r(st.bed.target) + "°  fan " + st.fanPct + "%"
       + (sim !== dashSim ? "  · line " + st.linesReceived.toLocaleString("en-US") : "") + "  · " + what + (st.blocked && st.blocked !== "buffer" ? " · wait " + st.blocked : "");
   }
@@ -2239,6 +2329,7 @@ function renderSim() {
   }
   // v105: a re-rendered 3D view follows the live loopback / mirror sim again
   if (loop) { const v = printSim(); if (v && v.sim() !== loop.sim) v.follow(loop.sim, loop.label); }
+  else if (sync && sync.sim) { const v = printSim(); if (v && v.sim() !== sync.sim) v.follow(sync.sim, "Mirror"); }
 }
 document.addEventListener("click", (e) => {
   const b = e.target && e.target.closest ? e.target.closest(".psim [data-ps]") : null;
