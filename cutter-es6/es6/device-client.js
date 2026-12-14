@@ -84,6 +84,7 @@ export function makeDevice({ fetch, base, timeoutMs = 6000, pageProtocol = "" })
   return {
     base: b,
     status: () => req("GET", "/status", { timeout: 4000 }),
+    progress: () => req("GET", "/progress", { timeout: 4000 }),   // v107f: {hash, state, mode, lines, acks} (small)
     list: () => req("GET", "/scripts"),
     read: (name) => req("GET", enc(name)),
     save: (name, text) => req("PUT", enc(name), { body: text, type: "text/javascript" }),

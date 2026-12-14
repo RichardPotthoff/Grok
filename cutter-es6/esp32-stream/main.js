@@ -776,7 +776,7 @@ function apiRoute(request) {
   const hdrs = c || [];
   const m = request.method;
   const p = request.path;
-  const api = p === "/job" || p === "/run" || p === "/scripts" || p.startsWith("/scripts/") || p === "/status" || p === "/gcode/exchange";
+  const api = p === "/job" || p === "/run" || p === "/scripts" || p.startsWith("/scripts/") || p === "/status" || p === "/progress" || p === "/gcode/exchange";
   if (m === "OPTIONS") {
     if (!api || !c) return textRoute(403, "text/plain", "origin not allowed (config corsOrigins)\n");
     return textRoute(204, "text/plain", "", [...c, ...PREFLIGHT]);
@@ -803,6 +803,9 @@ function apiRoute(request) {
   }
   if (p === "/scripts" || p.startsWith("/scripts/")) return scriptsRoute(request, hdrs);
   if (p === "/status" && m === "GET" && c) return jsonRoute(200, status(), hdrs);
+  // v107f: the Mirror sync's poll. /status builds ~3 KB (stats(), memdiag, job) and polling it during a job ran the board out of memory
+  if (p === "/progress" && m === "GET" && c) return jsonRoute(200, { hash: jobHash, state: stream ? stream.state : "idle",
+    mode: stream ? stream.mode : "paced", lines: stream ? stream.linesSent : 0, acks: stream ? stream.acks : 0 }, hdrs);
   if (p === "/gcode/exchange") {   // v104: {rx?: [replies], maxLines?: 32} -> {ok, sink, state, done, lines, dropped?, stats}
     if (m !== "POST") return jsonRoute(405, { ok: false, error: "POST /gcode/exchange" }, hdrs);
     return bodyRoute(request, {

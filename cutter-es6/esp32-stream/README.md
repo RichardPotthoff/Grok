@@ -1408,7 +1408,7 @@ Tests: `node host/test-loopback.js`, `MODDABLE=... node host/test-loopback-http.
 ## v107e: progress sync (Mirror to 3D over UART)
 
 - POST /job accepts `hash` (string, the app's id of the job: FNV-1a of script + printer settings); GET /status returns it as `hash` (first 16 chars). Nothing else is new on the board; the app uses sink "uart" and no longer uses POST /gcode/exchange for UART jobs (still there for sink "app" / "both").
-- The app polls GET /status (`state`, `lines`, `acks`, `mode`, `hash`), re-runs the saved script locally and feeds its printer simulator the first `acks` lines. A different hash means the preview is not the printing job. Reflash needed.
+- v107f: the app polls GET /progress every 2 s (`{hash, state, mode, lines, acks}`, small; /status is ~3 KB and polling it during a job ran the board out of memory), re-runs the saved script locally and feeds its printer simulator the first `acks` lines. A different hash means the preview is not the printing job. Reflash needed.
 
 ## v107b: mirror memory fix (sink "both" / POST /gcode/exchange)
 

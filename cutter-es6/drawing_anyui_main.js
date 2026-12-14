@@ -1858,7 +1858,7 @@ async function pollStatus() {
   try {
     lastStatus = await device.status();
     renderPrinter("");
-    next = lastStatus.state === "running" || (lastStatus.job && lastStatus.job.compiling) ? 1000 : 3000;
+    next = lastStatus.state === "running" ? 5000 : lastStatus.job && lastStatus.job.compiling ? 1000 : 3000;   // v107f: /status is ~3 KB; every 1 s during a job (plus the sync) ran the board out of memory
     if (deviceList === null) refreshDevice();
   } catch (err) {
     renderPrinter(err.message);
@@ -2190,7 +2190,7 @@ async function startSync(rec) {
     if (sync !== me || me.busy) return;
     me.busy = true;
     try {
-      const s = await device.status();
+      const s = await device.progress();   // v107f: small reply (was /status)
       if (sync !== me) return;
       me.fails = 0;
       if ((s.hash || "") !== rec.hash) {
@@ -2211,7 +2211,7 @@ async function startSync(rec) {
       me.busy = false;
     }
   };
-  me.timer = setInterval(tick, 1500);
+  me.timer = setInterval(tick, 2000);
   tick();
 }
 function startLoop(sink) {

@@ -465,3 +465,6 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - App: while the job runs it polls GET /status every 1.5 s, re-runs the saved script in its own DrawingRepl (printer = job.printer + the script's, as the board does; same G-code as Download), shows the mesh in the 3D view (cleared first) and feeds the PrinterSim the first `acks` lines (`lines` in free mode). Lost polls / Safari in the background: the next poll jumps ahead. Hash differs → "Mirror: this preview isn't the job on the printer", sync stops. Stops on done / stopped, a board restart, or 8 failed polls. Not started after a 202 restart-compile.
 - Run clears the 2D and 3D views first (also if the run fails). PathView.setMesh resets clipZ for a new mesh (z-slider back on top).
 - SW `cutter-offline-v107e-20261214`. Reflash needed (board main.js). Untested on the board; host tests: test-loopback, test-device-client, test-job pass.
+
+## v107f: small GET /progress for the Mirror sync (reflash)
+- v107e board test: XS abort (memory full) at ~38.9k lines of a UART job; the app polled the ~3 KB /status twice (panel every 1 s + sync every 1.5 s). New GET /progress -> {hash, state, mode, lines, acks}; the sync polls it every 2 s; the Printer panel polls /status every 5 s while a job runs.

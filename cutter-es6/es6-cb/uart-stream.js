@@ -219,5 +219,6 @@ export function uartStream(ring, io, opts) {
     get linesSent() { return ring.linesSent; },
     get bytes() { return ring.consumed; },
     get acks() { return acks; },
+    get mode() { return paced ? "paced" : "free"; },   // v107f: for GET /progress
   };
 }
