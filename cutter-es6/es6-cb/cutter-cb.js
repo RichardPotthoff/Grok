@@ -63,7 +63,7 @@
  * v97: no bead list; the bricks are streamed from sp.bricks() (the outline
  * table, the layout and the captured cross-section come from setup).
  */
-import { walkCtx, helixPassCount, helixBeadHl } from "../es6/blocks.js";
+import { walkCtx, helixPassCount, helixBeadHl, travelRows, trackRow } from "../es6/blocks.js";
 import { moveTo } from "../es6/place.js";
 
 // Parts are recognised by Block.type, not instanceof: xst does not collapse ".." in
@@ -91,16 +91,17 @@ export function hlAt(u, R, Lo, Ro, hlFull) {
   return 0;
 }
 
-// v106: placement is seq + goto (place.js). A seq's children come from its _kids(): goto targets resolved into
-// travel seqs (Arc leaves, name "travel") that are stored as rows; everything else is a part or a nested seq.
-const isTravel = (b) => !!b && b.type === "seq" && b.name === "travel";
-const seqKids = (b) => (typeof b._kids === "function" ? b._kids({}) : b.items);
+// v107: placement is seq + placeat (blocks.js). A seq with placeat children is flattened into ops: "enter" (start
+// tracking the head pose in that seq's frame), "placeat" (the travel is computed WHEN THE OP IS REACHED from the
+// tracked pose, placeOp) and the parts. Rows are integrated (trackRow, same arithmetic as Seq._walkPlaced) only
+// while some seq with a later placeat is active, so the duck job (one placeat first) tracks nothing.
+const isPlaceAt = (b) => !!b && b.type === "placeat";
 
-/** Throws unless every part of block can be streamed here (spine, helix, stack / seq + goto of those). */
+/** Throws unless every part of block can be streamed here (spine, helix, stack / seq + placeat of those). */
 function checkParts(block) {
   if (isSpine(block) || isHelix(block)) return;
-  if (block && (block.type === "goto" || isTravel(block))) return;
-  if (block && block.type === "seq") { for (const k of seqKids(block)) checkParts(k); return; }
+  if (isPlaceAt(block)) { checkParts(block.of); return; }
+  if (block && block.type === "seq") { for (const k of block.items) checkParts(k); return; }
   if (block && block.type === "stack" && typeof block.poses === "function") { for (const p of block.parts) checkParts(p); return; }
   throw new Error("cutter-cb: unsupported block (" + (block && block.type) + "); use block.arcs()");
 }
@@ -114,18 +115,32 @@ function rowsOp(gen) {
 
 /**
  * One-time setup (allocates; walks generators once).
- * @param {Block} job seq(goto(pose), cutter, …) | stack(spine, blade) | spineWithBlade(...) | SpineBrickwork | Helix
+ * @param {Block} job placeat(pose, cutter) | seq(placeat, …) | stack(spine, blade) | spineWithBlade(...) | SpineBrickwork | Helix
  */
 export function cutterCbState(job) {
   const ops = []; // [{kind:"rows", S, DA, EX} | {kind:"spine", sp} | {kind:"helix", hx, L, hs, m}]
   const c = walkCtx({});
+  let nTrk = 0;
+  const addSeq = (items) => {
+    let last = -1;
+    for (let i = 0; i < items.length; i++) if (isPlaceAt(items[i])) last = i;
+    let trk = null;
+    if (last >= 0) { trk = new Float64Array(4); nTrk++; ops.push({ kind: "enter", trk }); }
+    for (let i = 0; i < items.length; i++) {
+      const k = items[i];
+      if (isPlaceAt(k)) {
+        const dst = k.destPlain();
+        ops.push({ kind: "placeat", trk, x: dst[0], y: dst[1], th: dst[2], z: dst[3], last: i === last });
+        addPart(k.of);
+      } else addPart(k);
+    }
+  };
   const addPart = (b) => {
     // v98: only the outline table, the spine height and the captured cross-section (no counting pass);
     // the bricks are streamed from sp.bricks() while printing, no bead list
     if (isSpine(b)) { const T = b.table(), hs = b.zTop(); b.bricks(); ops.push({ kind: "spine", sp: b, T, hs }); return; }
-    if (b.type === "goto") return;
-    if (isTravel(b)) { const op = rowsOp(b.arcs(c)); if (op) ops.push(op); return; }
-    if (b.type === "seq") { for (const k of seqKids(b)) addPart(k); return; }
+    if (b.type === "placeat") { addSeq([b]); return; }
+    if (b.type === "seq") { addSeq(b.items); return; }
     if (b.type === "stack") {
       // v98: the parts, and between them the stack's move-to (stored; empty when the poses coincide)
       const P = b.poses(), from = [0, 0, 0, 0], ex = {}, row = [0, 0, ex];
@@ -152,6 +167,8 @@ export function cutterCbState(job) {
     spineEx: { width: 0, dw: 0, hl: 0, dhl: 0, dz: 0, z: 0, speed: undefined }, // same keys/order as SpineBrickwork.arcs
     helixEx: { width: 0, dw: 0, hl: 0, dhl: 0, dz: 0 },                          // Helix.arcs sets these (no z)
     cur: [0, 0, 0], start: [0, 0, 0], pose: [0, 0, 0], to: [0, 0, 0],
+    act: new Array(nTrk).fill(null), nact: 0, z0: 0,               // v107: active head-pose trackers
+    pf: [0, 0, 0, 0], pt: [0, 0, 0, 0], prow: [0, 0, undefined],    // placeOp scratch
     cuts: new Float64Array(4), // replaces `const cuts = []` per outline piece
     i0: 0, f0: 0, stop: false, count: 0,
   };
@@ -178,8 +195,37 @@ export function seamPoseCb(st, P, d, a, out) {
   return out;
 }
 
+/** v107: a "seq" op with placeat children starts tracking the head pose in its own frame, z = the enclosing one's. */
+export function enterOp(st, op) {
+  const t = op.trk;
+  t[0] = 0; t[1] = 0; t[2] = 0;
+  t[3] = st.nact > 0 ? st.act[st.nact - 1][3] : st.z0;
+  st.act[st.nact++] = t;
+}
+
+/**
+ * v107: the travel of a placeat op, from the tracked head pose to its target (computed now, not at setup).
+ * Returns {kind: "rows", S, DA, EX} or null (nothing to move). The last placeat of a seq ends its tracking.
+ */
+export function placeOp(st, op) {
+  const t = op.trk, from = st.pf, to = st.pt;
+  from[0] = t[0]; from[1] = t[1]; from[2] = t[2]; from[3] = t[3];
+  to[0] = op.x; to[1] = op.y; to[2] = op.th; to[3] = op.z;
+  const S = [], DA = [], EX = [];
+  for (const r of travelRows(from, to, {}, st.prow)) { S.push(r[0]); DA.push(r[1]); EX.push({ ...r[2] }); }
+  st.z0 = from[3];
+  if (op.last) st.nact--;
+  return S.length ? { kind: "rows", S, DA, EX } : null;
+}
+
+/** v107: integrate one emitted row into every active tracker. */
+export function trackAll(st, row) {
+  for (let k = 0, n = st.nact; k < n; k++) trackRow(st.act[k], row);
+}
+
 function put(emit, st, row) {
   st.count++;
+  if (st.nact > 0) trackAll(st, row);
   if (emit(row, st) === false) st.stop = true;
   return st.stop;
 }
@@ -352,10 +398,12 @@ function helixArcsCb(op, emit, st) {
 
 /** The whole job. Returns the number of rows emitted. */
 export function cutterArcsCb(emit, st) {
-  st.stop = false; st.count = 0;
+  st.stop = false; st.count = 0; st.nact = 0; st.z0 = 0;
   const row = st.row, ops = st.ops;
   for (let k = 0; k < ops.length; k++) {
-    const op = ops[k];
+    let op = ops[k];
+    if (op.kind === "enter") { enterOp(st, op); continue; }
+    if (op.kind === "placeat") { op = placeOp(st, op); if (op === null) continue; }
     if (op.kind === "rows") {
       for (let i = 0; i < op.S.length; i++) {
         row[0] = op.S[i]; row[1] = op.DA[i]; row[2] = op.EX[i];

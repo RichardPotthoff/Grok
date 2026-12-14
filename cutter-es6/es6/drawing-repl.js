@@ -27,7 +27,7 @@ import {
 import { asPose, ataArcs, biarc, line } from "./connector.js";
 import { ata } from "./ata.js"; // v98: oo is a true straight side (see ata.js)
 import { SpokeMesh } from "./spoke-mesh.js";
-import { arrange as arrangeParts, place as placePart, plateCenter as plateCenterOf, stack as stackParts, goto as gotoPose, centroid as centroidOf, scaleToArea as scaleToAreaOf, centerOn as centerOnOf } from "./place.js";
+import { arrange as arrangeParts, place as placePart, plateCenter as plateCenterOf, stack as stackParts, placeat as placeatBlock, centroid as centroidOf, scaleToArea as scaleToAreaOf, centerOn as centerOnOf } from "./place.js";
 import { siteGet, siteHas, siteList } from "./site.js";
 import { downloadLines, gcodeLines, gcodeStats, printerDefaults, tubeMesh, gcodeToMesh } from "./gcode.js";
 
@@ -218,9 +218,9 @@ const spineBeam = repeat(
 
 // the whole cross-section: outer outline + void + beam
 const spine = seq(
-  goto([0, 0, 0]), spineOutline,
-  goto([0, w, 180 * deg]), spineVoid,
-  goto([0, w, 0]), spineBeam,
+  placeat([0, 0, 0], spineOutline),
+  placeat([0, w, 180 * deg], spineVoid),
+  placeat([0, w, 0], spineBeam),
 );
 store("spine", spine);
 
@@ -241,14 +241,14 @@ return {
 };
 `;
 
-export const SPINE_PRINT_SCRIPT = `// Duck cookie cutter: the spine, then the blade on top of it (v106: seq + goto placement).
+export const SPINE_PRINT_SCRIPT = `// Duck cookie cutter: the spine, then the blade on top of it (v107: placeat placement).
 // Every brick of every layer is one bead along the outline, offset by the brick's x
 // (ramp in, one lap, complementary ramp + wipe; the seam moves on per bead). After the
 // last bead the nozzle follows the outline at z = hs to its start, where the blade
 // (a helix on the outline) begins: cookieCutter = stack(spine, blade).
 // The script only DEFINES the job; the app / the board call print3D(p) etc.
 // Reuse: load this script's result in your own script (DuckCutter({area}) is a printable
-// block whose start pose is the cookie centroid: seq(goto([x, y, θ]), cutter)).
+// block whose start pose is the cookie centroid: placeat([x, y, θ], cutter)).
 const { cookieCutter, spineCross, brickPreview, printInfo } = await load("brickwork");
 
 // the cutter outline: duck (closed, CCW)
@@ -268,7 +268,7 @@ const cutter = DuckCutter({ area: 2000, hs: 5, H: 10, hl: 0.2 });
 store("cutter", cutter);
 
 // plate placement: the cookie centroid at the centre of the 200 mm plate
-const job = seq(goto([100, 100, 0]), cutter);
+const job = placeat([100, 100, 0], cutter);
 
 return {
   name: "cutter",
@@ -288,7 +288,7 @@ return {
 
 export const HOTEND_PRIMER_SCRIPT = `// Hotend primer: a flat spiral, n turns inward, one bead of width w (Richard's script).
 // v106: this.start puts the part's origin at the spiral centre, so
-// seq(goto([x, y, 0]), new HotendPrimer()) centres it on (x, y), e.g. inside a cookie cutter.
+// placeat([x, y, 0], new HotendPrimer()) centres it on (x, y), e.g. inside a cookie cutter.
 class HotendPrimer extends Block {
   constructor(r = 10, w = 1, n = 5, hl = 0.2) {
     super("primer");
@@ -314,7 +314,7 @@ class HotendPrimer extends Block {
 }
 
 const hp = new HotendPrimer();
-const job = seq(goto([100, 100, 0]), hp);
+const job = placeat([100, 100, 0], hp);
 
 return {
   name: "primer",
@@ -344,7 +344,7 @@ const StarCutter = (o = {}) => cookieCutter(starOutline(o), { area: 2500, ...o }
 const cutter = StarCutter({ n: 5, R: 30, r: 14, rTip: 2, rValley: 4, area: 2500 });
 store("star", cutter);
 
-const job = seq(goto([100, 100, 0]), cutter); // centroid at the plate centre
+const job = placeat([100, 100, 0], cutter); // centroid at the plate centre
 
 return {
   name: "star",
@@ -363,8 +363,8 @@ return {
 `;
 
 export const BUILD_PLATE_SCRIPT = `// Build plate (200 x 200 mm): a hotend primer spiral inside a duck cutter, and a star
-// cutter beside it, laid out with seq + goto. Each part's start pose is its origin
-// (spiral centre, cookie centroid), so goto([x, y, θ]) puts that origin at (x, y).
+// cutter beside it, laid out with seq + placeat. Each part's start pose is its origin
+// (spiral centre, cookie centroid), so placeat([x, y, θ], part) puts that origin at (x, y).
 // The parts are copies of Examples/hotendPrimer, duckCookieCutter and starCutter, so
 // this one script also runs on the board (Send job).
 const { cookieCutter, printInfo } = await load("brickwork");
@@ -409,12 +409,12 @@ const duck = cookieCutter(duckOutline, { area: 2500 });
 const star = cookieCutter(starOutline({ n: 5 }), { area: 2500 });
 
 // a rigid sub-assembly: primer centred on the duck's centroid; place it like one part
-const duckWithPrimer = seq(goto([0, 0, 0]), primer, goto([0, 0, 0]), duck);
+const duckWithPrimer = seq(placeat([0, 0, 0], primer), placeat([0, 0, 0], duck));
 
 // the plate: travel at the blade top (z 15) to the star, then Z down to its first layer
 const plate = seq(
-  goto([52, 100, 0]), duckWithPrimer,       // duck x ≈ 8…100 mm
-  goto([150, 100, 90 * deg, 0.2]), star,   // star x ≈ 106…186 mm (6 mm gap)
+  placeat([52, 100, 0], duckWithPrimer),       // duck x ≈ 8…100 mm
+  placeat([150, 100, 90 * deg, 0.2], star),   // star x ≈ 106…186 mm (6 mm gap)
 );
 store("plate", plate);
 
@@ -444,7 +444,7 @@ export const EXAMPLES = {
   "Examples/spinePrint": SPINE_PRINT_SCRIPT,
   // Same script as spinePrint: the complete duck cookie cutter (spine + Helix blade).
   "Examples/duckCookieCutter": SPINE_PRINT_SCRIPT,
-  // v106: parts and a whole plate placed with seq + goto
+  // v107: parts and a whole plate placed with seq + placeat
   "Examples/hotendPrimer": HOTEND_PRIMER_SCRIPT,
   "Examples/starCutter": STAR_CUTTER_SCRIPT,
   "Examples/buildPlate": BUILD_PLATE_SCRIPT,
@@ -461,13 +461,14 @@ export const API_HELP = [
   "offset(b, d)         parallel curve, d to the right",
   "helix(outline, {hl, H, ew_bottom, ew_top})  helical extrusion, mid+gradient extras",
   "spokeMesh({ostart, oline, istart, iline, H, hl, n, m, rfo, rfi, sa, pitchO, pitchI, wo, wi})",
-  "goto([x, y, θ, z?])  inside seq: pen-up travel to that pose in the seq's own frame (v106),",
-  "                     aiming at target ∘ next.start; z = absolute travel height (omit: keep z)",
+  "placeat([x, y, θ, z?], block)  pen-up travel from where the head is NOW (tracked while the seq is walked, so",
+  "                     early-ending blocks are fine) to that pose in the enclosing seq's frame, aiming at",
+  "                     pose ∘ block.start, then print block; z = absolute travel height (omit: keep z) (v107)",
   "block.start = [x, y, θ, z?]  where the part's path starts relative to its origin (default 0)",
-  "place(block, pose)   = seq(goto(pose), block)",
+  "place(block, pose)   = placeat(pose, block)",
   "centroid(b)          {area, cx, cy, length} of a closed path (mm², mm)",
   "scaleToArea(b, mm2)  uniform scale to |area| = mm2 (2000 mm² = 20 cm²)",
-  "centerOn(part, outline)  part.start = −centroid: goto puts the centroid on the target",
+  "centerOn(part, outline)  part.start = −centroid: placeat puts the centroid on the target",
   "load('brickwork')           {brickGenerator, brickPreview, brickRects, spansAt, walkArrange, cutsY, MinHeap, extrusionOrder, spine, blade, printInfo}",
   "  brickGenerator(outline, {hl, wmin, wmax, z0, z1}) yields [x, z_top, width, layer, span, brick]",
   "  brickPreview(outline, opts)  outline + brick rectangles, for show()",
@@ -484,7 +485,7 @@ export const API_HELP = [
   "printer({nominalWidth=0.75, nominalSpeed=20, maxSpeed=30, speed, travel, tol, seg, flow, …})",
   "  bead speed v = min(maxSpeed, nominalSpeed*nominalWidth/width) mm/s; nominalSpeed 0 uses speed (mm/min)",
   "  arc extra {z, hl, dhl, width, dw, speed}: E = ∫ width*hl ds, speed in mm/min overrides the rule",
-  "arrange([place, …])  old form of seq(goto, block, goto, block, …)",
+  "arrange([place, …])  old form of seq(placeat, placeat, …)",
   "plateCenter(block, plate?)   pose that centers the bound on the plate",
   "circle(b)            bounding circle {cx, cy, r, path, at}",
   "nearest(b, x, y)     nearest point on the path",
@@ -735,8 +736,8 @@ export class DrawingRepl {
       arrange(items, opts) {
         return arrangeParts(items, opts);
       },
-      goto(at) {
-        return gotoPose(at);
+      placeat(at, block) {
+        return placeatBlock(at, block);
       },
       centroid(b) {
         return centroidOf(b);

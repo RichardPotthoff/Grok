@@ -1359,3 +1359,28 @@ Tests: `node host/test-loopback.js`, `MODDABLE=... node host/test-loopback-http.
   (~/bin/flash-cutter.sh) so the board and 10.0.0.39/app/ get v106.
 * Tests: node host/test-place.js (goto / start / rigid nesting / arrange compat / area + centroid / the four examples as jobs,
   cutter-cb == generator), node host/test-job.js, MODDABLE=... node host/test-loopback-http.mjs (duck job, fnv 667f07fc).
+
+## v107: placeat (travel computed while walking), G-code file from printer_sim
+
+* **placeat([x, y, θ, z?], block)** replaces goto (removed). Inside a seq the walk tracks the head's actual pose from the rows it
+  emitted and, at a placeat, travels from there to pose ∘ block.start (Z up, turn, line, turn, Z down, as in v106), then prints the
+  block. A block that ends early (a Helix that breaks at its z) or has no interface() (the hotend primer) is no problem; v106
+  predicted the end with interface(), so in buildPlate the duck after the primer started 4 mm off (buildPlate fnv 8ee839ad → 36f6c166).
+  Duck 667f07fc (35,247 lines, 1,135,887 B), star and primer are unchanged. place(b, pose) = placeat(pose, b); arrange([...]) = seq of placeats.
+  Limits: under reverse() there is no travel (only the order is reversed); scale / mirror scale / mirror the target; interface() /
+  length() / bound() use a planning pass with predicted travels. Tracking stops after a seq's last placeat.
+* es6-cb/cutter-cb.js and cutter-cursor.js: seq + placeat jobs keep the ESP32 fast path ("enter" / "placeat" ops; the travel rows are
+  computed when the op is reached, from a tracker that integrates the emitted rows only while a later placeat needs them; the duck job
+  tracks nothing, so its rows and 667f07fc are unchanged). No new modules in manifest.json.
+* **Capture G-code to a file** (for OctoPrint / Klipper): on the Pi, with the ESP32 wired to /dev/gcode-uart (UART2),
+
+      node ~/Grok/cutter-es6/esp32-stream/pi/printer_sim.mjs --port /dev/gcode-uart --baud 115200 --out ~/job.gcode
+
+  then Send job in the app. `--out FILE` writes every line the simulated printer accepts as plain G-code: N<number> and *<checksum>
+  removed, blank lines, comments, the host-protocol-only M105 / M110 / M114 / M115 / M155 and lines the printer rejects (bad checksum or
+  line number, the sender resends them) left out; `--comments` keeps ; comments. The file is closed when the run ends (DONE, --idle S,
+  --lines N, Ctrl-C, SIGTERM) and the path and line count are printed. printer_sim.py: `--out job.gcode --clean [--comments]` (it does not
+  check N / checksums). Use --instant-temp --speed 1000 to finish sooner than the print would take; the file is the same.
+  `node pi/printer_sim.mjs --stdio --instant-temp --speed 100000 --out job.gcode < part.gcode` cleans a G-code file the same way.
+* Tests: `node host/test-place.js` (71 checks, incl. an early-ending block and a Helix cut off at z = 2), `node pi/printer_sim.mjs --selftest`
+  (13), `node ../es6-cb/test-helix.js`, `node host/test-job.js`. sw.js cache cutter-offline-v107-20261213. Reflash (~/bin/flash-cutter.sh) to get v107 on the board.

@@ -112,6 +112,12 @@ function findHelix(b) {
     }
   }
   if (b.of) return findHelix(b.of);
+  if (Array.isArray(b.items)) { // v107: seq + placeat
+    for (const k of b.items) {
+      const h = findHelix(k);
+      if (h) return h;
+    }
+  }
   if (Array.isArray(b.parts)) {
     for (const p of b.parts) {
       const h = findHelix(p);

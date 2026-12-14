@@ -1,20 +1,23 @@
 /**
- * v106: placement is seq + goto. goto([x, y, θ, z?]) inside a seq travels (pen up) to that pose in the
- * seq's own local frame, aiming at target ∘ part.start (block.start / startPose(), see blocks.js), so
- *   seq(goto([60, 100, 0]), primer, goto([60, 100, 0]), cutter)
- * is itself a relative block: place it again (rotated, translated) and it moves rigidly.
- * place(block, pose) = seq(goto(pose), block); arrange(items) = seq(goto, block, goto, block, …) (kept so
- * older scripts still run; v105's Arrange composed its travels in the wrong frame).
+ * v107: placement is seq + placeat. placeat([x, y, θ, z?], block) inside a seq travels (pen up) from the head's
+ * actual position to that pose in the seq's own frame, aiming at pose ∘ block.start (block.start / startPose(),
+ * see blocks.js), then prints the block:
+ *   seq(placeat([60, 100, 0], primer), placeat([60, 100, 0], cutter))
+ * is itself a relative block: place it again (rotated, translated) and it moves rigidly. The travel is
+ * computed while the seq is walked (Seq._walkPlaced), from the pose tracked from the rows really emitted, so
+ * blocks whose end is not known ahead of time (an early break) are fine.
+ * place(block, pose) = placeat(pose, block); arrange(items) = seq(placeat, placeat, …) (kept so older scripts
+ * still run; v105's Arrange composed its travels in the wrong frame). v106's goto is gone.
  */
 
-import { Block, Goto, Scale, Seq, asBlock, composeInto, goto, pose3, startPoseOf, travelBlock } from "./blocks.js";
+import { Block, PlaceAt, Scale, Seq, asBlock, composeInto, placeat, pose3, startPoseOf, travelBlock } from "./blocks.js";
 import { TurtlePathLengthArea } from "./turtle-graphics.js";
 
-export { Goto, goto, startPoseOf, travelBlock };
+export { PlaceAt, placeat, startPoseOf, travelBlock };
 
-/** seq(goto(at), block) */
+/** placeat(at, block) */
 export function place(block, at) {
-  return new Seq([new Goto(at), asBlock(block)]);
+  return placeat(at, block);
 }
 
 function invPose(a) {
@@ -23,7 +26,7 @@ function invPose(a) {
 }
 
 /**
- * Compatibility: a seq of goto + block pairs. items: place(b, at) results, or {block|of, at}.
+ * Compatibility: a seq of placeat children. items: place(b, at) results, or {block|of, at}.
  * opts.start: the absolute pose the walk starts from (targets are absolute).
  */
 export function arrange(items, opts = {}) {
@@ -31,8 +34,8 @@ export function arrange(items, opts = {}) {
   const kids = [];
   for (const it of items) {
     let at, b;
-    if (it instanceof Seq && it.items.length === 2 && it.items[0] instanceof Goto) {
-      at = it.items[0].at; b = it.items[1];
+    if (it instanceof PlaceAt) {
+      at = it.at; b = it.of;
     } else if (it && !(it instanceof Block) && (it.block || it.of)) {
       at = pose3(it.at); at[3] = it.at && it.at[3] != null ? it.at[3] : null; b = asBlock(it.block || it.of);
     } else {
@@ -43,7 +46,7 @@ export function arrange(items, opts = {}) {
       const q = composeInto([0, 0, 0, 0], invPose(st), [at[0], at[1], at[2], 0]);
       at = [q[0], q[1], q[2], at[3]];
     }
-    kids.push(new Goto(at), b);
+    kids.push(new PlaceAt(at, b));
   }
   return new Seq(kids, { name: "arrange" });
 }
@@ -67,7 +70,7 @@ export function scaleToArea(block, targetArea) {
   return new Scale(b, Math.sqrt(targetArea / a));
 }
 
-/** v106: set part.start so goto(target) puts the outline's centroid on the target; returns part. */
+/** v106: set part.start so placeat(target, part) puts the outline's centroid on the target; returns part. */
 export function centerOn(part, outline) {
   const c = centroid(outline);
   part.start = [-c.cx, -c.cy, 0, null];

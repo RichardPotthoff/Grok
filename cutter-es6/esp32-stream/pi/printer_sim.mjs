@@ -7,6 +7,7 @@
  *
  *   node printer_sim.mjs --port /dev/gcode-uart --baud 115200 --expect 2f230e05
  *   node printer_sim.mjs --stdio --speed 1000 --instant-temp < part.gcode     (replies on stdout)
+ *   node printer_sim.mjs --port /dev/gcode-uart --baud 115200 --out job.gcode      (v107: also write a G-code file)
  *   node printer_sim.mjs --selftest
  *
  * Every line is answered like Marlin (see es6/printer-sim.js): "ok" once the line fits into the planner
@@ -23,18 +24,27 @@
  *   --lines N       end after N lines           --expect H   exit 1 unless the fnv1a32 of all bytes is H
  *   --stdio         read G-code on stdin, write replies on stdout (stats on stderr), end at EOF
  *   --selftest      run built-in checks, no port needed
+ *   --out FILE      v107: write every line the printer accepts to FILE as plain G-code, for OctoPrint / Klipper:
+ *                   N<number> prefixes and *<checksum> suffixes are removed, blank lines and the host-protocol-only
+ *                   lines M105 (temperature poll), M110 (line number reset), M114, M115, M155 are left out, and so are
+ *                   lines the printer rejects (bad checksum / line number: the sender resends them). Comments are
+ *                   dropped too unless --comments. The file is closed when the run ends (DONE, --idle, --lines, EOF,
+ *                   Ctrl-C / SIGTERM); the path and the line count are printed at the end.
+ *   --comments      with --out: keep ; comments (comment-only lines and trailing comments)
  * Needs the same Pi setup as printer_sim.py: the FTDI cable on /dev/gcode-uart (see README).
  */
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import tty from "node:tty";
 import { execFileSync } from "node:child_process";
-import { PrinterSim } from "../../es6/printer-sim.js";
+import { PrinterSim, parseGcodeLine } from "../../es6/printer-sim.js";
 
 const now = () => performance.now();
 
 export function parseArgs(argv) {
   const o = { port: "/dev/gcode-uart", baud: 115200, buffer: 16, speed: 1, instantTemp: false, quiet: false,
-    stats: false, idle: 5, lines: 0, expect: "", stdio: false, selftest: false };
+    stats: false, idle: 5, lines: 0, expect: "", stdio: false, selftest: false, out: "", comments: false };
   const need = (i) => { if (i + 1 >= argv.length) throw new Error("missing value for " + argv[i]); return argv[i + 1]; };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -49,6 +59,8 @@ export function parseArgs(argv) {
       case "--instant-temp": o.instantTemp = true; break;
       case "--quiet": o.quiet = true; break;
       case "--stats": o.stats = true; break;
+      case "--out": o.out = need(i++); break;
+      case "--comments": o.comments = true; break;
       case "--stdio": o.stdio = true; break;
       case "--selftest": o.selftest = true; break;
       case "-h": case "--help": o.help = true; break;
@@ -56,7 +68,69 @@ export function parseArgs(argv) {
     }
   }
   if (!(o.buffer >= 1) || !(o.speed > 0) || !(o.baud > 0)) throw new Error("--buffer, --speed and --baud must be positive");
+  if (o.comments && !o.out) throw new Error("--comments needs --out FILE");
   return o;
+}
+
+/** Host-protocol-only commands: not part of a job file (polls and line-number bookkeeping of the sender). */
+const PROTOCOL_ONLY = new Set(["M105", "M110", "M114", "M115", "M155"]);
+
+/**
+ * One received line as plain G-code: no N<number> prefix, no *<checksum>, no comment (unless keepComments).
+ * Returns null for lines that are not part of a job file: blank, comment-only (unless keepComments), M105 / M110 /
+ * M114 / M115 / M155.
+ */
+export function cleanGcodeLine(raw, keepComments = false) {
+  let s = String(raw).replace(/\r$/, "");
+  let comment = "";
+  const sc = s.indexOf(";");
+  if (sc >= 0) { comment = s.slice(sc).trimEnd(); s = s.slice(0, sc); }
+  const star = s.lastIndexOf("*");
+  if (star >= 0 && /^\s*\d+\s*$/.test(s.slice(star + 1))) s = s.slice(0, star);
+  s = s.trim().replace(/^[Nn]\s*\d+\s*/, "").trim();
+  if (s === "") return keepComments && comment ? comment : null;
+  const m = /^([A-Za-z])\s*(\d+)/.exec(s);
+  if (m && PROTOCOL_ONLY.has(m[1].toUpperCase() + Number(m[2]))) return null;
+  return keepComments && comment ? s + " " + comment : s;
+}
+
+/** The --out file: accepted lines only (the same N / checksum rules as the printer), cleaned, written as they arrive. */
+export class GcodeFile {
+  constructor(path, { comments = false } = {}) {
+    this.path = path;
+    this.comments = comments;
+    this.fd = fs.openSync(path, "w");
+    this.lines = 0;        // lines written
+    this.skipped = 0;      // blank / comment-only / protocol-only lines
+    this.rejected = 0;     // bad checksum or line number (the sender resends these)
+    this.last = 0;         // last accepted N
+  }
+
+  add(raw) {
+    if (this.fd === null) return false;
+    const p = parseGcodeLine(raw);
+    if ((p.cs !== null && (p.n === null || p.cs !== p.csCalc)) || (p.n !== null && p.cmd !== "M110" && p.n !== this.last + 1)) {
+      this.rejected++;
+      return false;
+    }
+    if (p.n !== null) this.last = p.cmd === "M110" ? (p.w.N === undefined ? 0 : p.w.N) : p.n;
+    const t = cleanGcodeLine(raw, this.comments);
+    if (t === null) { this.skipped++; return false; }
+    fs.writeSync(this.fd, t + "\n");
+    this.lines++;
+    return true;
+  }
+
+  close() {
+    if (this.fd === null) return;
+    fs.closeSync(this.fd);
+    this.fd = null;
+  }
+
+  summary() {
+    return "G-code file: " + this.path + ": " + this.lines + " lines"
+      + (this.skipped || this.rejected ? " (left out: " + this.skipped + " blank / comment-only / host-protocol, " + this.rejected + " rejected)" : "");
+  }
 }
 
 /**
@@ -69,6 +143,7 @@ export function createBridge(o, io) {
     instantTemp: o.instantTemp,
     onReply: (t) => io.write(t + "\n"),
   });
+  const file = o.out ? new GcodeFile(o.out, { comments: o.comments }) : null;   // v107
   const q = [];          // complete lines the printer has not taken yet (its receive queue is full)
   let partial = "";
   let tLast = now();
@@ -77,9 +152,9 @@ export function createBridge(o, io) {
   let tRx = tLast;
   let tReport = tLast;
   let lastReported = -1;
-  const b = { sim, done: false, reason: "" };
+  const b = { sim, file, done: false, reason: "" };
 
-  const feed = () => { while (q.length && sim.feedLine(q[0])) q.shift(); };
+  const feed = () => { while (q.length && sim.feedLine(q[0])) { if (file) file.add(q[0]); q.shift(); } };
   const state = () => sim.getState();
   const progress = (final) => {
     const s = state();
@@ -143,6 +218,7 @@ export function createBridge(o, io) {
     b.done = true;
     b.reason = reason;
     b.summary = progress(true);
+    if (file) file.close();
   };
 
   b.check = () => {
@@ -194,6 +270,26 @@ async function selftest() {
   ok(s.moveIndex === 5 && s.idle, "5 moves done, idle");
   ok(Math.abs(s.extrudedMm - 3) < 1e-9, "extruded 3 mm");
   ok(s.simTime > 2.5 && s.simTime < 3.5, "sim time of 3 x 10 mm at 10 mm/s + travel: " + s.simTime.toFixed(2));
+  // v107: --out FILE
+  {
+    ok(cleanGcodeLine("N12 G1 X1 Y2 E3 *57") === "G1 X1 Y2 E3", "N and checksum stripped");
+    ok(cleanGcodeLine("G1 X1 ; go") === "G1 X1" && cleanGcodeLine("G1 X1 ; go", true) === "G1 X1 ; go", "comments optional");
+    ok(cleanGcodeLine("; only") === null && cleanGcodeLine("; only", true) === "; only" && cleanGcodeLine("  ") === null, "comment-only / blank lines");
+    ok(cleanGcodeLine("M105") === null && cleanGcodeLine("N3 M110 N0*125") === null && cleanGcodeLine("M104 S200") === "M104 S200", "M105 / M110 left out, M104 kept");
+    const tmp = path.join(os.tmpdir(), "printer_sim_selftest_" + process.pid + ".gcode");
+    const cs = (t) => { let c = 0; for (let i = 0; i < t.length; i++) c ^= t.charCodeAt(i); return c; };
+    const numbered = (n, t) => { const x = "N" + n + " " + t; return x + "*" + cs(x); };
+    const input = ["; job", "M110 N0", numbered(1, "G28"), numbered(2, "G1 X10 F6000 ; fast"), "N3 G1 X11*1", numbered(3, "G1 X12"), "M105", "G1 X13", "", "M104 S0"];
+    const oo = parseArgs(["--instant-temp", "--idle", "0", "--out", tmp]);
+    const b2 = createBridge(oo, { write: () => {}, log: () => {} });
+    b2.push(input.join("\n") + "\n");
+    b2.drain();
+    b2.finish("test");
+    const got = fs.readFileSync(tmp, "utf8");
+    ok(got === "G28\nG1 X10 F6000\nG1 X12\nG1 X13\nM104 S0\n", "file: clean lines, the bad checksum line left out: " + JSON.stringify(got));
+    ok(b2.file.lines === 5 && b2.file.rejected === 1 && b2.file.skipped === 4 && b2.file.fd === null, "counts, closed at the end: " + b2.file.summary());
+    fs.unlinkSync(tmp);
+  }
   console.log("selftest: " + pass + " passed, " + fail + " failed");
   return fail ? 1 : 0;
 }
@@ -212,7 +308,7 @@ async function main() {
   }
   const br = createBridge(o, io);
   if (!o.quiet) log("printer_sim.mjs: " + (o.stdio ? "stdio" : o.port + " " + o.baud) + ", buffer " + o.buffer + ", speed x" + o.speed
-    + (o.instantTemp ? ", instant temperatures" : ""));
+    + (o.instantTemp ? ", instant temperatures" : "") + (o.out ? ", G-code to " + o.out + (o.comments ? " (with comments)" : "") : ""));
   const timer = setInterval(br.tick, 5);
   const source = o.stdio ? process.stdin : port.read;
   if (o.stdio) process.stdin.setEncoding("utf8");
@@ -232,6 +328,7 @@ async function main() {
   clearInterval(timer);
   if (br.pendingText() && !o.quiet) log("note: " + br.pendingText() + " bytes after the last newline (not counted)");
   log(br.summary);
+  if (br.file) log(br.file.summary());
   const code = br.check();
   await new Promise((r) => { setTimeout(r, 300); process.stdout.write("", r); }); // let piped output drain
   return code;

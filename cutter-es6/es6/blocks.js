@@ -105,6 +105,7 @@ export function walkCtx(ctx = {}, out) {
   o.offset = Number.isFinite(offset) ? offset : 0;
   o.k = ctx.k ?? 0;
   o.paint = ctx.paint || null;
+  o.z0 = Number(ctx.z0) || 0; // v107: nozzle z where the enclosing placeat-seq stands (see Seq._walkPlaced)
   return o;
 }
 
@@ -716,53 +717,56 @@ export class Seq extends Block {
     this.items = items.map(asBlock);
   }
 
+  /**
+   * PLANNING children (interface / length / area / bound / nearest): every placeat(target, block) is replaced
+   * by its predicted pen-up travel followed by the block (see _planKids). The walk itself (arcs) does not use
+   * this: it travels from the head's actual, tracked pose (_walkPlaced).
+   */
   _kids(ctx) {
     const c = walkCtx(ctx);
-    const items = this._hasGoto() ? this._gotoKids(c) : this.items;
+    const items = this._hasPlaceat() ? this._planKids(c) : this.items;
     return c.reverse ? items.slice().reverse() : items;
   }
 
-  /** v106: any goto(pose) child? (cached; scripts may push items after construction) */
-  _hasGoto() {
+  /** v107: any placeat(pose, block) child? (cached; scripts may push items after construction) */
+  _hasPlaceat() {
     if (this._gn !== this.items.length) {
       this._gn = this.items.length;
       this._gk = null;
-      this._g = this.items.some((b) => b instanceof Goto);
+      this._gl = -1;
+      for (let i = 0; i < this.items.length; i++) if (this.items[i] instanceof PlaceAt) this._gl = i;
+      this._g = this._gl >= 0;
     }
     return this._g;
   }
 
   /**
-   * v106: the children with every goto(target) replaced by a zero-width pen-up travel (Arc leaves) from
-   * the running local pose p (the seq starts at [0, 0, 0, 0]) to target ∘ start of the next child.
-   * Resolved once in the plain frame (no reverse / mirror / scale / offset); the travel leaves then
-   * take the walk flags like any other arc, so the whole seq stays relative (rigid under placement).
+   * v107: the planning list: each placeat(target, block) becomes a zero-width pen-up travel (Arc leaves) from
+   * the PREDICTED running pose p (the seq starts at [0, 0, 0, 0]; predictions are children's interface() /
+   * endPose()) to target ∘ start of its block, then the block. Only used where a size is needed up front; a
+   * block that ends elsewhere than it predicts (e.g. an early break) makes these predictions, not the walk, wrong.
    */
-  _gotoKids(c) {
+  _planKids(c) {
     const paint = c.paint || null;
     if (this._gk && this._gp === paint) return this._gk;
     const ctx = walkCtx({ paint });
     const out = [];
     const p = [0, 0, 0, 0];
-    const items = this.items;
-    for (let i = 0; i < items.length; i++) {
-      const b = items[i];
-      if (b instanceof Goto) {
-        const next = items[i + 1] instanceof Goto ? null : items[i + 1];
-        const st = next ? startPoseOf(next) : [0, 0, 0, null];
-        const t = b.at;
-        const dest = composeInto([0, 0, 0, 0], [t[0], t[1], t[2], 0], [st[0], st[1], st[2], 0]);
-        dest[3] = t[3] != null ? t[3] : p[3];
+    for (const b of this.items) {
+      let kid = b;
+      if (b instanceof PlaceAt) {
+        kid = b.of;
+        const dest = b.destPlain();
+        if (dest[3] == null) dest[3] = p[3];
         const tr = travelBlock(p, dest);
         if (tr) out.push(tr);
         p[0] = dest[0]; p[1] = dest[1]; p[2] = dest[2]; p[3] = dest[3];
-        continue;
       }
-      out.push(b);
+      out.push(kid);
       const z0 = p[3];
-      composeInto(p, p, b.interface(ctx));
-      if (typeof b.endPose === "function") {
-        const e = b.endPose(z0);
+      composeInto(p, p, kid.interface(ctx));
+      if (typeof kid.endPose === "function") {
+        const e = kid.endPose(z0);
         if (e && e[3] != null) p[3] = e[3];
       }
     }
@@ -800,7 +804,56 @@ export class Seq extends Block {
   *arcs(ctx = {}, row) {
     const c = walkCtx(ctx);
     const out = row && typeof row.length === "number" ? row : [0, 0];
+    if (this._hasPlaceat()) {
+      yield* this._walkPlaced(c, out);
+      return;
+    }
     for (const child of this._kids(c)) yield* child.arcs(c, out);
+  }
+
+  /**
+   * v107: the walk of a seq that has placeat children. The seq keeps the ACTUAL pose of the head
+   * tr = [x, y, θ, z] in its own frame (it starts at [0, 0, 0, ctx.z0], i.e. the frame of the first row),
+   * integrated from every row the children really yield (trackRow). At a placeat(target, block) it travels
+   * (pen up, travelRows) from tr to target ∘ start of the block and then walks the block, so a child that
+   * ends elsewhere than its interface() says (an early break) is accounted for. Tracking stops after the
+   * last placeat (nothing needs it later); nothing is tracked, and no pre-pass is run, in a seq without placeat.
+   * Scale / mirror: the target is scaled / mirrored like the rows (the whole seq stays rigid under outer
+   * placement). LIMITS: under reverse the head's position is not known (rows play last to first), so the
+   * travel is skipped and the blocks are just played in reverse order; offset is ignored for the travel;
+   * a nested placeat-seq starts from z = ctx.z0 (set by an enclosing placeat-seq, else 0).
+   */
+  *_walkPlaced(c, out) {
+    const items = this.items, n = items.length;
+    if (c.reverse) {
+      for (let i = n - 1; i >= 0; i--) yield* (items[i] instanceof PlaceAt ? items[i].of : items[i]).arcs(c, out);
+      return;
+    }
+    const last = this._gl;
+    const tr = [0, 0, 0, c.z0];
+    const from = [0, 0, 0, 0], to = [0, 0, 0, 0];
+    const trow = [0, 0, undefined], tex = {};
+    let live = true;
+    for (let i = 0; i < n; i++) {
+      const b = items[i];
+      let kid = b;
+      if (b instanceof PlaceAt) {
+        kid = b.of;
+        b.destPlain(to);
+        const k = c.scale;
+        to[0] *= k; to[1] *= k;
+        if (c.mirror) { to[1] = -to[1]; to[2] = -to[2]; }
+        from[0] = tr[0]; from[1] = tr[1]; from[2] = tr[2]; from[3] = tr[3];
+        for (const r of travelRows(from, to, tex, trow)) {
+          if (i !== last) trackRow(tr, r);
+          yield r;
+        }
+        if (i === last) { live = false; tr[3] = from[3]; }
+      }
+      c.z0 = tr[3];
+      if (live) for (const r of kid.arcs(c, out)) { trackRow(tr, r); yield r; }
+      else yield* kid.arcs(c, out);
+    }
   }
 
   computeBound(ctx) {
@@ -849,34 +902,69 @@ export class Seq extends Block {
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /**
- * v106: goto([x, y, θ, z?]) — a placement connector, only meaningful as a child of seq(). The target is in
- * the enclosing seq's own local frame (the seq starts at [0, 0, 0, 0]); the seq replaces it by a pen-up
- * travel to target ∘ next.start (see startPoseOf). z (optional) is the absolute nozzle height for the
- * travel: higher → Z up first, lower → Z down last; null keeps the current z. Alone it draws nothing.
+ * v107: placeat([x, y, θ, z?], block) — print block with its origin placed at the pose [x, y, θ] of the
+ * ENCLOSING seq's own frame (the seq starts at [0, 0, 0]); z (optional) is the absolute nozzle height of the
+ * travel: higher → Z up first, lower → Z down last, null keeps the current z. When the walk reaches it, the seq
+ * travels (pen up, same style as v106) from the head's actual tracked pose to pose ∘ startPoseOf(block), then
+ * walks the block (see Seq._walkPlaced). Replaces v106's goto (removed: it looked like a turtle move).
+ * Walked on its own (not inside a seq) it behaves like seq(placeat(...)): the travel starts at [0, 0, 0].
  */
-export class Goto extends Block {
-  constructor(at, fields = {}) {
-    super("goto", fields);
+export class PlaceAt extends Block {
+  constructor(at, of, fields = {}) {
+    super("placeat", fields);
     const a = at == null ? [0, 0, 0] : at;
     const q = pose3(a);
     const z = typeof a.length === "number" ? a[3] : (a.z ?? a.dz);
     this.at = [q[0], q[1], q[2], z == null ? null : Number(z)];
+    this.of = asBlock(of);
   }
 
-  computeInterface() {
-    return { ...IFACE0 };
+  /** at ∘ startPoseOf(of) in the plain frame: [x, y, θ, z | null] written into out (default: new array). */
+  destPlain(out = [0, 0, 0, 0]) {
+    const t = this.at, st = startPoseOf(this.of);
+    composeInto(out, [t[0], t[1], t[2], 0], [st[0], st[1], st[2], 0]);
+    out[3] = t[3];
+    return out;
   }
 
-  *arcs() {}
+  _solo() {
+    return this._s || (this._s = new Seq([this]));
+  }
+
+  computeInterface(ctx) { return this._solo().interface(ctx); }
+  computeLength(ctx) { return this._solo().length(ctx); }
+  computeArea(ctx) { return this._solo().area(ctx); }
+  computeArcCount(ctx) { return this._solo().arcCount(ctx); }
+  computeBound(ctx) { return this._solo().bound(ctx); }
+  extremes(ctx = {}) { return this._solo().extremes(ctx); }
+  _nearest(x, y, ctx, s0) { return this._solo()._nearest(x, y, ctx, s0); }
+  *arcs(ctx = {}, row) { yield* this._solo().arcs(ctx, row); }
 }
 
-export function goto(at) {
-  return new Goto(at);
+export function placeat(at, block) {
+  return new PlaceAt(at, block);
+}
+
+/**
+ * v107: advance the tracked head pose tr = [x, y, θ, z] by one row [s, dθ, extra]: the arc's chord, then
+ * z = extra.z (absolute) when set, else z + extra.dz (same rule as gcode.js). Allocation free.
+ */
+export function trackRow(tr, r) {
+  const d = r[1] || 0, h = 0.5 * d, s = r[0];
+  const chord = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+  tr[0] += chord * Math.cos(tr[2] + h);
+  tr[1] += chord * Math.sin(tr[2] + h);
+  tr[2] += d;
+  const e = r[2];
+  if (e) {
+    if (e.z != null) tr[3] = e.z;
+    else if (e.dz) tr[3] += e.dz;
+  }
 }
 
 /**
  * v106: where a part's path starts, relative to the part's own origin: block.start ([x, y, θ, z?]) if set,
- * else block.startPose() (Stack, SpineBrickwork, …), else [0, 0, 0, null]. goto(target) before the part
+ * else block.startPose() (Stack, SpineBrickwork, …), else [0, 0, 0, null]. placeat(target, part)
  * travels to target ∘ start, so the part's origin (e.g. the cookie centroid, the spiral centre) lands
  * on the target.
  */
@@ -916,6 +1004,36 @@ export function travelBlock(from, to) {
   }
   if (down) kids.push(new Arc(0, 0, { ...f, z: zTo }));
   return kids.length ? new Seq(kids, { name: "travel" }) : null;
+}
+
+/**
+ * v107: the same pen-up travel as travelBlock, as a generator of rows [s, dθ, extra] for the walk-time
+ * travel of placeat: from → to, [x, y, θ, z] of one frame (to[3] null / undefined keeps z). Z up first, turn,
+ * line, turn, Z down last; extra has no z unless z moves (absolute). from is moved to to (θ by the wrapped
+ * turn). extra and row are reused for every yielded row.
+ */
+export function* travelRows(from, to, extra, row) {
+  const zFrom = from[3], zTo = to[3] == null ? zFrom : to[3];
+  const up = zTo > zFrom + 1e-9, down = zTo < zFrom - 1e-9;
+  extra.width = 0; extra.dw = 0; extra.hl = 0; extra.dhl = 0;
+  extra.z = up ? zTo : down ? zFrom : undefined;
+  row[2] = extra;
+  if (up) { row[0] = 0; row[1] = 0; yield row; }
+  const c = Math.cos(from[2]), s = Math.sin(from[2]);
+  const dx = to[0] - from[0], dy = to[1] - from[1];
+  const rx = c * dx + s * dy, ry = -s * dx + c * dy;
+  const len = Math.hypot(rx, ry);
+  const dh = wrapAngle(to[2] - from[2]);
+  if (len > 1e-9) {
+    const aim = Math.atan2(ry, rx);
+    row[0] = 0; row[1] = aim; yield row;
+    row[0] = len; row[1] = 0; yield row;
+    row[0] = 0; row[1] = wrapAngle(dh - aim); yield row;
+  } else if (Math.abs(dh) > 1e-12) {
+    row[0] = 0; row[1] = dh; yield row;
+  }
+  from[0] = to[0]; from[1] = to[1]; from[2] += dh; from[3] = zTo;
+  if (down) { extra.z = zTo; row[0] = 0; row[1] = 0; yield row; }
 }
 
 /** Replay the child n times. Implemented as a wrapping slice of n periods. */

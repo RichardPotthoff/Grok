@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// v106 unit tests: seq + goto placement (blocks.js / place.js), block.start, rigid nesting, arrange compatibility,
-// centroid / scaleToArea / centerOn, the v106 examples (hotendPrimer, duckCookieCutter, starCutter, buildPlate) as jobs,
-// and cutter-cb rows == block.arcs() rows through seq + goto.
+// v106/v107 unit tests: seq + placeat placement (blocks.js / place.js), block.start, rigid nesting, arrange compatibility,
+// walk-time travel from the TRACKED head pose (blocks that end early), centroid / scaleToArea / centerOn, the examples
+// (hotendPrimer, duckCookieCutter, starCutter, buildPlate) as jobs, and cutter-cb rows == block.arcs() rows through seq + placeat.
 //   node host/test-place.js
 import assert from "node:assert/strict";
-import { Arc, Seq, Scale, Goto } from "../../es6/blocks.js";
-import { place, arrange, goto, centroid, scaleToArea, centerOn } from "../../es6/place.js";
+import { Arc, Block, Helix, Seq, Scale } from "../../es6/blocks.js";
+import * as PL from "../../es6/place.js";
+import { place, arrange, placeat, centroid, scaleToArea, centerOn } from "../../es6/place.js";
 import { DrawingRepl, EXAMPLES } from "../../es6/drawing-repl.js";
 import { gcodeLines, printerDefaults, tubeMesh, gcodeToMesh } from "../../es6/gcode.js";
 import { cutterCbState } from "../../es6-cb/cutter-cb.js";
@@ -33,25 +34,26 @@ function walk(block, pose0 = [0, 0, 0]) {
 }
 const drawn = (pts) => pts.filter((p) => p[3]);
 
-// goto: travel in the seq's local frame, then the part
+// placeat: travel in the seq's local frame, then the part
+ok(!("goto" in PL) && !("Goto" in PL), "goto is removed");
 {
-  const b = seq(new Goto([10, 5, Math.PI / 2]), seg(4));
+  const b = seq(placeat([10, 5, Math.PI / 2], seg(4)));
   const I = b.interface();
-  near(I[0], 10, "goto x"); near(I[1], 9, "goto y + part along θ = 90°"); near(I[2], Math.PI / 2, "goto θ (wrapped turns)");
+  near(I[0], 10, "placeat x"); near(I[1], 9, "placeat y + part along θ = 90°"); near(I[2], Math.PI / 2, "placeat θ (wrapped turns)");
   const pts = drawn(walk(b));
   near(pts[0][0], 10, "first drawn row ends at x 10"); near(pts[0][1], 9, "… y 9");
   const fast = seq(seg(3), seg(4, Math.PI));
-  ok(!fast._hasGoto() && fast._kids({}) === fast.items, "seq without goto: untouched fast path");
+  ok(!fast._hasPlaceat() && fast._kids({}) === fast.items, "seq without placeat: untouched fast path");
 }
-// block.start: goto puts the part's origin on the target
+// block.start: placeat puts the part's origin on the target
 {
   const part = seg(10, 2 * Math.PI); // circle, start at the bottom
   part.start = [0, -10 / (2 * Math.PI), 0, null];
-  const b = seq(goto([50, 50, 0]), part);
+  const b = placeat([50, 50, 0], part); // alone (no enclosing seq): travels from [0, 0, 0]
   const pts = drawn(walk(b));
   const r = 10 / (2 * Math.PI);
   near(pts[0][0], 50, "start: closed circle ends where it starts, x 50"); near(pts[0][1], 50 - r, "… y 50 - r (origin = centre)");
-  const rot = drawn(walk(seq(goto([50, 50, Math.PI / 2]), part)));
+  const rot = drawn(walk(seq(placeat([50, 50, Math.PI / 2], part))));
   near(rot[0][0], 50 + r, "rotated 90°: start at x 50 + r"); near(rot[0][1], 50, "… y 50");
 }
 // rigid nesting: placing a sub-assembly = transforming all its points
@@ -59,9 +61,9 @@ const drawn = (pts) => pts.filter((p) => p[3]);
   const A = seq(seg(10), seg(5, Math.PI / 2), seg(3));
   const B = seg(8, Math.PI);
   B.start = [1, -2, 0.3, null];
-  const sub = seq(goto([0, 0, 0]), A, goto([20, 5, Math.PI / 4]), B, goto([-3, 7, 1]), A);
+  const sub = seq(placeat([0, 0, 0], A), placeat([20, 5, Math.PI / 4], B), placeat([-3, 7, 1], A));
   const P = [100, 100, Math.PI / 3];
-  const placed = seq(goto(P), sub);
+  const placed = placeat(P, sub);
   const p0 = walk(sub), p1 = walk(placed);
   const off = p1.length - p0.length;
   ok(off >= 0, "placed walk has the extra travel rows");
@@ -82,19 +84,19 @@ const drawn = (pts) => pts.filter((p) => p[3]);
 }
 // z: higher → Z up first, lower → Z down last (absolute extra.z)
 {
-  const b = seq(goto([0, 0, 0, 5]), seg(1), goto([10, 0, 0, 0.2]), seg(1));
+  const b = seq(placeat([0, 0, 0, 5], seg(1)), placeat([10, 0, 0, 0.2], seg(1)));
   const rows = []; for (const r of b.arcs()) rows.push([r[0], r[1], r[2] && r[2].z, r[2] && r[2].width]);
   ok(rows[0][0] === 0 && rows[0][2] === 5, "Z up first");
   const down = rows.findIndex((r, i) => i > 1 && r[2] === 0.2);
   ok(down > 0 && rows[down][0] === 0 && rows[down - 1][2] === 5, "XY at z 5, then Z down to 0.2");
 }
-// arrange compatibility: same rows as seq + goto; place = seq(goto, block)
+// arrange compatibility: same rows as seq + placeat; place = placeat(pose, block)
 {
   const a = seg(5, 1), b = seg(7, -0.5);
   const x = arrange([place(a, [10, 0, 0]), place(b, [20, 10, 1.2])]);
-  const y = seq(goto([10, 0, 0]), a, goto([20, 10, 1.2]), b);
+  const y = seq(placeat([10, 0, 0], a), placeat([20, 10, 1.2], b));
   const wx = walk(x), wy = walk(y);
-  ok(wx.length === wy.length && wx.every((p, i) => Math.hypot(p[0] - wy[i][0], p[1] - wy[i][1]) < 1e-12), "arrange == seq + goto");
+  ok(wx.length === wy.length && wx.every((p, i) => Math.hypot(p[0] - wy[i][0], p[1] - wy[i][1]) < 1e-12), "arrange == seq + placeat");
   const wb = drawn(wx);
   const ib = a.interface();
   // the second part starts at (20, 10) whatever the first part's end heading (v105 Arrange composed in the wrong frame)
@@ -109,12 +111,42 @@ const drawn = (pts) => pts.filter((p) => p[3]);
   ok(Math.abs(Math.abs(big.area()) - 3000) / 3000 < 0.01, "scaleToArea: |area| within 1 % of 3000 mm²");
   centerOn(big, big);
   for (const th of [0, 0.7]) {
-    const pts = drawn(walk(seq(goto([100, 100, th]), big)));
+    const pts = drawn(walk(seq(placeat([100, 100, th], big))));
     const poly = pts.map((p) => [p[0], p[1]]);
     let A = 0, X = 0, Y = 0;
     for (let i = 0; i < poly.length; i++) { const [x0, y0] = poly[i], [x1, y1] = poly[(i + 1) % poly.length]; const k = x0 * y1 - x1 * y0; A += k; X += (x0 + x1) * k; Y += (y0 + y1) * k; }
     near(X / (3 * A), 100, "centroid lands on the target x (θ " + th + ")", 1e-6); near(Y / (3 * A), 100, "… y", 1e-6);
   }
+}
+
+// v107: the travel starts from where the head REALLY is (blocks that end earlier than their interface() says)
+{
+  // claims a 10 mm line, draws 4 mm (like a helix that breaks when it reaches its z)
+  class Early extends Block {
+    constructor() { super("early"); }
+    computeInterface() { return { dx: 10, dy: 0, dtheta: 0, dz: 0 }; }
+    *arcs() { yield [4, 0, undefined]; }
+  }
+  const b = seq(placeat([0, 0, 0], new Early()), placeat([30, 5, 0], seg(1)));
+  const rows = []; for (const r of b.arcs()) rows.push([r[0], r[1]]);
+  const line = rows.find((r, i) => i > 0 && r[0] > 0 && r[0] !== 1);
+  near(line[0], Math.hypot(26, 5), "travel line starts at the real end (4, 0), not the predicted (10, 0)", 1e-12);
+  const w = walk(b);
+  near(w[w.length - 1][0], 31, "and the next part still lands at the target x", 1e-9); near(w[w.length - 1][1], 5, "… y", 1e-9);
+  near(b.length(), 4 + Math.hypot(20, 5) + 1, "planning (length) uses the predicted end: documented limit", 1e-9);
+  // a real Helix cut off at z = 2 (stand-in for a break on reaching a z); H = 10 is its interface dz
+  class HelixTo extends Helix {
+    *arcs(ctx, row) { let z = 0; for (const r of super.arcs(ctx, row)) { yield r; z += r[2].dz; if (z >= 2 - 1e-9) return; } }
+  }
+  const hx = new HelixTo(new Arc(20, 2 * Math.PI), { hl: 0.2, H: 10 });
+  const c = seq(placeat([0, 0, 0, 0], hx), placeat([30, 5, 0, 3], seg(1)));
+  const R = []; for (const r of c.arcs()) R.push([r[0], r[1], r[2] && r[2].z, r[2] && r[2].width]);
+  const nh = R.findIndex((r) => r[3] === 0); // the first travel row
+  ok(nh === 10, "helix stopped after 10 rows (z 2.0): " + nh);
+  ok(R[nh][0] === 0 && R[nh][2] === 3, "travel from z 2 to 3: Z up first (z 10 was predicted: it would go down)");
+  // scaled seq: targets scale with the rows
+  const sc = walk(new Scale(seq(placeat([10, 0, 0], seg(1))), 2));
+  near(sc[sc.length - 1][0], 22, "scale 2: target (10, 0) -> 20, part 1 -> 2", 1e-12);
 }
 
 // the examples as jobs (the board's path: job-runner + DrawingRepl + print3D)
@@ -164,5 +196,5 @@ for (const [name, want] of [["Examples/hotendPrimer", "HotendPrimer"], ["Example
   ok(a.fnv === b.fnv, name + ": " + a.kind + " fnv " + a.fnv + " == generator " + b.fnv);
   jobs[name] = { r, minX, maxX, kind: a.kind };
 }
-ok(jobs["Examples/duckCookieCutter"].kind === "cutter-cb" && jobs["Examples/starCutter"].kind === "cutter-cb", "duck / star stay on the ESP32 cutter-cb fast path through seq + goto");
-console.log("place v106: all " + n + " checks passed");
+ok(jobs["Examples/duckCookieCutter"].kind === "cutter-cb" && jobs["Examples/starCutter"].kind === "cutter-cb", "duck / star stay on the ESP32 cutter-cb fast path through seq + placeat");
+console.log("place v107: all " + n + " checks passed");

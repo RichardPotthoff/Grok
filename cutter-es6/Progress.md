@@ -1,6 +1,6 @@
 # Drawing REPL — progress
 
-Handoff for the next chat. Last updated 2026-12-13 (v106).
+Handoff for the next chat. Last updated 2026-12-13 (v107).
 
 **Goal:** arc-only turtle. Primitive is the circular arc. Live geometry is `[[s, Δθ], …]` plus a start pose. The document is a tree of **blocks** (stream operators); flatten only to draw, hit-test, or export. 3D-printing extrusion paths are the goal.
 
@@ -56,7 +56,33 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Empty trash** in the file toolbar permanently deletes all `trash/...` scripts after a confirmation dialog. If the open script was in the trash, the file list is shown afterwards.
 - 3D build-plate grid uses the same opacity from above and below (depth writes off so the see-through plate does not hide the model). Center lines at x=100 and y=100 have 1 mm / 5 mm / 10 mm ruler ticks.
 
-## seq + goto placement, block.start, cookie area, build plate (v106)
+## placeat (walk-time travel), G-code file output (v107)
+- **placeat([x, y, θ, z?], block)** (es6/blocks.js PlaceAt, re-exported by place.js, on the REPL) replaces v106's goto, which is
+  **removed** (it looked like a turtle move; no fallback). Inside a seq it means: travel (pen up, same Z up / turn / line / turn / Z down
+  style as before) from where the head IS to pose ∘ block.start, then print the block. The pose is in the enclosing seq's own frame
+  (it starts at [0, 0, 0]); z = absolute travel height (omitted: keep).
+- **How the pose is known:** a seq with placeat children (Seq._walkPlaced) tracks the head's actual pose [x, y, θ, z] in its own frame,
+  integrated (trackRow) from every row its children really yield (z = extra.z, else z + extra.dz, as gcode.js). The travel is computed
+  when the walk reaches the placeat, so a block that ends elsewhere than its interface() (an early break, a custom Block with no
+  interface, like the hotend primer) is handled. v106 predicted the end with interface() / endPose(): after the primer in
+  buildPlate the duck's travel landed 4 mm off (buildPlate checksum 8ee839ad → 36f6c166, 1,762,167 → 1,759,556 B). The duck, star and
+  primer jobs are bit-identical to v106 (duck **667f07fc**, 35,247 lines, 1,135,887 B).
+- interface() / length() / area() / bound() still need sizes up front: they use a planning pass (Seq._planKids) with the PREDICTED
+  travels, which is wrong exactly when a block's end is not what its interface() says (documented limit; the printed rows are right).
+- Limits: under reverse() the head position is unknown (rows play last to first), so placeat only reorders (no travel); under
+  scale / mirror the target is scaled / mirrored with the rows; offset is ignored for the travel; a placeat-seq nested in another
+  starts from z = the enclosing seq's z at that point (else 0). Tracking stops after a seq's last placeat (the duck job tracks nothing).
+- place(block, pose) = placeat(pose, block); arrange([...]) = seq of placeats (thin wrappers, kept). Examples switched to placeat.
+- es6-cb/cutter-cb.js + cutter-cursor.js: ops "enter" / "placeat" (a seq's last placeat ends its tracking); the travel rows are computed when the op is
+  reached from the tracker (placeOp), rows are integrated only while a later placeat needs them. Same arithmetic as the generator walk
+  (test-place.js: cutter-cb == generator, fnv, for all four examples).
+- **G-code file output:** pi/printer_sim.mjs --out FILE writes every accepted line as plain G-code (N / checksum stripped; blank,
+  comment-only (unless --comments), M105 / M110 / M114 / M115 / M155 and rejected lines left out), closed on DONE / idle / Ctrl-C, prints path
+  and line count. pi/printer_sim.py: --out ... --clean (--comments). Pi: node ~/Grok/cutter-es6/esp32-stream/pi/printer_sim.mjs --port /dev/gcode-uart --baud 115200 --out ~/job.gcode
+- sw.js cache cutter-offline-v107-20261213. Tests: node esp32-stream/host/test-place.js (71 checks, incl. a block that stops early
+  and a Helix cut off at z = 2), node esp32-stream/pi/printer_sim.mjs --selftest (13), node es6-cb/test-helix.js (findHelix now walks seq items).
+
+## seq + goto placement, block.start, cookie area, build plate (v106; goto was replaced by placeat in v107)
 - **goto([x, y, θ, z?])** (es6/blocks.js, re-exported by place.js, on the REPL): inside seq(...) a pen-up travel to that pose in
   the seq's **own local frame** (the seq starts at [0, 0, 0, 0]), aimed at target ∘ next.start. z (optional) = absolute travel height
   (higher: Z up first; lower: Z down last; omitted: keep z). The seq resolves its gotos once into zero-width Arc travels (Seq._kids), so

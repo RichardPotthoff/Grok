@@ -69,9 +69,9 @@ add("brickwork/spineWithBlade", brickwork.spineWithBlade,
   "spineWithBlade(outline, crossSection, {…spine opts, blade:{H, ew_bottom, ew_top, hl}}) — stack(spine, blade), with .spine and .helix");
 add("brickwork/spine", brickwork.spine, "spine(outline, crossSection, opts) — the spine part (v98)");
 add("brickwork/blade", brickwork.blade, "blade(outline, {H=10, ew_bottom=1.0, ew_top=0.5, hl}) — the helix part on the outline (v98)");
-add("brickwork/spineCross", brickwork.spineCross, "spineCross({hs=5, wst=1.2, w=0.71}) — the spine cross-section (outline + void + beam, seq + goto) (v106)");
+add("brickwork/spineCross", brickwork.spineCross, "spineCross({hs=5, wst=1.2, w=0.71}) — the spine cross-section (outline + void + beam, seq + placeat) (v106)");
 add("brickwork/cookieCutter", brickwork.cookieCutter,
-  "cookieCutter(outline, {area=2000 mm², hs, wst, w, hl, H, ew_bottom, ew_top}) — spine + blade, start = centroid: seq(goto([x, y, θ]), cutter) (v106)");
+  "cookieCutter(outline, {area=2000 mm², hs, wst, w, hl, H, ew_bottom, ew_top}) — spine + blade, start = centroid: placeat([x, y, θ], cutter) (v106)");
 add("brickwork/printInfo", brickwork.printInfo, "printInfo(block, printer) — {volume mm³, minutes, rate} without walking the rows (v98)");
 
 /** Module bag for load("brickwork") */

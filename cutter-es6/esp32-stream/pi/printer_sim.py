@@ -14,6 +14,11 @@ summary is printed (lines, bytes, fnv1a32, rate) and compared with --expect if g
 
   python3 printer_sim.py --port /dev/gcode-uart --baud 115200 --speed 25
   python3 printer_sim.py --port /dev/gcode-uart --fast --expect 2f230e05
+  python3 printer_sim.py --port /dev/gcode-uart --out job.gcode --clean       (v107: plain G-code for OctoPrint / Klipper)
+--clean (with --out): write the file as plain G-code instead of byte for byte: N<number> prefixes and *<checksum>
+suffixes removed, blank lines, comments (unless --comments) and the host-protocol-only lines M105 / M110 / M114 /
+M115 / M155 left out. The checksum above (--expect) is still over the bytes received. This script does not check
+N / checksums (printer_sim.mjs does, and leaves rejected lines out of its file).
 Needs pyserial (in the ESP-IDF Python env, or: pip install pyserial / apt install python3-serial).
 """
 import argparse, math, re, sys, time
@@ -25,6 +30,26 @@ except ImportError:
     sys.exit("printer_sim.py needs pyserial: pip install pyserial (or apt install python3-serial)")
 
 WORD = re.compile(rb"([XYZEF])(-?\d+(?:\.\d*)?)")
+PROTOCOL_ONLY = {"M105", "M110", "M114", "M115", "M155"}
+
+
+def clean_gcode_line(raw, keep_comments=False):
+    """v107: one received line as plain G-code (same rules as cleanGcodeLine in printer_sim.mjs), or None."""
+    s = raw.decode("latin-1").rstrip("\r\n")
+    comment = ""
+    sc = s.find(";")
+    if sc >= 0:
+        comment, s = s[sc:].rstrip(), s[:sc]
+    star = s.rfind("*")
+    if star >= 0 and re.fullmatch(r"\s*\d+\s*", s[star + 1:]):
+        s = s[:star]
+    s = re.sub(r"^[Nn]\s*\d+\s*", "", s.strip()).strip()
+    if s == "":
+        return comment if keep_comments and comment else None
+    m = re.match(r"([A-Za-z])\s*(\d+)", s)
+    if m and m.group(1).upper() + str(int(m.group(2))) in PROTOCOL_ONLY:
+        return None
+    return s + " " + comment if keep_comments and comment else s
 
 
 def main():
@@ -38,6 +63,8 @@ def main():
     ap.add_argument("--drop-ack-at", type=int, action="append", default=[], metavar="N",
                     help="do not reply ok to line number N (1-based; repeat for several): tests the ESP32 missing-ack timeout, e.g. --drop-ack-at 35086")
     ap.add_argument("--out", default="received.gcode")
+    ap.add_argument("--clean", action="store_true", help="--out as plain G-code (no N / checksum, no blank, comment or host-protocol lines)")
+    ap.add_argument("--comments", action="store_true", help="with --clean: keep ; comments")
     ap.add_argument("--idle", type=float, default=5.0, help="seconds without data that end the run")
     ap.add_argument("--lines", type=int, default=0, help="end after this many lines (0 = idle timeout)")
     ap.add_argument("--expect", default="", help="expected fnv1a32 (e.g. 2f230e05 on the ESP32)")
@@ -47,7 +74,7 @@ def main():
     ser = serial.Serial(a.port, a.baud, timeout=0.05)
     ser.reset_input_buffer()
     out = open(a.out, "wb")
-    h, nbytes, nlines = 0x811C9DC5, 0, 0
+    h, nbytes, nlines, nout = 0x811C9DC5, 0, 0, 0
     pos = {b"X": 0.0, b"Y": 0.0, b"Z": 0.0, b"E": 0.0}
     feed = 1500.0          # mm/min, modal
     sim_time = 0.0         # seconds of simulated motion
@@ -104,7 +131,14 @@ def main():
                     if i < 0:
                         break
                     line, pending = pending[: i + 1], pending[i + 1:]
-                    out.write(line)
+                    if a.clean:
+                        t = clean_gcode_line(line, a.comments)
+                        if t is not None:
+                            out.write(t.encode("latin-1") + b"\n")
+                            out.flush()
+                            nout += 1
+                    else:
+                        out.write(line)
                     for b in line:
                         h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
                     nbytes += len(line)
@@ -138,6 +172,7 @@ def main():
     if pending:
         print(f"note: {len(pending)} bytes after the last newline (not counted)")
     report(final=True)
+    print(f"G-code file: {a.out}: {nout if a.clean else nlines} lines" + (" (clean)" if a.clean else " (raw)"))
     if a.expect:
         ok = f"{h:08x}" == a.expect.lower()
         print(f"checksum {'MATCHES' if ok else 'DIFFERS from'} expected {a.expect}")

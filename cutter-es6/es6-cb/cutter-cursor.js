@@ -19,7 +19,7 @@
  * v98: phases END (step in to offset 0 at z = hs) and TAIL (the neutral outline back to its start) replace BLADE.
  * DRAWBACK: a third copy of the spine/helix walk to keep in sync (with ../es6/brickwork.js and cutter-cb.js).
  */
-import { wrapAngle, offsetLength, stepArc, hlAt, seamPoseCb } from "./cutter-cb.js";
+import { wrapAngle, offsetLength, stepArc, hlAt, seamPoseCb, enterOp, placeOp, trackAll } from "./cutter-cb.js";
 import { helixPassCount, helixBeadHl } from "../es6/blocks.js";
 
 // phases
@@ -29,6 +29,7 @@ const OP = 0, ROWS = 1, HELIX = 2, BEAD = 3, TRAVEL = 4, PIECE = 5, CUT = 6, END
 export function cutterCursor(st) {
   return {
     st, ph: OP, k: -1, count: 0,
+    rows: null,                             // v107: the stored rows being played (a rows op or a placeat travel)
     i: 0,                                   // ROWS index
     pass: 0, hi: 0, l: 0,                   // HELIX (integer pass; layer = pass*hl)
     bi: 0, zNow: 0, sp: null, P: null, hs: 0, o: null, it: null, bx: 0, bz: 0, bw: 0,   // spine (v97: bricks streamed by `it`)
@@ -42,7 +43,7 @@ export function cutterCursor(st) {
 }
 
 /** Rewind to the first row (the state from cutterCbState stays valid). */
-export function cursorReset(c) { c.ph = OP; c.k = -1; c.count = 0; }
+export function cursorReset(c) { c.ph = OP; c.k = -1; c.count = 0; c.st.nact = 0; c.st.z0 = 0; }
 
 /** travelCb as a precomputed program of rows (same arithmetic). */
 function travelSetup(c, cur, to, zFrom, zTo, next) {
@@ -93,8 +94,17 @@ function beadBody(c) {
   c.ph = PIECE;
 }
 
-/** Next row ([s, dθ, extra], the reused st.row) or null at the end. */
+/**
+ * Next row ([s, dθ, extra], the reused st.row) or null at the end.
+ * v107: rows are integrated into the active head-pose trackers (placeat) as they are handed out.
+ */
 export function cursorNext(c) {
+  const row = nextRow(c);
+  if (row !== null && c.st.nact > 0) trackAll(c.st, row);
+  return row;
+}
+
+function nextRow(c) {
   const st = c.st, row = st.row;
   for (;;) {
     switch (c.ph) {
@@ -102,8 +112,12 @@ export function cursorNext(c) {
         const ops = st.ops;
         if (++c.k >= ops.length) { c.ph = DONE; return null; }
         const op = ops[c.k];
-        if (op.kind === "rows") { c.i = 0; c.ph = ROWS; }
-        else if (op.kind === "spine") {
+        if (op.kind === "rows") { c.rows = op; c.i = 0; c.ph = ROWS; }
+        else if (op.kind === "enter") enterOp(st, op);
+        else if (op.kind === "placeat") {
+          const ro = placeOp(st, op);   // the travel from the tracked pose, computed now
+          if (ro !== null) { c.rows = ro; c.i = 0; c.ph = ROWS; }
+        } else if (op.kind === "spine") {
           const sp = op.sp, P = sp.table();
           if (!(P.n > 0) || !(P.Ln > 0)) break;
           c.sp = sp; c.P = P; c.hs = op.hs; c.o = sp.opts; c.it = sp.bricks();
@@ -117,7 +131,7 @@ export function cursorNext(c) {
         break;
       }
       case ROWS: {
-        const op = st.ops[c.k];
+        const op = c.rows;
         if (c.i >= op.S.length) { c.ph = OP; break; }
         row[0] = op.S[c.i]; row[1] = op.DA[c.i]; row[2] = op.EX[c.i];
         c.i++; c.count++;

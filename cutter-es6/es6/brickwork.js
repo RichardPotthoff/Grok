@@ -17,7 +17,7 @@
  * if you want to keep it.
  */
 
-import { Arc, Block, Goto, Helix, Mirror, Repeat, Reverse, Seq, Paint, asBlock, pose3 } from "./blocks.js";
+import { Arc, Block, PlaceAt, Helix, Mirror, Repeat, Reverse, Seq, Paint, asBlock, pose3 } from "./blocks.js";
 import { place, arrange, stack, scaleToArea, centerOn } from "./place.js";
 import { ata } from "./ata.js";
 import { printerDefaults } from "./gcode.js";
@@ -909,7 +909,8 @@ export function printInfo(block, printer = {}) {
     if (b.type === "spine" && typeof b.volume === "function") volume += b.volume();
     else if (b.type === "helix" && b.outline) volume += b.outline.length() * b.H * 0.5 * (b.ew_bottom + b.ew_top);
     else if (b.type === "stack") b.parts.forEach(visit);
-    else if (b.type === "seq") b.items.forEach(visit); // v106: placement is seq + goto
+    else if (b.type === "seq") b.items.forEach(visit); // v107: placement is seq + placeat
+    else if (b.type === "placeat") visit(b.of);
   };
   visit(block);
   const p = printerDefaults(printer || {});
@@ -920,7 +921,7 @@ export function printInfo(block, printer = {}) {
 }
 
 /**
- * v106: the cookie-cutter spine cross-section of Examples/spineBrickwork as one block (seq + goto):
+ * v106: the cookie-cutter spine cross-section of Examples/spineBrickwork as one block (seq + placeat):
  * outer outline, void (mirrored), beam. x = offset from the cutter outline, y = z.
  */
 export function spineCross({ hs = 5.0, wst = 1.2, w = 0.71 } = {}) {
@@ -935,13 +936,13 @@ export function spineCross({ hs = 5.0, wst = 1.2, w = 0.71 } = {}) {
   ]);
   const hole = new Mirror(new Seq([voidHalf, new Reverse(voidHalf)]), 0);
   const beam = new Repeat(new Seq([new Arc(0.25, 0), new Arc(0, 90 * deg), new Arc(hs - 2.2 * w, 0), new Arc(0, 90 * deg), new Arc(0.25, 0)]), 2);
-  return new Seq([new Goto([0, 0, 0]), outline, new Goto([0, w, 180 * deg]), hole, new Goto([0, w, 0]), beam], { name: "spineCross" });
+  return new Seq([new PlaceAt([0, 0, 0], outline), new PlaceAt([0, w, 180 * deg], hole), new PlaceAt([0, w, 0], beam)], { name: "spineCross" });
 }
 
 /**
  * v106: a printable cookie cutter (spine + Helix blade) on a closed CCW outline, scaled so the cookie
  * area is area mm² (2000 mm² = 20 cm²; null keeps the outline's size). Its start pose is set so
- * seq(goto([x, y, θ]), cutter) puts the cookie's centroid at (x, y), rotated by θ.
+ * placeat([x, y, θ], cutter) puts the cookie's centroid at (x, y), rotated by θ.
  * Extra fields: .outline (the scaled outline), .cross, .opts.
  */
 export function cookieCutter(outline, o = {}) {
