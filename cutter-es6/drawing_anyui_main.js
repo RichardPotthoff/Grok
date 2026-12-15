@@ -43,6 +43,9 @@ import {
   formatJobError,
   statusView,
   treeNodes,
+  makeBoardLink,
+  SYNC_KEY,
+  SYNC_MODES,
   restartDone,
   runLoopback,
 } from "./es6/device-client.js";
@@ -104,6 +107,16 @@ let device = makeDevice({ fetch: (...a) => fetch(...a), base: deviceBase, pagePr
 let deviceList = null; // [{name, size}] once listed
 let deviceState = deviceBase ? "tap to connect" : "set the address: Printer panel";
 let lastStatus = null;
+// v107g: the board's progress traits as one model (es6/device-client.js makeBoardLink), fed by the sync mode chosen in
+// the Send job form: poll (v107f), lean, ws-json, ws-bin. The Mirror sync and the Printer panel read it.
+let syncMode = SYNC_MODES.includes(lsGet(SYNC_KEY)) ? lsGet(SYNC_KEY) : "poll";
+let sync = null; // v107e progress sync: {rec, sim, lines, fed, link, onChange, onError, seen, fails, t0}
+const newLink = () => {
+  const l = makeBoardLink({ device, base: deviceBase, mode: syncMode });
+  l.on("change", onLinkChange);
+  return l;
+};
+let link = newLink();
 const isReadOnlyPath = (n) => isExamplesPath(n) || isDevicePath(n);
 
 const editors = scripts.map(
@@ -1824,7 +1837,7 @@ function renderPrinter(err) {
   let body = "";
   if (err) body = `<div class="printer-warn">${esc(err)} — retrying every 5 s</div>`;
   if (lastStatus) {
-    const rows = statusView(lastStatus)
+    const rows = statusView(liveStatus())
       .map((r) => `<tr${r.warn ? ' class="printer-warn"' : ""}><th>${esc(r.key)}</th><td>${esc(r.value)}</td></tr>`)
       .join("");
     body += `<table class="printer-table"${err ? ' style="opacity:.5"' : ""}>${rows}</table>`;
@@ -1836,9 +1849,28 @@ function renderPrinter(err) {
 let pollTimer = null;
 let pollBusy = false;
 const printerVisible = () => (leftOpen && leftViews.has("printer")) || (rightOpen && rightViews.has("printer"));
+/** v107g: the link polls / stays connected while the Mirror sync runs, or (lean / ws) while the Printer panel is open */
+function updateLink() {
+  link.setActive(!!deviceBase && (!!sync || (link.pushes && printerVisible())));
+}
+/** v107g: lean / ws modes: while a job runs the Printer panel shows the link's traits over the last /status */
+function liveStatus() {
+  if (!lastStatus || !link.pushes || !link.get("state")) return lastStatus;
+  const t = link.traits();
+  const job = { ...(lastStatus.job || {}) };
+  if (t.name && t.state !== "idle") job.streaming = { ...(job.streaming || {}), name: t.name };
+  return { ...lastStatus, state: t.state, mode: t.mode, lines: t.lines, acks: t.acks, bytes: t.bytes, z: t.z, job,
+    memdiag: { ...(lastStatus.memdiag || {}), free: t.free } };
+}
+function onLinkChange(names) {
+  if (!link.pushes || !printerVisible() || !lastStatus) return;
+  renderPrinter("");
+  if (names.includes("state") && link.get("state") !== "running") schedulePoll(0); // job over: one full /status
+}
 function schedulePoll(ms) {
   if (pollTimer) clearTimeout(pollTimer);
   pollTimer = null;
+  updateLink();
   if (!printerVisible()) return;
   pollTimer = setTimeout(pollStatus, ms);
 }
@@ -1853,12 +1885,18 @@ async function pollStatus() {
     schedulePoll(2000);
     return;
   }
+  const live = liveStatus();
+  if (link.pushes && live && live.state === "running") { // v107g: no /status during a job (the link has the progress)
+    renderPrinter("");
+    schedulePoll(5000);
+    return;
+  }
   pollBusy = true;
   let next = 5000;
   try {
     lastStatus = await device.status();
     renderPrinter("");
-    next = lastStatus.state === "running" ? 5000 : lastStatus.job && lastStatus.job.compiling ? 1000 : 3000;   // v107f: /status is ~3 KB; every 1 s during a job (plus the sync) ran the board out of memory
+    next = lastStatus.state === "running" ? 5000 : lastStatus.job && lastStatus.job.compiling ? 1000 : link.mode === "lean" ? 10000 : 3000;   // v107f: /status is ~3 KB; every 1 s during a job (plus the sync) ran the board out of memory
     if (deviceList === null) refreshDevice();
   } catch (err) {
     renderPrinter(err.message);
@@ -1872,6 +1910,9 @@ function setDeviceBase(b) {
   deviceBase = normBase(b);
   lsSet(DEVICE_KEY, deviceBase);
   device = makeDevice({ fetch: (...a) => fetch(...a), base: deviceBase, pageProtocol: location.protocol });
+  stopSync();
+  link.close();
+  link = newLink();
   lastStatus = null;
   deviceList = null;
   refreshDevice(true);
@@ -2144,14 +2185,16 @@ function showView(v) {
 // code path as Download G-code, printer = job.printer + the script's), and feeds the 3D PrinterSim the first <acks> lines.
 // A lost poll or a backgrounded page costs nothing: the next poll jumps ahead.
 const PRINT_JOB_KEY = "cutter.printJob";
-let sync = null; // {rec, sim, lines, fed, timer, busy, seen, fails}
+// (let sync: declared with the board link, near the top)
 function jobHash(text, printer) {
   return fnv1a(FNV_INIT, text + "\n" + JSON.stringify(printer || {}))[0].toString(16).padStart(8, "0");
 }
 function stopSync() {
   if (!sync) return;
-  clearInterval(sync.timer);
+  sync.link.off("change", sync.onChange);
+  sync.link.off("error", sync.onError);
   sync = null;
+  updateLink();
 }
 async function syncLines(rec) {
   const sr = new DrawingRepl();
@@ -2165,7 +2208,7 @@ async function syncLines(rec) {
 async function startSync(rec) {
   stopSync();
   if (loop) { loop.lb.stop(); loop = null; }
-  const me = { rec, sim: null, lines: null, fed: 0, timer: 0, busy: false, seen: false, fails: 0 };
+  const me = { rec, sim: null, lines: null, fed: 0, link, onChange: null, onError: null, seen: false, fails: 0, t0: 0 };
   sync = me;
   repl.note("Mirror: started (progress sync " + rec.hash + ")");
   publishLog();
@@ -2186,33 +2229,32 @@ async function startSync(rec) {
     return;
   }
   const end = (text) => { if (sync === me) { repl.note("Mirror: " + text); publishLog(); stopSync(); } };
-  const tick = async () => {
-    if (sync !== me || me.busy) return;
-    me.busy = true;
-    try {
-      const s = await device.progress();   // v107f: small reply (was /status)
-      if (sync !== me) return;
-      me.fails = 0;
-      if ((s.hash || "") !== rec.hash) {
-        if (me.seen) return end("the board restarted (job finished or stopped), " + me.fed + " of " + me.lines.length + " lines shown");
-        return end("this preview isn't the job on the printer (board job " + (s.hash || "none") + ", preview " + rec.hash + ")");
-      }
-      me.seen = true;
-      const over = s.state === "done" || s.state === "stopped";
-      const n = over && s.state === "done" ? me.lines.length : Math.min(me.lines.length, (s.mode === "free" ? s.lines : s.acks) || 0);
-      if (n > me.fed) {
-        while (me.fed < n && me.sim.feedLine(me.lines[me.fed])) me.fed++;
-        me.sim.runUntilIdle(3600); // jump: no real-time animation
-      }
-      if (over) end(s.state + ", " + me.fed + " of " + me.lines.length + " lines" + (me.lines.length !== s.lines ? " (board sent " + s.lines + ")" : ""));
-    } catch (err) {
-      if (sync === me && ++me.fails >= 8) end("lost the board: " + err.message);
-    } finally {
-      me.busy = false;
+  // v107g: driven by the board link (any sync mode): runs on each change of the traits, not on its own timer
+  const tick = () => {
+    if (sync !== me) return;
+    me.fails = 0;
+    const s = me.link.traits();
+    if ((s.hash || "") !== rec.hash) {
+      if (me.seen) return end("the board restarted (job finished or stopped), " + me.fed + " of " + me.lines.length + " lines shown");
+      if (Date.now() - me.t0 < 15000) return; // traits from before the job started (the link was already open)
+      return end("this preview isn't the job on the printer (board job " + (s.hash || "none") + ", preview " + rec.hash + ")");
     }
+    me.seen = true;
+    const over = s.state === "done" || s.state === "stopped";
+    const n = over && s.state === "done" ? me.lines.length : Math.min(me.lines.length, (s.mode === "free" ? s.lines : s.acks) || 0);
+    if (n > me.fed) {
+      while (me.fed < n && me.sim.feedLine(me.lines[me.fed])) me.fed++;
+      me.sim.runUntilIdle(3600); // jump: no real-time animation
+    }
+    if (over) end(s.state + ", " + me.fed + " of " + me.lines.length + " lines" + (me.lines.length !== s.lines ? " (board sent " + s.lines + ")" : ""));
   };
-  me.timer = setInterval(tick, 2000);
-  tick();
+  me.onChange = tick;
+  me.onError = (err) => { if (sync === me && ++me.fails >= 8) end("lost the board: " + (err && err.message ? err.message : String(err))); };
+  me.t0 = Date.now();
+  me.link.on("change", me.onChange);
+  me.link.on("error", me.onError);
+  updateLink();
+  if (me.link.get("state")) tick(); // the link was already open (Printer panel, lean / ws)
 }
 function startLoop(sink) {
   stopSync();
@@ -2371,12 +2413,25 @@ async function askPrint(title) {
     { key: "mode", label: "Mode (paced / free)", value: cur.mode },
     { key: "baud", label: "Baud", value: cur.baud },
     { key: "start", label: "Start now (1 = yes, 0 = load only)", value: 1 },
+    { key: "sync", label: "Sync (poll / lean / ws-json / ws-bin)", value: syncMode },
   ]);
   if (!asked) return null;
-  const { start, mode, baud, ...printer } = asked;
+  const { start, mode, baud, sync: sm, ...printer } = asked;
+  setSyncMode(String(sm || "").trim());
   lsSet(JOB_KEY, JSON.stringify({ ...printer, mode, baud }));
   for (const k of Object.keys(printer)) if (typeof printer[k] !== "number") delete printer[k];
   return { printer, start: Number(start) !== 0, mode: mode === "free" ? "free" : "paced", baud: Number(baud) || 115200 };
+}
+/** v107g: a new sync mode (remembered in SYNC_KEY) replaces the board link; a running Mirror sync stops */
+function setSyncMode(m) {
+  if (!SYNC_MODES.includes(m) || m === syncMode) return;
+  syncMode = m;
+  lsSet(SYNC_KEY, m);
+  stopSync();
+  link.close();
+  link = newLink();
+  repl.note("device: sync mode " + m);
+  schedulePoll(0);
 }
 /** v94: a job answered 202 (the board restarts to compile it on a fresh heap): wait for the result */
 async function waitRestart(bootId) {

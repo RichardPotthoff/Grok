@@ -5,8 +5,9 @@
 import assert from "node:assert/strict";
 import {
   defaultBase, normBase, makeDevice, checkSyntax, deviceName, formatJobError, statusView, treeNodes, isDevicePath,
-  restartDone,
+  restartDone, makeBoardLink,
 } from "../../es6/device-client.js";
+import { TRAITS, encode, decode } from "../../es6/sync-schema.js";   // v107g
 
 let n = 0;
 const t = async (name, f) => { await f(); n++; console.log("ok  ", name); };
@@ -115,5 +116,49 @@ await t("v94 restart result, panel rows", async () => {
   const m = Object.fromEntries(rows.map((r) => [r.key, r.value]));
   assert.match(m["last job"], /restarting to compile on a fresh heap/);
   assert.match(m.heap, /xs 104\.0 KB · stack 2\.9 KB spare/);
+});
+await t("v107g sync schema + board link (poll, lean, ws-json, ws-bin)", async () => {
+  const all = { hash: "9ffd8d05", state: "running", mode: "free", lines: 38913, acks: 38909, bytes: 1234567, z: 12.4, free: 61234 };
+  const view = new DataView(new ArrayBuffer(64));
+  const nb = encode(view, all, TRAITS.map((x) => x[1]));
+  assert.equal(nb, 8 + 2 * 1 + 5 * 4 + 4);   // 8 ids; state, mode u8; hash, lines, acks, bytes, free u32; z f32
+  assert.deepEqual(decode(new DataView(view.buffer, 0, nb)), all);
+  const frame = view.buffer.slice(0, nb);
+  assert.deepEqual(decode(new DataView(view.buffer, 0, encode(view, { hash: "", state: "idle" }, ["hash", "state"]))), { hash: "", state: "idle" });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let k = 0;
+  const device = { progress: async () => ({ ...all, lines: 100 + (k++ > 0 ? 1 : 0) }) };
+  const seen = [];
+  const doc = { hidden: false, fns: [], addEventListener(e, f) { this.fns.push(f); }, removeEventListener() {} };
+  const l = makeBoardLink({ device, base: "10.0.0.39", mode: "poll", doc });   // poll: GET /progress, changed names only
+  l.on("change", (names) => seen.push(names));
+  l.setActive(true);
+  await sleep(10);
+  assert.equal(l.get("lines"), 100);
+  assert.equal(seen[0].length, 8);
+  l.close();
+  k = 0;
+  doc.hidden = true; doc.fns = [];
+  const lean = makeBoardLink({ device, base: "10.0.0.39", mode: "lean", doc });   // lean: nothing while hidden, one poll when visible
+  lean.setActive(true);
+  await sleep(10);
+  assert.equal(lean.get("lines"), undefined);
+  doc.hidden = false; doc.fns.forEach((f) => f());
+  await sleep(10);
+  assert.equal(lean.get("lines"), 100);
+  lean.close();
+  const socks = [];
+  class FakeWS { constructor(url) { this.url = url; socks.push(this); } close() { this.closed = true; } }
+  for (const mode of ["ws-json", "ws-bin"]) {   // ws: URL, JSON text and binary frames into the same traits
+    const w = makeBoardLink({ device, base: "10.0.0.39", mode, WebSocket: FakeWS, doc });
+    w.setActive(true);
+    const s = socks.at(-1);
+    assert.equal(s.url, "ws:" + "\x2f\x2f10.0.0.39/sync" + (mode === "ws-bin" ? "?bin=1" : ""));
+    if (mode === "ws-json") s.onmessage({ data: JSON.stringify({ ...all, name: "duck" }) });
+    else { s.onmessage({ data: frame }); s.onmessage({ data: JSON.stringify({ name: "duck" }) }); }
+    assert.deepEqual(w.traits(), { ...all, name: "duck" });
+    w.close();
+    assert.ok(s.closed);
+  }
 });
 console.log(`device-client: all ${n} tests passed`);

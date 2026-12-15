@@ -220,5 +220,6 @@ export function uartStream(ring, io, opts) {
     get bytes() { return ring.consumed; },
     get acks() { return acks; },
     get mode() { return paced ? "paced" : "free"; },   // v107f: for GET /progress
+    get z() { return Math.round(ring.z * 1000) / 1000; },   // v107g: /progress, /sync
   };
 }

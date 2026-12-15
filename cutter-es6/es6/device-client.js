@@ -17,7 +17,9 @@
  *   v104: device.exchange({rx, maxLines})  POST /gcode/exchange (job sink "app" / "both")
  *   v104: runLoopback({device, sim, sink, ...})  feeds the board's lines into a PrinterSim (es6/printer-sim.js),
  *                                sends its ok replies back (sink "app"), steps it in (simulated) real time
+ *   v107g: makeBoardLink({device, base, mode})  the progress traits as one model, by polling or the /sync WebSocket
  */
+import { decode } from "./sync-schema.js";
 export const DEVICE_KEY = "cutter.device";
 export const JOB_KEY = "cutter.jobSettings";
 export const DEVICE_DIR = "Device";
@@ -313,3 +315,98 @@ export function runLoopback({ device, sim, sink = "app", speed = () => 1, maxLin
     });
   return { stop() { stopped = true; }, done, get rounds() { return rounds; } };
 }
+
+// ---- v107g: the board link, one model for the progress traits (sync modes, esp32-stream/README.md "v107g") ----------
+export const SYNC_KEY = "cutter.syncMode";
+export const SYNC_MODES = ["poll", "lean", "ws-json", "ws-bin"];
+/**
+ * makeBoardLink({device, base, mode, WebSocket?, doc?})  an anywidget-like model of the board's progress traits
+ * (es6/sync-schema.js: hash, state, mode, lines, acks, bytes, z, free, name), however they arrive:
+ *   "poll"     GET /progress every 2 s (v107f; the Printer panel keeps polling /status itself)
+ *   "lean"     GET /progress every 10 s, none while the page is hidden (one poll at once when it is visible again)
+ *   "ws-json"  one WebSocket ws://<board>/sync: all traits on connect, then the changed ones as JSON text
+ *   "ws-bin"   the same, ws://<board>/sync?bin=1: numeric traits as binary frames [id u8][value]
+ * link.get(name), link.traits() (a copy), link.on("change", fn(names)) / link.on("error", fn(err)), link.off(...),
+ * link.setActive(on) (polls / connects only while on), link.close(). link.mode, link.pushes (= not "poll": the Printer
+ * panel shows these traits instead of fetching /status while a job runs).
+ */
+export function makeBoardLink({ device, base, mode, WebSocket = globalThis.WebSocket, doc = globalThis.document }) {
+  mode = SYNC_MODES.includes(mode) ? mode : "poll";
+  const state = {};
+  const fns = { change: new Set(), error: new Set() };
+  let active = false, closed = false, timer = null, busy = false, ws = null, retry = null;
+  const emit = (ev, arg) => { for (const f of [...fns[ev]]) { try { f(arg); } catch (e) { /* a listener's error is its own */ } } };
+  function merge(o) {
+    const names = [];
+    for (const k of Object.keys(o)) if (state[k] !== o[k]) { state[k] = o[k]; names.push(k); }
+    if (names.length) emit("change", names);
+  }
+  const hidden = () => !!(doc && doc.hidden);
+  async function poll() {
+    timer = null;
+    if (!active || closed || busy) return;
+    if (mode === "lean" && hidden()) return; // resumed by visibilitychange
+    busy = true;
+    try { const s = await device.progress(); if (active && !closed) merge(s); }
+    catch (err) { if (active && !closed) emit("error", err); }
+    finally { busy = false; }
+    if (active && !closed && !timer) timer = setTimeout(poll, mode === "lean" ? 10000 : 2000);
+  }
+  function connect() {
+    retry = null;
+    if (!active || closed || ws || !WebSocket) return;
+    const url = normBase(base).replace(/^http/, "ws") + "/sync" + (mode === "ws-bin" ? "?bin=1" : "");
+    let sock;
+    try { sock = new WebSocket(url); } catch (err) { emit("error", err); return; }
+    ws = sock;
+    sock.binaryType = "arraybuffer";
+    sock.onmessage = (e) => {
+      if (ws !== sock) return;
+      try { merge(typeof e.data === "string" ? JSON.parse(e.data) : decode(new DataView(e.data))); }
+      catch (err) { emit("error", err); }
+    };
+    const gone = () => {
+      if (ws !== sock) return;
+      ws = null;
+      emit("error", new DeviceError("sync WebSocket closed", { unreachable: true }));
+      if (active && !closed && !retry) retry = setTimeout(connect, 3000);
+    };
+    sock.onclose = gone;
+    sock.onerror = gone;
+  }
+  function onVisible() {
+    if (hidden() || !active || closed) return;
+    if (mode === "lean" && !timer && !busy) poll();
+    if (mode.startsWith("ws") && !ws && !retry) connect();
+  }
+  if (doc && doc.addEventListener) doc.addEventListener("visibilitychange", onVisible);
+  function stop() {
+    if (timer) clearTimeout(timer);
+    if (retry) clearTimeout(retry);
+    timer = retry = null;
+    if (ws) { const s = ws; ws = null; try { s.close(); } catch (e) { /* already closed */ } }
+  }
+  return {
+    mode,
+    pushes: mode !== "poll",
+    get: (k) => state[k],
+    traits: () => ({ ...state }),
+    on(ev, f) { fns[ev].add(f); },
+    off(ev, f) { fns[ev].delete(f); },
+    setActive(on) {
+      on = !!on && !closed;
+      if (on === active) return;
+      active = on;
+      if (!on) { stop(); return; }
+      if (mode.startsWith("ws")) connect();
+      else poll();
+    },
+    close() {
+      closed = true;
+      active = false;
+      stop();
+      if (doc && doc.removeEventListener) doc.removeEventListener("visibilitychange", onVisible);
+    },
+  };
+}
+

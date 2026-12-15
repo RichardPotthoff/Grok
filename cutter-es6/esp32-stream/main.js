@@ -19,6 +19,7 @@
  *      v94: a job that does not fit the heap is saved to flash and compiled after a restart (fresh heap)
  *      v95: a restart (Wi-Fi disconnected first) when a job's stream ends, and before a job while a previous job
  *      is still loaded; the last job / stream result is kept in flash across the restart
+ *      v107g: GET /sync (WebSocket, ?bin=1 binary frames) pushes the progress traits; GET /progress has them all
  *   5. if config autostart=paced|free: start streaming at once (else wait for /start)
  * Streaming: es6-cb/cutter-cursor (pull rows) -> es6-cb/gcode-ring (resumable byte emitter, 2 KB ring)
  * -> es6-cb/uart-stream (free = backpressure only, paced = "ok" handshake, N lines in flight).
@@ -56,6 +57,9 @@ import { fsFile } from "fs-file";
 import MemDiag from "memdiag";
 import { bodyRoute, jsonRoute, textRoute, cors, PREFLIGHT } from "http-body";
 import wifiLocal from "wifi-local";
+import WebSocketClient from "embedded:network/websocket/client";
+import WebSocketHandshake from "embedded:network/http/server/route/ws/handshake";
+import { makeSyncHub } from "sync-ws";
 
 const log = (s) => trace(s + "\n");
 const ms = () => Time.ticks;
@@ -776,7 +780,7 @@ function apiRoute(request) {
   const hdrs = c || [];
   const m = request.method;
   const p = request.path;
-  const api = p === "/job" || p === "/run" || p === "/scripts" || p.startsWith("/scripts/") || p === "/status" || p === "/progress" || p === "/gcode/exchange";
+  const api = p === "/job" || p === "/run" || p === "/scripts" || p.startsWith("/scripts/") || p === "/status" || p === "/progress" || p === "/gcode/exchange" || p === "/sync";
   if (m === "OPTIONS") {
     if (!api || !c) return textRoute(403, "text/plain", "origin not allowed (config corsOrigins)\n");
     return textRoute(204, "text/plain", "", [...c, ...PREFLIGHT]);
@@ -804,8 +808,17 @@ function apiRoute(request) {
   if (p === "/scripts" || p.startsWith("/scripts/")) return scriptsRoute(request, hdrs);
   if (p === "/status" && m === "GET" && c) return jsonRoute(200, status(), hdrs);
   // v107f: the Mirror sync's poll. /status builds ~3 KB (stats(), memdiag, job) and polling it during a job ran the board out of memory
-  if (p === "/progress" && m === "GET" && c) return jsonRoute(200, { hash: jobHash, state: stream ? stream.state : "idle",
-    mode: stream ? stream.mode : "paced", lines: stream ? stream.linesSent : 0, acks: stream ? stream.acks : 0 }, hdrs);
+  // v107g: all progress traits (sync modes "poll" and "lean": the Printer panel uses them instead of /status while a job runs)
+  if (p === "/progress" && m === "GET" && c) return jsonRoute(200, fillTraits({}), hdrs);
+  // v107g: sync modes "ws-json" / "ws-bin" (?bin=1): one WebSocket, the board pushes the changed traits (sync-ws.js)
+  if (p === "/sync") {
+    if (m !== "GET") return jsonRoute(405, { ok: false, error: "GET /sync (WebSocket)" }, hdrs);
+    if (origin && !c) return jsonRoute(403, { ok: false, error: "origin " + origin + " not allowed (config corsOrigins)" });
+    // the SDK handshake answers a bad upgrade with a 400 without content-length, which never ends the connection: refuse plain GETs here
+    if ((request.headers.get("upgrade") || "").toLowerCase() !== "websocket") return jsonRoute(400, { ok: false, error: "GET /sync is a WebSocket (ws://<board>/sync)" }, hdrs);
+    const bin = query(request.query).bin === "1";
+    return { ...WebSocketHandshake, onDone() { if (this.valid !== false) syncHub().attach(this.detach(), bin); } };   // valid: false = 400 sent
+  }
   if (p === "/gcode/exchange") {   // v104: {rx?: [replies], maxLines?: 32} -> {ok, sink, state, done, lines, dropped?, stats}
     if (m !== "POST") return jsonRoute(405, { ok: false, error: "POST /gcode/exchange" }, hdrs);
     return bodyRoute(request, {
@@ -823,6 +836,16 @@ function apiRoute(request) {
   }
   return undefined;
 }
+/** v107g: the progress traits (es6/sync-schema.js) for GET /progress and the /sync WebSocket; no stats() object */
+function fillTraits(o) {
+  o.hash = jobHash; o.state = stream ? stream.state : "idle"; o.mode = stream ? stream.mode : "paced";
+  o.lines = stream ? stream.linesSent : 0; o.acks = stream ? stream.acks : 0; o.bytes = stream ? stream.bytes : 0;
+  o.z = stream ? stream.z : 0; o.free = get("System Free Memory");
+  o.name = streamJob ? streamJob.name : loaded ? loaded.name : "";
+  return o;
+}
+let hub = null;   // v107g: made on the first /sync request (sync-ws.js: one client at a time)
+const syncHub = () => hub || (hub = makeSyncHub({ WebSocket: WebSocketClient, Timer, fill: fillTraits, log }));
 function startHttp() {
   try {
     new HTTPServer({

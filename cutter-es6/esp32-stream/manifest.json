@@ -3,7 +3,9 @@
 		"$(MODDABLE)/examples/manifest_base.json",
 		"$(MODULES)/base/instrumentation/manifest.json",
 		"$(MODULES)/base/debug/manifest.json",
-		"$(EMBEDDED)/network/http/server"
+		"$(EMBEDDED)/network/http/server",
+		"$(EMBEDDED)/network/http/server/route/ws/handshake",
+		"$(MODULES)/data/logical"
 	],
 	"config": {
 		"uartPort": "2",
@@ -44,9 +46,11 @@
 			"./job-cursor",
 			"./script-store",
 			"./fs-file",
-			"./http-body"
+			"./http-body",
+			"./sync-ws"
 		],
 		"wifi-local": "./wifi-local",
+		"embedded:network/websocket/client": "$(EMBEDDED)/network/ws/client/websocketclient",
 		"es6/*": [
 			"../es6/blocks",
 			"../es6/path-xform",
@@ -62,7 +66,8 @@
 			"../es6/spoke-mesh",
 			"../es6/site",
 			"../es6/ata",
-			"../es6/intersect"
+			"../es6/intersect",
+			"../es6/sync-schema"
 		],
 		"es6-cb/*": [
 			"../es6-cb/cutter-cb",
@@ -93,6 +98,8 @@
 		"script-store",
 		"fs-file",
 		"http-body",
+		"sync-ws",
+		"embedded:network/websocket/client",
 		"memdiag"
 	],
 	"data": {

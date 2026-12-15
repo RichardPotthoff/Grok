@@ -468,3 +468,13 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 
 ## v107f: small GET /progress for the Mirror sync (reflash)
 - v107e board test: XS abort (memory full) at ~38.9k lines of a UART job; the app polled the ~3 KB /status twice (panel every 1 s + sync every 1.5 s). New GET /progress -> {hash, state, mode, lines, acks}; the sync polls it every 2 s; the Printer panel polls /status every 5 s while a job runs.
+
+## v107g: sync modes to compare (reflash)
+- Four switchable modes (Send job form, "Sync", localStorage `cutter.syncMode`): poll (v107f baseline), lean (GET /progress every 10 s, paused while hidden, no /status during a job), ws-json and ws-bin (one WebSocket GET /sync on port 80, full state on connect then changed traits every 1 s; ws-bin: binary frames from the shared es6/sync-schema.js). One app model (device-client makeBoardLink) feeds the Mirror sync and the Printer panel.
+- Board: /progress has all traits {hash, state, mode, lines, acks, bytes, z, free, name}; sync-ws.js (one client, lazily created hub); uart-stream `z` getter. No HTTP connection leak found (server keep-alive 10 s). No boot tests left to remove (bootTests=0 since v94).
+- Test: same plate with the Printer panel open in each mode; compare instruments columns 5 (sockets), 12 (system free), 15 (chunk heap used). SW `cutter-offline-v107g-20261215`. Untested on the board.
+
+## v107g: sync modes to compare (reflash)
+- Four switchable modes (Send job form, "Sync", localStorage `cutter.syncMode`): poll (v107f baseline), lean (GET /progress every 10 s, paused while hidden, no /status during a job), ws-json and ws-bin (one WebSocket GET /sync on port 80, full state on connect then changed traits every 1 s; ws-bin: binary frames from the shared es6/sync-schema.js). One app model (device-client makeBoardLink) feeds the Mirror sync and the Printer panel.
+- Board: /progress has all traits {hash, state, mode, lines, acks, bytes, z, free, name}; sync-ws.js (one client, lazily created hub); uart-stream `z` getter. No HTTP connection leak found (server keep-alive 10 s). No boot tests left to remove (bootTests=0 since v94).
+- Test: same plate with the Printer panel open in each mode; compare instruments columns 5 (sockets), 12 (system free), 15 (chunk heap used). SW `cutter-offline-v107g-20261215`. Untested on the board.
