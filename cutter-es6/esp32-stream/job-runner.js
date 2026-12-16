@@ -77,7 +77,8 @@ export function makeJobRunner({ DrawingRepl, printerDefaults, store = null, log 
     api() {
       const a = super.api();
       const self = this;
-      const toPrinter = (p) => (p && typeof p === "object" ? p : printerDefaults(self.base));
+      // v107k: a plain-object p (old stream / downloadGcode / show3D scripts) also sits on job.printer; its own keys win
+      const toPrinter = (p) => (p && typeof p === "object" ? printerDefaults({ ...self.base, ...p }) : printerDefaults(self.base));
       a.printer = (over) => printerDefaults({ ...self.base, ...(over || {}) });
       // a library script (load() → device script, run quiet) does not choose what is printed
       a.stream = (block, p) => { if (self._quiet) return null; self.queued = { block, printer: toPrinter(p), via: "stream" }; return "queued"; };

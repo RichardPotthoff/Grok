@@ -3,7 +3,7 @@
 // Linux host build (same main.js / manifest as the board). The app side is es6/device-client.js (makeDevice +
 // runLoopback) with es6/printer-sim.js, as in the browser. "both" streams to printer_sim.mjs over a pty pair.
 //   MODDABLE=~/Projects/moddable node host/test-loopback-http.mjs
-// Needs: Moddable tools built for Linux, socat, python3. Host XS checksum of the duck job: 667f07fc.
+// Needs: Moddable tools built for Linux, socat, python3. Host XS checksum of the duck job: a3f28c7a.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -38,7 +38,7 @@ let fail = 0;
 const chk = (name, got, want) => { const good = got === want; if (!good) fail = 1; console.log((good ? "ok   " : "FAIL ") + name + (good ? "" : " (got " + JSON.stringify(got) + ", want " + JSON.stringify(want) + ")")); };
 const device = makeDevice({ fetch, base: U, timeoutMs: 30000 });
 for (let i = 0; i < 60; i++) { try { await device.status(); break; } catch { await sleep(500); } }
-const DUCK_FNV = "667f07fc", LINES = 35247, BYTES = 1135887;
+const DUCK_FNV = "a3f28c7a", LINES = 35075, BYTES = 1132413;
 const job = JSON.parse(fs.readFileSync(T + "/fx/job-lib.json", "utf8"));
 try {
   chk("PUT duck.js", (await device.save("duck", fs.readFileSync(T + "/fx/duck.js", "utf8"))).name, "duck");

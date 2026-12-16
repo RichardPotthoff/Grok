@@ -1477,6 +1477,11 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 ## v107j: Mirror to 3D starts after a 202 restart-compile (app only)
 * If POST /job answers 202 (restart to compile on a fresh heap), the app now starts the Mirror sync after the restart when Mirror to 3D is on and the job compiled. Before, the mirror was never started in that case and the 3D view did not move. App change only: reload the app (the board serves the rebuilt app after a rebuild/reflash, or use the downloaded copy); the firmware is unchanged from v107i.
 
+## v107k: start move, Start/End G-code fields, Download uses the dialog
+* No initial `G1 X0 Y0 Z0`; repeated identical travel moves are skipped everywhere (gcodeLines, ring/bytes, gcodeSink, 3D preview). The first move goes straight to the first print point with `Z0.000 F6000`.
+* Send job dialog: optional Start G-code / End G-code (empty = default, shown as placeholder), remembered like the other settings, sent as `printer.start` / `printer.end`.
+* Download and Simulate use the dialog settings; a script's own printer values win over the dialog. Reflash needed. SW cutter-offline-v107k-20261216.
+
 ## v107g: switchable sync modes (poll / lean / ws-json / ws-bin), one board link in the app
 
 Long UART jobs crashed the board only while the app polled it (instruments: sockets 1 -> 2-3, system heap shrinking). v107g keeps the

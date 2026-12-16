@@ -25,7 +25,7 @@
  * Kept in sync by hand with ../es6/gcode.js (arcSamples, gcodeLines,
  * startText, endText, fmt, meanProduct). Run bench/compare.js after changes.
  */
-import { printerDefaults, stepPose, speedFor } from "../es6/gcode.js";
+import { printerDefaults, stepPose, speedFor, samePoint } from "../es6/gcode.js";
 
 // --- copies of module-private helpers in ../es6/gcode.js (keep in sync) ---
 export const FILAMENT_AREA = (d) => Math.PI * (d / 2) ** 2;
@@ -55,6 +55,7 @@ export function gcodeSink(printer, onLine) {
   const state = { s: 0, e: 0, z: 0, wq: null, fw: 0 };
   let lastF = null;
   let prevZ = null;
+  let lx = 0, ly = 0, lz = 0; // v107k: last written point
   const seg = p.seg || 1;
   const tol = p.tol || 0.05;
   const flow = p.flow || 1;
@@ -107,6 +108,8 @@ export function gcodeSink(printer, onLine) {
         }
         f = state.fw;
       }
+      if (travel && samePoint(pose[0], pose[1], z, lx, ly, lz)) continue; // v107k
+      lx = pose[0]; ly = pose[1]; lz = z;
       let line = "G1 X" + fmt(pose[0]) + " Y" + fmt(pose[1]);
       if (prevZ === null || Math.abs(z - prevZ) > 1e-4) {
         line += " Z" + fmt(z);

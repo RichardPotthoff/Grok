@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // v92 unit tests (Node; no Moddable): script-store.js (names, streaming upload, limits, replace, delete) over an
-// in-memory fs, job-runner.js (the app's SPINE_PRINT_SCRIPT as a job -> the duck, checksum 667f07fc under V8; syntax /
+// in-memory fs, job-runner.js (the app's SPINE_PRINT_SCRIPT as a job -> the duck, checksum a3f28c7a under V8 (v107k; before: 667f07fc); syntax /
 // runtime / library / request errors; device-script imports; library show3D does not hijack the print),
 // job-cursor.js (the generator cursor) and http-body.js (CORS, body route).
 //   node host/test-job.js
@@ -102,11 +102,11 @@ await t("store: limits, incomplete and aborted uploads leave the old script", ()
   assert.throws(() => s.begin("k4", 10), /full/);
 });
 const runner = (store) => makeJobRunner({ DrawingRepl, printerDefaults, store, log: () => {} });
-await t("job: the app's spine example -> duck, generator cursor, V8 checksum 667f07fc", async () => {
+await t("job: the app's spine example -> duck, generator cursor, V8 checksum a3f28c7a", async () => {
   const r = await runner(null).run({ script: SPINE_PRINT_SCRIPT });
   assert.equal(r.ok, true, JSON.stringify(r.error));
   assert.equal(r.via, "print3D");
-  assert.deepEqual(drain(r), { kind: "generator", bytes: 1135887, lines: 35247, fnv: "667f07fc" });
+  assert.deepEqual(drain(r), { kind: "generator", bytes: 1132413, lines: 35075, fnv: "a3f28c7a" });
 });
 await t("job: printer settings reach printer() (and change the G-code)", async () => {
   const r = await runner(null).run({ script: 'stream(seq(seg(10), turn(90 * deg), seg(10)), printer({ feed: 600 }));', printer: { filamentDiameter: 2.85 } });
@@ -122,7 +122,7 @@ await t("job: device library script (store/load), library show3D ignored", async
   const r = await runner(s).run({ script: job });
   assert.equal(r.ok, true, JSON.stringify(r.error));
   assert.deepEqual(r.devScripts, ["duck"]);
-  assert.equal(drain(r).fnv, "667f07fc");
+  assert.equal(drain(r).fnv, "a3f28c7a");
 });
 await t("job: errors (syntax, runtime line, library, nothing printed, request)", async () => {
   const R = runner(makeScriptStore(memFs(1 << 20)));

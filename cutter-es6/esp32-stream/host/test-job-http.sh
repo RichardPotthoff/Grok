@@ -1,7 +1,7 @@
 #!/bin/sh
 # v92 host test: POST /job and the /scripts store on the REAL Moddable HTTP server of the Linux host build
 # (scripts in a temp directory instead of LittleFS), streaming to printer_sim.py over a pty pair like run-host.sh.
-# The job loads its duck outline from a saved device script; the device checksum must be the host XS value 667f07fc.
+# The job loads its duck outline from a saved device script; the device checksum must be the host XS value a3f28c7a.
 #   MODDABLE=~/Projects/moddable sh host/test-job-http.sh
 # Needs: Moddable tools built for Linux, curl, socat, python3 + pyserial.
 set -u
@@ -63,8 +63,8 @@ chk "while streaming: GET /scripts ok" "$(code $U/scripts)" 200
 chk "/status job.streaming" "$(curl -s $U/status > $T/s; js $T/s "['job']['streaming']['name']")" "duck via device library"
 for i in $(seq 1 240); do curl -s $U/status > $T/s; [ "$(js $T/s "['state']")" = done ] && break; sleep 0.5; done
 chk "stream done" "$(js $T/s "['state']")" done
-chk "device checksum (host XS) 667f07fc" "$(js $T/s "['fnv']")" 667f07fc
-chk "lines 35247" "$(js $T/s "['lines']")" 35247
+chk "device checksum (host XS) a3f28c7a" "$(js $T/s "['fnv']")" a3f28c7a
+chk "lines 35075" "$(js $T/s "['lines']")" 35075
 chk "DELETE after the stream" "$(code -X DELETE $U/scripts/duck.js)/$(js $T/r "['scripts']")" "200/0"
 chk "DELETE again -> 404" "$(code -X DELETE $U/scripts/duck.js)" 404
 chk "job without the library now fails (library phase or load)" "$(code -X POST $J --data-binary @$T/fx/job-lib.json $U/job)" 400

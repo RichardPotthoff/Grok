@@ -46,7 +46,7 @@
  * "same as previous line" tricks). The sampling loop is a copy of gcodeSink.row; keep both in sync
  * (bench-compare.js compares every variant's checksum).
  */
-import { printerDefaults, stepPose, speedFor } from "../es6/gcode.js";
+import { printerDefaults, stepPose, speedFor, samePoint } from "../es6/gcode.js";
 import { startText, endText, fmt, meanProduct, FILAMENT_AREA } from "./gcode-sink.js";
 
 const P10 = Object.freeze([1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15]);
@@ -151,6 +151,7 @@ export function sampler(printer, line) {
   const state = { s: 0, e: 0, z: 0, wq: null, fw: 0 };
   let lastF = null;
   let prevZ = null;
+  let lx = 0, ly = 0, lz = 0; // v107k: last written point
   const seg = p.seg || 1;
   const tol = p.tol || 0.05;
   const flow = p.flow || 1;
@@ -216,6 +217,8 @@ export function sampler(printer, line) {
         }
         f = state.fw;
       }
+      if (travel && samePoint(pose[0], pose[1], z, lx, ly, lz)) continue; // v107k
+      lx = pose[0]; ly = pose[1]; lz = z;
       let wantZ = false;
       if (prevZ === null || Math.abs(z - prevZ) > 1e-4) { wantZ = true; prevZ = z; }
       const fr = Math.round(f || p.speed);

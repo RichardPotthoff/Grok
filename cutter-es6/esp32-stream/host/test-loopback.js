@@ -14,7 +14,7 @@ import { lineQueue, exchange, feedRx, sinkOf } from "../../es6-cb/app-sink.js";
 import { runLoopback, makeDevice } from "../../es6/device-client.js";
 import { PrinterSim, fnv1a, FNV_INIT } from "../../es6/printer-sim.js";
 
-const DUCK = { lines: 35247, bytes: 1122556 };
+const DUCK = { lines: 35075, bytes: 1119148 };
 const later = (fn, ms) => setTimeout(fn, ms);
 const tick = () => new Promise((r) => setImmediate(r));
 

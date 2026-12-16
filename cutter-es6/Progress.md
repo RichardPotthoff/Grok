@@ -493,6 +493,12 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Fix: waitRestart returns its result; after a successful restart-compile with Mirror on, the app starts the Mirror sync. startSync activates the /sync WebSocket link if it is not open.
 - Without a restart the mirror follows ws-json normally (checked in headless Chrome against a fake board, Printer panel open or closed). Host test: test-device-client "v107j mirror progress over ws-json". SW cutter-offline-v107j-20261216.
 
+## v107k: start move, Start/End G-code fields, Download uses the dialog
+- The G-code no longer starts with `G1 X0 Y0 Z0` (the move to the turtle's start pose), and consecutive identical travel moves (same X Y Z, no E) are skipped. The rule is in gcodeLines, gcodeSink, the sampler (ring/bytes) and tubeMesh (so the 3D preview stays aligned). A skipped line does not update prevZ/lastF, so the first written move carries `Z0.000 F6000`. buildPlate 54813 -> 54463 lines (350 removed), duck 35247 -> 35075 (172), star 15864 -> 15692 (172). New fnv: star 6df3a793, buildPlate 6c30620c, duck a3f28c7a (Node and XS agree; ring bytes == gcodeLines == gcodeSink).
+- The printer settings dialog (Send job) has optional multi-line Start G-code / End G-code fields; empty = default, shown as the placeholder. Saved in JOB_KEY as gstart/gend; sent as printer.start/end (JSON, body limit maxJob + 4096).
+- Download/Simulate use the dialog settings; a script's own printer values win. job-runner toPrinter merges a plain-object p with job.printer (old stream/downloadGcode scripts).
+- Host tests: duck checksums updated. Reflash needed (firmware G-code generation and the /app/ bundle changed). SW cutter-offline-v107k-20261216.
+
 ## v107g: sync modes to compare (reflash)
 - Four switchable modes (Send job form, "Sync", localStorage `cutter.syncMode`): poll (v107f baseline), lean (GET /progress every 10 s, paused while hidden, no /status during a job), ws-json and ws-bin (one WebSocket GET /sync on port 80, full state on connect then changed traits every 1 s; ws-bin: binary frames from the shared es6/sync-schema.js). One app model (device-client makeBoardLink) feeds the Mirror sync and the Printer panel.
 - Board: /progress has all traits {hash, state, mode, lines, acks, bytes, z, free, name}; sync-ws.js (one client, lazily created hub); uart-stream `z` getter. No HTTP connection leak found (server keep-alive 10 s). No boot tests left to remove (bootTests=0 since v94).

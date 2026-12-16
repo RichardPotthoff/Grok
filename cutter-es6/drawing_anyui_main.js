@@ -48,7 +48,7 @@ import {
   runLoopback,
 } from "./es6/device-client.js";
 import { PrinterSim, fnv1a, FNV_INIT } from "./es6/printer-sim.js";
-import { printerDefaults, gcodeToMesh } from "./es6/gcode.js";
+import { printerDefaults, gcodeToMesh, startText, endText } from "./es6/gcode.js";
 
 const fill = {
   display: "flex",
@@ -1767,9 +1767,10 @@ function openForm(title, fields) {
       const row = document.createElement("label");
       row.style.cssText = "display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:14px;";
       row.append(document.createTextNode(f.label || f.key));
-      const input = document.createElement("input");
+      const input = document.createElement(f.multiline ? "textarea" : "input"); // v107k
+      if (f.multiline) { input.rows = 4; input.placeholder = f.placeholder || ""; input.style.fontFamily = "monospace"; }
       input.value = f.value == null ? "" : String(f.value);
-      input.style.width = "8rem";
+      input.style.width = f.multiline ? "16rem" : "8rem";
       row.append(input);
       card.append(row);
       inputs[f.key] = input;
@@ -2024,7 +2025,11 @@ async function scriptGcode(script) {
     publishLog();
     return null;
   }
-  const p = printerDefaults(r.printer || {});
+  // v107k: printer settings dialog (jobSettings), then the script's own printer values
+  const { gstart, gend, mode: _mode, baud: _baud, ...dialog } = jobSettings();
+  if (gstart) dialog.start = gstart;
+  if (gend) dialog.end = gend;
+  const p = printerDefaults({ ...dialog, ...(r.printer || {}) });
   const block = await r.print3D(p);
   return { name: (r.name || String(script.path).split("/").pop() || "part") + ".gcode", block, p };
 }
@@ -2407,6 +2412,8 @@ function showPrinter() {
 /** the print form (Send job); remembered in JOB_KEY */
 async function askPrint(title) {
   const cur = jobSettings();
+  const d = printerDefaults(cur);
+  const defaultStart = startText(d), defaultEnd = endText(d);
   const asked = await openForm(title + deviceBase.replace(/^http:\x2f\x2f/, ""), [
     { key: "temp", label: "Nozzle °C", value: cur.temp },
     { key: "bed", label: "Bed °C", value: cur.bed },
@@ -2415,11 +2422,17 @@ async function askPrint(title) {
     { key: "mode", label: "Mode (paced / free)", value: cur.mode },
     { key: "baud", label: "Baud", value: cur.baud },
     { key: "start", label: "Start now (1 = yes, 0 = load only)", value: 1 },
+    // v107k: optional start / end G-code; empty = default (shown as the placeholder)
+    { key: "gstart", label: "Start G-code (empty = default)", value: cur.gstart || "", multiline: true, placeholder: defaultStart },
+    { key: "gend", label: "End G-code (empty = default)", value: cur.gend || "", multiline: true, placeholder: defaultEnd },
   ]);
   if (!asked) return null;
-  const { start, mode, baud, ...printer } = asked;
-  lsSet(JOB_KEY, JSON.stringify({ ...printer, mode, baud }));
+  const { start, mode, baud, gstart, gend, ...printer } = asked;
+  const gs = String(gstart ?? "").trim(), ge = String(gend ?? "").trim();
+  lsSet(JOB_KEY, JSON.stringify({ ...printer, gstart: gs, gend: ge, mode, baud }));
   for (const k of Object.keys(printer)) if (typeof printer[k] !== "number") delete printer[k];
+  if (gs) printer.start = gs; // v107k: custom start / end G-code
+  if (ge) printer.end = ge;
   return { printer, start: Number(start) !== 0, mode: mode === "free" ? "free" : "paced", baud: Number(baud) || 115200 };
 }
 /** v94: a job answered 202 (the board restarts to compile it on a fresh heap): wait for the result */

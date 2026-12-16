@@ -119,7 +119,7 @@ function countLines(arr) {
 }
 
 const ref = refDuck();
-assert.equal(ref.hex(), "5caddcf2");
+assert.equal(ref.hex(), "86e5a559");
 
 const cases = [
   { mode: "free", ringSize: 2048, txRing: 1024, throwOnFull: false, onWritable: false }, // real IDF TX ring
