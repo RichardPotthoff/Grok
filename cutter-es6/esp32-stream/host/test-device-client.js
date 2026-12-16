@@ -151,4 +151,41 @@ await t("v107i board link: ws-json only", async () => {
   assert.ok(socks[1].closed);
   w.close();
 });
+await t("v107j mirror progress over ws-json (board hub -> app link -> mirror feed)", async () => {
+  const { register } = await import("node:module");
+  register("data:text/javascript," + encodeURIComponent('export async function resolve(s, c, n) { if (s === "es6/sync-schema") return { url: new URL("../../es6/sync-schema.js", "' + import.meta.url + '").href, shortCircuit: true }; return n(s, c); }'));
+  const { makeSyncHub } = await import("../../esp32-stream/sync-ws.js");
+  ArrayBuffer.fromString ??= (x) => { const b = new TextEncoder().encode(x); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
+  let cur = { hash: "", state: "idle", mode: "paced", lines: 0, acks: 0, bytes: 0, z: 0, free: 60000, name: "" };
+  const ticks = [];
+  const Timer = { repeat(f) { ticks.push(f); return 1; }, clear() { ticks.length = 0; } };
+  let srv = null, cli = null;
+  class SrvWS { constructor(o) { srv = this; setTimeout(() => o.onWritable.call(this, 4096), 0); }
+    write(d) { if (cli && cli.onmessage) cli.onmessage({ data: new TextDecoder().decode(d) }); return 4096; } read() {} close() {} }
+  const hub = makeSyncHub({ WebSocket: SrvWS, Timer, fill: (o) => Object.assign(o, cur), log() {} });
+  class CliWS { constructor() { cli = this; hub.attach({}); } close() {} }
+  const link = makeBoardLink({ base: "10.0.0.39", WebSocket: CliWS, doc: null });
+  // the Mirror tick of drawing_anyui_main.js startSync: follow acks (paced) once the board reports this job's hash
+  const rec = { hash: "2e6c6718" };
+  const me = { fed: 0, seen: false, lines: 1000 };
+  const tick = () => {
+    const s = link.traits();
+    if ((s.hash || "") !== rec.hash) return;
+    me.seen = true;
+    const n = Math.min(me.lines, (s.mode === "free" ? s.lines : s.acks) || 0);
+    if (n > me.fed) me.fed = n;
+  };
+  link.on("change", tick);
+  link.setActive(true);                       // Mirror starts the link (startSync -> updateLink)
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  await sleep(20);
+  assert.equal(me.fed, 0);                    // idle board: other hash, nothing fed
+  cur = { ...cur, hash: rec.hash, state: "running", name: "buildPlate" };
+  for (let i = 1; i <= 5; i++) { cur.lines += 40; cur.acks += 38; for (const f of ticks) f(); }
+  await sleep(10);
+  assert.ok(me.seen, "mirror saw the job hash over ws-json");
+  assert.equal(me.fed, 190);                  // follows the ack count pushed as JSON deltas
+  assert.equal(link.get("z"), 0);
+  link.close();
+});
 console.log(`device-client: all ${n} tests passed`);

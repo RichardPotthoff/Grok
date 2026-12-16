@@ -1474,6 +1474,9 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * The `cutter-cb` / `cutter-cursor` callback path is removed. Every job (and the built-in duck) streams through job-cursor.js, which pulls rows from the block's `arcs()` generator. `/job` and `/status` report `cursor: "generator"`; the board log line is `job N "name": compiled in M ms via ..., peak +K B`.
 * The app always uses the `/sync` WebSocket with JSON text frames (ws-json). The poll / lean / ws-bin modes and the "Sync" field in the Send job form are gone. `GET /progress` still answers with all traits as JSON for curl, but the app does not poll it.
 
+## v107j: Mirror to 3D starts after a 202 restart-compile (app only)
+* If POST /job answers 202 (restart to compile on a fresh heap), the app now starts the Mirror sync after the restart when Mirror to 3D is on and the job compiled. Before, the mirror was never started in that case and the 3D view did not move. App change only: reload the app (the board serves the rebuilt app after a rebuild/reflash, or use the downloaded copy); the firmware is unchanged from v107i.
+
 ## v107g: switchable sync modes (poll / lean / ws-json / ws-bin), one board link in the app
 
 Long UART jobs crashed the board only while the app polled it (instruments: sockets 1 -> 2-3, system heap shrinking). v107g keeps the

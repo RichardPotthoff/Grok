@@ -488,6 +488,11 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Sync is ws-json only: poll / lean / ws-bin, the Send job "Sync" field and localStorage `cutter.syncMode` are gone; binary frames removed from sync-ws.js, sync-schema.js and device-client.js. The board's GET /progress stays (for curl); the app no longer calls it.
 - G-code identical on the generator path (Node and xst): starCutter 6a475c39, buildPlate 36f6c166 (54,813 lines), duckCookieCutter 667f07fc. Host tests pass. SW `cutter-offline-v107i-20261216`.
 
+## v107j: Mirror to 3D after a 202 restart-compile (app only, no reflash)
+- Bug: when POST /job answered 202 (the board restarts to compile on a fresh heap, e.g. buildPlate after an earlier job), sendJob waited for the restart but never started the Mirror sync, so the 3D view stayed at the start (nozzle at [0,0,0]). Known since v107e ("Not started after a 202 restart-compile"); v107g ws-json and v107i behave the same, so not a v107i regression.
+- Fix: waitRestart returns its result; after a successful restart-compile with Mirror on, the app starts the Mirror sync. startSync activates the /sync WebSocket link if it is not open.
+- Without a restart the mirror follows ws-json normally (checked in headless Chrome against a fake board, Printer panel open or closed). Host test: test-device-client "v107j mirror progress over ws-json". SW cutter-offline-v107j-20261216.
+
 ## v107g: sync modes to compare (reflash)
 - Four switchable modes (Send job form, "Sync", localStorage `cutter.syncMode`): poll (v107f baseline), lean (GET /progress every 10 s, paused while hidden, no /status during a job), ws-json and ws-bin (one WebSocket GET /sync on port 80, full state on connect then changed traits every 1 s; ws-bin: binary frames from the shared es6/sync-schema.js). One app model (device-client makeBoardLink) feeds the Mirror sync and the Printer panel.
 - Board: /progress has all traits {hash, state, mode, lines, acks, bytes, z, free, name}; sync-ws.js (one client, lazily created hub); uart-stream `z` getter. No HTTP connection leak found (server keep-alive 10 s). No boot tests left to remove (bootTests=0 since v94).

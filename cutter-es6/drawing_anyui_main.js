@@ -2131,7 +2131,12 @@ async function sendJob(script = null) {
     if (r.restarting) {
       repl.note("device: " + formatJobError(r.error));
       publishLog();
-      await waitRestart(r.bootId);
+      const restarted = await waitRestart(r.bootId);
+      // v107j: a 202 restart-compile skipped the Mirror sync; start it once the restarted board compiled the job
+      if (rec && restarted && restarted.ok) {
+        lsSet(PRINT_JOB_KEY, JSON.stringify(rec));
+        startSync(rec);
+      }
     } else {
       repl.note("device: job " + r.id + " compiled in " + r.ms + " ms (" + r.cursor + ")" + (r.started ? (r.started.error ? ", not started: " + r.started.error : ", printing " + job.mode + (sink !== "uart" ? " → App Sim (loopback)" : rec ? " → UART + progress sync" : "")) : ", loaded (GET /start to print)"));
       if (r.started && !r.started.error && sink !== "uart") startLoop(sink);
@@ -2429,7 +2434,7 @@ async function waitRestart(bootId) {
         lastStatus = s;
         renderPrinter("");
         repl.note((done.ok ? "device: " : "err device job ") + done.text);
-        return;
+        return done;
       }
     } catch {
       /* rebooting */
