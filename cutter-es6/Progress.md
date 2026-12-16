@@ -474,6 +474,15 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Board: /progress has all traits {hash, state, mode, lines, acks, bytes, z, free, name}; sync-ws.js (one client, lazily created hub); uart-stream `z` getter. No HTTP connection leak found (server keep-alive 10 s). No boot tests left to remove (bootTests=0 since v94).
 - Test: same plate with the Printer panel open in each mode; compare instruments columns 5 (sockets), 12 (system free), 15 (chunk heap used). SW `cutter-offline-v107g-20261215`. Untested on the board.
 
+## v107h: memory trial: beads scanned on the fly, no per-block caches, stack trees released (reflash)
+- Measured in the XS host (instrumented 64-bit xst, forced GC; ESP32 estimate = slots/2 + chunks): buildPlate live heap about 45-50 KB lower in every phase (job built 79 -> 47 KB, ~45k lines 130 -> 83 KB, stream end 129 -> 80 KB); primer removed (cutter-cb) 126 -> 74 KB at ~45k lines. Churn per stream went up (generator 16.7 -> 26.3 MB, cutter-cb 1.3 -> 10.5 MB) because every layer re-scans the cross-section block; that is short-lived garbage, not live heap.
+- SpineBrickwork (es6/brickwork.js): no `_table` / `_bricksSrc`. bricks() runs brickGenerator over the cross-section block itself (spansAt per layer, Richard's design); table() is computed per walk and passed on (seamPose / offsetLength take it as an optional argument). `_zTop` (one number) stays.
+- es6/blocks.js: no `_memo` Map per block (_remember computes every time; invalidate() is a no-op); Arc paint: no `_paintCache` Map, only one merged object for the last parent (`_pp` / `_pr`).
+- cutter-cb / cutter-cursor: the outline table lives in the op (`op.T`); job-cursor releases spine/helix outlines AND stack(...).outline / .cross (they held the same trees, so v97's release freed nothing); the spine keeps its cross-section block for the scan.
+- G-code byte-identical to v107g (Node and xst; gcodeLines, generator ring, cutter-cb ring, cutter-cb + gcodeSink): starCutter 6a475c39, buildPlate 36f6c166 (54,813 lines), duckCookieCutter 667f07fc, hotendPrimer fa65f7d8, buildPlate without primer 319488e3. All host tests and bench-compare pass. SW `cutter-offline-v107h-20261215`.
+- Left in place (riskier): Seq planning list (`_gk`, placeat seqs), PlaceAt `_s` solo seq, stored travel rows / helix rows in cutter-cb ops, DrawingRepl store (dict) while a repl lives.
+
+
 ## v107g: sync modes to compare (reflash)
 - Four switchable modes (Send job form, "Sync", localStorage `cutter.syncMode`): poll (v107f baseline), lean (GET /progress every 10 s, paused while hidden, no /status during a job), ws-json and ws-bin (one WebSocket GET /sync on port 80, full state on connect then changed traits every 1 s; ws-bin: binary frames from the shared es6/sync-schema.js). One app model (device-client makeBoardLink) feeds the Mirror sync and the Printer panel.
 - Board: /progress has all traits {hash, state, mode, lines, acks, bytes, z, free, name}; sync-ws.js (one client, lazily created hub); uart-stream `z` getter. No HTTP connection leak found (server keep-alive 10 s). No boot tests left to remove (bootTests=0 since v94).

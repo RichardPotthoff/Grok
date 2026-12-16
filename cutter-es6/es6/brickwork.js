@@ -541,17 +541,16 @@ export class SpineBrickwork extends Block {
     if (!isBlockLike(crossSection) && crossSection != null && !Array.isArray(crossSection)) {
       this.cross = Array.from(crossSection, (r) => Array.from(r));
     }
-    this._table = null;   // {n, S, T, C, Ln, clamped}: the neutral outline (Float64Arrays)
-    this._bricksSrc = null; // flatArrange(cross) or the brick-row array
+    // v107h: no cached tables (memory): table() and the bricks are computed again by every consumer
     this._zTop = null;
   }
 
   /**
-   * v97: the neutral outline as Float64Arrays: S (lengths), T (turns), C (cumulative length, n+1). Cached.
+   * v97: the neutral outline as Float64Arrays: S (lengths), T (turns), C (cumulative length, n+1).
+   * v107h: not cached; a consumer computes it once per walk and passes it on (cutter-cb keeps it in its op).
    * @returns {{n:number, S:Float64Array, T:Float64Array, C:Float64Array, Ln:number, clamped:number}}
    */
   table() {
-    if (this._table) return this._table;
     let n = 0;
     for (const row of this.outline.arcs()) n++;
     const S = new Float64Array(n), T = new Float64Array(n), C = new Float64Array(n + 1);
@@ -563,21 +562,20 @@ export class SpineBrickwork extends Block {
     }
     C[0] = 0;
     for (let j = 0; j < n; j++) C[j + 1] = C[j] + S[j];
-    this._table = { n, S, T, C, Ln: C[n], clamped: 0 };
-    return this._table;
+    return { n, S, T, C, Ln: C[n], clamped: 0 };
   }
 
   /**
    * v97: a fresh stream of brick rows [x, z_top, width, layer, span, brick] (one reused row), in print
-   * order: brickGenerator over the cross-section (captured once with flatArrange), or the given rows.
+   * order: brickGenerator over the cross-section, or the given rows.
+   * v107h: the beads are found on the fly: every layer intersects its line with the cross-section block
+   * itself (spansAt), no captured flatArrange table; each consumer runs its own scan.
    */
   bricks() {
-    const o = this.opts;
-    if (!this._bricksSrc) this._bricksSrc = isBlockLike(this.cross) ? flatArrange(this.cross) : this.cross || [];
-    const src = this._bricksSrc;
-    return src.type === "flatArrange"
+    const o = this.opts, src = this.cross;
+    return isBlockLike(src)
       ? brickGenerator(src, { hl: o.hl, wmin: o.wmin, wmax: o.wmax, z0: o.z0, z1: o.z1, stagger: o.stagger })
-      : src[Symbol.iterator]();
+      : (src || [])[Symbol.iterator]();
   }
 
   /** v98: the spine height hs = z1 (or the top of the cross-section / of the given rows). */
@@ -586,10 +584,9 @@ export class SpineBrickwork extends Block {
     const o = this.opts;
     let z = Number(o.z1);
     if (!Number.isFinite(z)) {
-      this.bricks();
-      const src = this._bricksSrc;
-      if (src.type === "flatArrange") z = topOf(src);
-      else { z = o.z0; for (const r of src) if (r[1] > z) z = r[1]; }
+      const src = this.cross;
+      if (isBlockLike(src)) z = topOf(src);
+      else { z = o.z0; for (const r of src || []) if (r[1] > z) z = r[1]; }
     }
     this._zTop = z;
     return z;
@@ -619,12 +616,12 @@ export class SpineBrickwork extends Block {
   /** Neutral outline and the bead list, built on demand (nothing uses it while printing). */
   plan() {
     const t = this.table();
-    return { n: t.n, S: t.S, T: t.T, C: t.C, Ln: t.Ln, beads: this.beads(), zEnd: this.zTop(), clamped: t.clamped };
+    return { n: t.n, S: t.S, T: t.T, C: t.C, Ln: t.Ln, beads: this.beads(t), zEnd: this.zTop(), clamped: t.clamped };
   }
 
   /** Bead table [{k, x, z, w, layer, span, brick, seam}], fresh objects (render2D / checks only). */
-  beads() {
-    const Ln = this.table().Ln;
+  beads(P = this.table()) {
+    const Ln = P.Ln;
     const adv = this.seamAdvance();
     let seam = Ln > 0 ? ((this.opts.seam0 % Ln) + Ln) % Ln : 0;
     const beads = [];
@@ -637,15 +634,14 @@ export class SpineBrickwork extends Block {
 
   /** v98: extruded volume (mm³): Σ width · hl · offset length over the bricks (no G-code walk). */
   volume() {
-    const hl = this.opts.hl;
+    const hl = this.opts.hl, P = this.table();
     let v = 0;
-    for (const r of this.bricks()) v += r[2] * hl * this.offsetLength(r[0]);
+    for (const r of this.bricks()) v += r[2] * hl * this.offsetLength(r[0], P);
     return v;
   }
 
   /** Length of the outline offset by d, as it is printed (degenerate arcs count 0). */
-  offsetLength(d) {
-    const P = this.table();
+  offsetLength(d, P = this.table()) {
     let L = 0;
     for (let i = 0; i < P.n; i++) L += Math.max(0, offsetLength(P.S[i], P.T[i], d));
     return L;
@@ -656,8 +652,7 @@ export class SpineBrickwork extends Block {
    * arc index / fraction it falls into. The sideways shift of the start is d
    * toward the side where offset() shortens a left turn.
    */
-  seamPose(d, a, out = [0, 0, 0]) {
-    const P = this.table();
+  seamPose(d, a, out = [0, 0, 0], P = this.table()) {
     const { n, S, T, C, Ln } = P;
     let i0 = 0;
     let f0 = 0;
@@ -751,13 +746,13 @@ export class SpineBrickwork extends Block {
     for (const r of this.bricks()) {
       const bx = r[0], bz = r[1], bw = r[2];
       const d = bx;
-      this.seamPose(d, seam, start);
+      this.seamPose(d, seam, start, P);
       seam = (seam + adv) % Ln;
       yield* this._travel(cur, start, zNow, bz, extra, row);
       zNow = bz;
       wLast = bw;
 
-      const Lo = this.offsetLength(d);
+      const Lo = this.offsetLength(d, P);
       if (!(Lo > 0)) continue;
       const R = Math.min(Math.max(0, o.rampLen), 0.5 * Lo);
       const Ro = Math.min(Math.max(0, o.overlap), 0.5 * Lo);
@@ -832,7 +827,7 @@ export class SpineBrickwork extends Block {
     }
     // v98 end: step in to offset 0 at z1 (the next seam), then follow the neutral outline to its end
     const hs = this.zTop();
-    const to = this.seamPose(0, seam, start);
+    const to = this.seamPose(0, seam, start, P);
     yield* this._travel(cur, to, zNow, hs, extra, row);
     if (seam > SEAM_EPS && seam < Ln - SEAM_EPS) {
       const i0 = to.i0, f0 = to.f0;

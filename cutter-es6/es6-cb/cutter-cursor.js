@@ -80,7 +80,7 @@ function beadBody(c) {
   const sp = c.sp, o = c.o, st = c.st;
   c.zNow = c.bz;
   const d = c.bx;
-  const Lo = sp.offsetLength(d);
+  const Lo = sp.offsetLength(d, c.P);
   if (!(Lo > 0)) { c.bi++; c.ph = BEAD; return; }
   c.d = d; c.Lo = Lo;
   c.R = Math.min(Math.max(0, o.rampLen), 0.5 * Lo);
@@ -118,7 +118,7 @@ function nextRow(c) {
           const ro = placeOp(st, op);   // the travel from the tracked pose, computed now
           if (ro !== null) { c.rows = ro; c.i = 0; c.ph = ROWS; }
         } else if (op.kind === "spine") {
-          const sp = op.sp, P = sp.table();
+          const sp = op.sp, P = op.T;   // v107h: the table from setup (the outline tree may be released)
           if (!(P.n > 0) || !(P.Ln > 0)) break;
           c.sp = sp; c.P = P; c.hs = op.hs; c.o = sp.opts; c.it = sp.bricks();
           c.adv = sp.seamAdvance(); c.seam = ((c.o.seam0 % P.Ln) + P.Ln) % P.Ln; c.bw = c.o.wmin;

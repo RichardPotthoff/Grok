@@ -138,7 +138,8 @@ export function cutterCbState(job) {
   const addPart = (b) => {
     // v98: only the outline table, the spine height and the captured cross-section (no counting pass);
     // the bricks are streamed from sp.bricks() while printing, no bead list
-    if (isSpine(b)) { const T = b.table(), hs = b.zTop(); b.bricks(); ops.push({ kind: "spine", sp: b, T, hs }); return; }
+    // v107h: the outline table lives in the op (the outline tree can go); the bricks are scanned on the fly from sp.cross
+    if (isSpine(b)) { ops.push({ kind: "spine", sp: b, T: b.table(), hs: b.zTop() }); return; }
     if (b.type === "placeat") { addSeq([b]); return; }
     if (b.type === "seq") { addSeq(b.items); return; }
     if (b.type === "stack") {
@@ -264,8 +265,8 @@ function travelCb(st, emit, cur, to, zFrom, zTo, extra, row) {
  * in plan().clamped), walked from the bead's seam; split at the ramp marks
  * R, Lo, Lo+Ro; hl ramps 0→full→0 (see ../es6/brickwork.js for the rules).
  */
-export function spineArcsCb(sp, emit, st) {
-  const P = sp.table(), o = sp.opts;
+export function spineArcsCb(sp, emit, st, P = sp.table()) {
+  const o = sp.opts;
   const n = P.n, S = P.S, T = P.T, Ln = P.Ln;
   if (!(n > 0) || !(Ln > 0)) return;
   const extra = st.spineEx;
@@ -290,7 +291,7 @@ export function spineArcsCb(sp, emit, st) {
     travelCb(st, emit, cur, start, zNow, bz, extra, row); if (st.stop) return;
     zNow = bz;
     wLast = bw;
-    const Lo = sp.offsetLength(d);
+    const Lo = sp.offsetLength(d, P);
     if (!(Lo > 0)) continue;
     const R = Math.min(Math.max(0, o.rampLen), 0.5 * Lo);
     const Ro = Math.min(Math.max(0, o.overlap), 0.5 * Lo);
@@ -409,7 +410,7 @@ export function cutterArcsCb(emit, st) {
         row[0] = op.S[i]; row[1] = op.DA[i]; row[2] = op.EX[i];
         if (put(emit, st, row)) return st.count;
       }
-    } else if (op.kind === "spine") spineArcsCb(op.sp, emit, st);
+    } else if (op.kind === "spine") spineArcsCb(op.sp, emit, st, op.T);
     else helixArcsCb(op, emit, st);
     if (st.stop) break;
   }

@@ -325,19 +325,14 @@ export class Block {
     this.type = type;
     this.id = fields.id || uid(type);
     this.name = fields.name || "";
-    this._memo = new Map();
   }
 
-  invalidate() {
-    this._memo = new Map();
-  }
+  /** v107h: nothing is memoized any more (memory over speed); kept so callers need not change. */
+  invalidate() {}
 
+  /** v107h: computes every time (was a per-block Map memo of interface / length / area / count / bound). */
   _remember(kind, ctx, compute) {
-    const key = kind + ":" + ctxKey(ctx);
-    if (this._memo.has(key)) return this._memo.get(key);
-    const value = compute(walkCtx(ctx));
-    this._memo.set(key, value);
-    return value;
+    return compute(walkCtx(ctx));
   }
 
   /** @returns {[number, number, number, number]} [dx, dy, Δθ, Δz] in radians / mm */
@@ -571,16 +566,12 @@ export class Block {
    * A child with paint merges onto the parent once per parent reference.
    */
   paintObject(parent) {
-    if (!this._paintCache) this._paintCache = new Map();
-    const key = parent || null;
-    if (this._paintCache.has(key)) return this._paintCache.get(key);
+    // v107h: no Map per block; only a merged object is kept (one field pair, last parent)
     const own = this._ownPaint || null;
-    let resolved = null;
-    if (!own) resolved = parent || null;
-    else if (!parent) resolved = own;
-    else resolved = { ...parent, ...own };
-    this._paintCache.set(key, resolved);
-    return resolved;
+    if (!own) return parent || null;
+    if (!parent) return own;
+    if (this._pp !== parent) { this._pp = parent; this._pr = { ...parent, ...own }; }
+    return this._pr;
   }
 
   describe() {

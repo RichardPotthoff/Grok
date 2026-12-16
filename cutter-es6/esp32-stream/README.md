@@ -1465,6 +1465,11 @@ job finished (line count, fnv). Expected: poll as in v107f; lean fewer sockets; 
 Tests on the box: `node host/test-device-client.js` (schema + link in all modes), test-app-route, test-loopback, test-printer-sim, test-place.
 Not built or run on the board / host XS here (no Moddable tools on the box): reflash and check the boot log first.
 
+## v107h: memory trial (on-the-fly bead scan, no per-block caches, stack trees released)
+* Spine beads come from a per-layer scan of the cross-section block (no flatArrange / outline table cached on the block); no `_memo` / `_paintCache` Maps on blocks; job-cursor also releases stack(...).outline / .cross. G-code unchanged (buildPlate 36f6c166, 54,813 lines; star 6a475c39; duck 667f07fc).
+* XS host estimate for the ESP32: buildPlate live heap ~45-50 KB lower (stream peak ~130 -> ~85 KB); more short-lived garbage per stream (re-scans), so more GCs. Watch slot / chunk used and system free in the instruments during the plate.
+
+
 ## v107g: switchable sync modes (poll / lean / ws-json / ws-bin), one board link in the app
 
 Long UART jobs crashed the board only while the app polled it (instruments: sockets 1 -> 2-3, system heap shrinking). v107g keeps the
