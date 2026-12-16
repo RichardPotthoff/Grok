@@ -6,8 +6,7 @@
 import assert from "node:assert/strict";
 import { rxRequest, drainRx, MAX_DRAIN } from "../rx-drain.js";
 import { buildDuck } from "../../es6-cb/bench-cases.js";
-import { cutterCbState } from "../../es6-cb/cutter-cb.js";
-import { cutterCursor, cursorReset } from "../../es6-cb/cutter-cursor.js";
+import { jobCursor } from "../job-cursor.js";
 import { gcodeRing } from "../../es6-cb/gcode-ring.js";
 import { uartStream, RUNNING } from "../../es6-cb/uart-stream.js";
 
@@ -61,9 +60,8 @@ function testDrainIdfIgnoresHwZero() {
 
 function testPacedAcksAdvance() {
   const { block, printer } = buildDuck();
-  const st = cutterCbState(block);
-  const cursor = cutterCursor(st);
-  cursorReset(cursor);
+  const cursor = jobCursor(block);
+  cursor.reset();
 
   let clock = 0;
   const tasks = [];
@@ -79,7 +77,7 @@ function testPacedAcksAdvance() {
     later: (fn, ms) => later.push({ fn, at: clock + ms }),
     now: () => clock,
   };
-  const ring = gcodeRing(printer, cursor, { ring: 2048, now: io.now });
+  const ring = gcodeRing(printer, cursor.cursor, { next: cursor.next, ring: 2048, now: io.now });
   const s = uartStream(ring, io, { mode: "paced", inflight: 4, sliceMs: 5, hash: false });
   s.start();
   assert.equal(s.state, RUNNING);

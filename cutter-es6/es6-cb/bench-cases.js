@@ -47,7 +47,7 @@ export function buildDuck() {
   return { block: arrange([place(cutter, plateCenter(duck))]), printer, cutter };
 }
 
-/** spokeCam; MeshClass = SpokeMesh (generator) or SpokeMeshCb (callback). */
+/** spokeCam; MeshClass = SpokeMesh. */
 export function buildSpoke(MeshClass, H = 10) {
   const wo = 1.0, wh = 0.5, r1 = 10, r2 = 5, r3 = 30, r4 = -30, e = 5, rh = 2.5, d = 0.5;
   const oline = offset(seq(

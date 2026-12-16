@@ -6,8 +6,7 @@
 import assert from "node:assert/strict";
 import { drainRx, makeRxGate, makeRxCapture, flushRx, mismatchLine, conf1Decode, rxAvailFixed, rxInfoDecode } from "../rx-drain.js";
 import { buildDuck } from "../../es6-cb/bench-cases.js";
-import { cutterCbState } from "../../es6-cb/cutter-cb.js";
-import { cutterCursor, cursorReset } from "../../es6-cb/cutter-cursor.js";
+import { jobCursor } from "../job-cursor.js";
 import { gcodeRing } from "../../es6-cb/gcode-ring.js";
 import { uartStream, RUNNING, DONE_STATE, STOPPED } from "../../es6-cb/uart-stream.js";
 
@@ -95,8 +94,8 @@ function testFlush() {
 // ---- ack watchdog ----
 function runStream({ ackUntilLine = Infinity, stallFrom = -1, stallMs = 0, opts = {}, maxTurns = 4e6, stopAfterWarn = false }) {
   const { block, printer } = buildDuck();
-  const cursor = cutterCursor(cutterCbState(block));
-  cursorReset(cursor);
+  const cursor = jobCursor(block);
+  cursor.reset();
   let clock = 0;
   const later = [], tasks = [], warns = [];
   let sentLines = 0, acked = 0, stalledUntil = -1;
@@ -105,7 +104,7 @@ function runStream({ ackUntilLine = Infinity, stallFrom = -1, stallMs = 0, opts 
     defer: (fn) => tasks.push(fn), later: (fn, ms) => later.push({ fn, at: clock + ms }), now: () => clock,
     warn: (text, d) => warns.push({ text, d }), diag: () => ({ cnt: 0, rd: 7, wr: 9, avail: 2, offset: 2 }),
   };
-  const ring = gcodeRing(printer, cursor, { ring: 2048, now: io.now });
+  const ring = gcodeRing(printer, cursor.cursor, { next: cursor.next, ring: 2048, now: io.now });
   let done = null;
   const s = uartStream(ring, io, { mode: "paced", inflight: 4, sliceMs: 5, kickMs: 8, hash: false, ...opts, onDone: (st) => { done = st; } });
   s.start();
@@ -186,9 +185,9 @@ function testConf() {
 // main.js genTest: stop test is per produce() step; where a step ends depends on the clock -> 98378 B / 3492 lines vs 98348 B / 3491 lines
 function genRun(tick) {
   const { block, printer } = buildDuck();
-  const cursor = cutterCursor(cutterCbState(block)); cursorReset(cursor);
+  const cursor = jobCursor(block); cursor.reset();
   let t = 0;
-  const g = gcodeRing(printer, cursor, { ring: 2048, now: () => (t += tick) });
+  const g = gcodeRing(printer, cursor.cursor, { next: cursor.next, ring: 2048, now: () => (t += tick) });
   const out = [];
   for (let guard = 0; guard < 1e6; guard++) {
     g.produce(t + 5);

@@ -40,7 +40,7 @@ chk "/status job.last shows the syntax error" "$(curl -s $U/status > $T/s; js $T
 # runtime line numbers need a debug (-d) build: XS release / instrument builds carry no line info, like the device
 chk "POST /job runtime error -> 400 runtime" "$(code -X POST $J --data-binary @$T/fx/job-runtime.json $U/job)/$(js $T/r "['error']['phase']")/$(js $T/r "['error']['message']")" "400/runtime/cannot coerce null to object"
 chk "POST /job that prints nothing -> 400 result" "$(code -X POST $J --data-binary @$T/fx/job-nothing.json $U/job)/$(js $T/r "['error']['phase']")" "400/result"
-chk "POST /job start:false compiles only" "$(code -X POST $J --data-binary @$T/fx/job-full.json $U/job)/$(js $T/r "['cursor']")/$(js $T/r "['via']")" "200/cutter-cb/print"
+chk "POST /job start:false compiles only" "$(code -X POST $J --data-binary @$T/fx/job-full.json $U/job)/$(js $T/r "['cursor']")/$(js $T/r "['via']")" "200/generator/print"
 echo "     spine example: compile $(js $T/r "['ms']") ms, heap peak +$(js $T/r "['mem']['peakExtra']") B, parser arena $(js $T/r "['mem']['parser']") B (host malloc, 64-bit)"
 chk "state still idle" "$(curl -s $U/status > $T/s; js $T/s "['state']")" idle
 

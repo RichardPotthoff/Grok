@@ -1,11 +1,11 @@
 /**
  * G-code producer for streaming with flow control (UART to a printer): the pull cursor over the arc rows
- * (cutter-cursor.js) feeds the resumable sampler of gcode-bytes.js, which writes G1 lines straight into
+ * (esp32-stream/job-cursor.js, default next = cursorNext below) feeds the resumable sampler of gcode-bytes.js, which writes G1 lines straight into
  * a ring buffer (no strings, no allocation per line). The producer runs in slices and can stop between
  * any two lines: when the ring is full, or when its time budget for this event-loop turn is used up.
  * The consumer (uart-stream.js) takes bytes out of the ring and tells it how far it got.
  *
- *   const g = gcodeRing(printer, cutterCursor(cutterCbState(job)), { ring: 2048 });
+ *   const g = gcodeRing(printer, cursor, { ring: 2048 });
  *   g.produce(deadline)   -> PAUSED_FULL | PAUSED_TIME | DONE   (deadline: ms value of opts.now())
  *   g.ready()             bytes produced and not consumed; g.pos() ring index of the next one
  *   g.consume(k)          after k bytes were sent
@@ -21,7 +21,11 @@
  */
 import { sampler, bufFixed3, bufInt, utf8, MAXLINE } from "./gcode-bytes.js";
 import { startText, endText } from "./gcode-sink.js";
-import { cursorNext } from "./cutter-cursor.js";
+/** v107i: the generator cursor of esp32-stream/job-cursor.js ({it}); replaces cutter-cursor's cursorNext. */
+export function cursorNext(c) {
+  const r = c.it.next();
+  return r.done ? null : r.value;
+}
 
 export const CELL = 32;
 export const PAUSED_FULL = 1, PAUSED_TIME = 2, DONE = 3;
@@ -31,7 +35,7 @@ function textBytes(s) { const a = []; utf8(s, (b) => a.push(b)); a.push(10); ret
 
 /**
  * @param {object} printer printerDefaults() overrides
- * @param {object} cursor cutterCursor(st)
+ * @param {object} cursor a pull cursor, e.g. jobCursor(block).cursor
  * @param {{ring?: number, lines?: number, now?: () => number, next?: (cursor: object) => any[] | null}} [opts] ring bytes (multiple of 32, >= 512);
  *        lines: size of the line-end table (power of two, default 256); now: clock for produce(deadline);
  *        next: row source (default cursorNext; v92: a generator-backed cursor for any Block, see esp32-stream/job-cursor.js)

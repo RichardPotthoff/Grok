@@ -5,8 +5,7 @@
 //   node host/test-uart-kick.js
 import assert from "node:assert/strict";
 import { buildDuck } from "../../es6-cb/bench-cases.js";
-import { cutterCbState } from "../../es6-cb/cutter-cb.js";
-import { cutterCursor, cursorReset } from "../../es6-cb/cutter-cursor.js";
+import { jobCursor } from "../job-cursor.js";
 import { gcodeRing } from "../../es6-cb/gcode-ring.js";
 import { uartStream, RUNNING } from "../../es6-cb/uart-stream.js";
 
@@ -43,9 +42,8 @@ function wrapWrite(throwingWrite) {
 
 function run(mode) {
   const { block, printer } = buildDuck();
-  const st = cutterCbState(block);
-  const cursor = cutterCursor(st);
-  cursorReset(cursor);
+  const cursor = jobCursor(block);
+  cursor.reset();
 
   let clock = 0;
   const later = [];
@@ -76,7 +74,7 @@ function run(mode) {
     now: () => clock,
   };
 
-  const ring = gcodeRing(printer, cursor, { ring: 2048, now: io.now });
+  const ring = gcodeRing(printer, cursor.cursor, { next: cursor.next, ring: 2048, now: io.now });
   let done = null;
   const OK = new Uint8Array([111, 107, 10]);
   const s = uartStream(ring, io, {

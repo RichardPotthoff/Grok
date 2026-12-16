@@ -7,8 +7,7 @@
 //   node host/test-loopback.js
 import assert from "node:assert/strict";
 import { buildDuck } from "../../es6-cb/bench-cases.js";
-import { cutterCbState } from "../../es6-cb/cutter-cb.js";
-import { cutterCursor, cursorReset } from "../../es6-cb/cutter-cursor.js";
+import { jobCursor } from "../job-cursor.js";
 import { gcodeRing } from "../../es6-cb/gcode-ring.js";
 import { uartStream } from "../../es6-cb/uart-stream.js";
 import { lineQueue, exchange, feedRx, sinkOf } from "../../es6-cb/app-sink.js";
@@ -21,9 +20,9 @@ const tick = () => new Promise((r) => setImmediate(r));
 
 function board(sink, inflight, uartRate) {
   const { block, printer } = buildDuck();
-  const cursor = cutterCursor(cutterCbState(block));
-  cursorReset(cursor);
-  const ring = gcodeRing(printer, cursor, { ring: 2048, now: Date.now });
+  const cursor = jobCursor(block);
+  cursor.reset();
+  const ring = gcodeRing(printer, cursor.cursor, { next: cursor.next, ring: 2048, now: Date.now });
   const q = lineQueue(2048, sink === "both");
   let uart = null, write;
   if (sink === "app") write = (pos, k) => q.write(pos, k, ring.buf);
@@ -106,9 +105,9 @@ const ok = (c, msg) => { assert.ok(c, msg); pass++; };
   ok(calls <= got.length + 1, "popLines: one fromCharCode per line, not per char (" + calls + " calls, " + got.length + " lines; v107: " + src.length + ")");
   // exchange() while the stream runs must not build stream.stats() (26 fields + strings) on every poll
   const { block, printer } = buildDuck();
-  const cur = cutterCursor(cutterCbState(block));
-  cursorReset(cur);
-  const ring = gcodeRing(printer, cur, { ring: 2048, now: Date.now });
+  const cur = jobCursor(block);
+  cur.reset();
+  const ring = gcodeRing(printer, cur.cursor, { next: cur.next, ring: 2048, now: Date.now });
   const q2 = lineQueue(2048, true);
   const st = uartStream(ring, { write: (pos, k) => { q2.write(pos, k, ring.buf); return k; }, defer: (fn) => setImmediate(fn), later, now: Date.now },
     { mode: "paced", inflight: 4, sliceMs: 5, hash: true, onDone() {} });

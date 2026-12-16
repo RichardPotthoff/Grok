@@ -47,7 +47,7 @@ comment line. Comment stripping is not implemented yet (it changes the bytes; ch
 | `wifi-session.js` | connect / retry / scan state machine (injectable `WiFi` + `Timer`, tested by `host/test-wifi-session.js`) |
 | `app-route.js` | v91: `/app/`, `/app`, `/app/download`: the single-file Drawing app from flash, chunked, gzip, refused while a stream runs (injectable `Resource`, tested by `host/test-app-route.js`) |
 | `job-runner.js` | v92: `POST /job`: compiles a script on the device (`new Function`, the app's `DrawingRepl` with a device API), runs it, returns the block to print or a syntax / runtime / library error (tested by `host/test-job.js`) |
-| `job-cursor.js` | v92: the row source for a job: the `cutter-cb` cursor when the block has that shape, else the block's `arcs()` generator |
+| `job-cursor.js` | v92, v107i: the row source for a job: the block's `arcs()` generator |
 | `script-store.js`, `fs-file.js` | v92: `/scripts`: names, streaming upload to `<file>.tmp` + rename, limits; `fs-file.js` = the Moddable `file` module (LittleFS in the `storage` partition, a directory on the host) |
 | `http-body.js` | v92: request bodies for the Moddable HTTP server (`onReadable` pieces), JSON / text replies, CORS allow-list |
 | `memdiag.js`, `memdiag-native.c` | v92: IDF heap numbers (free, largest block, low-water mark in a window); `host/memdiag-lin.js` + malloc counters in `host.c` on Linux |
@@ -1142,7 +1142,7 @@ Replies:
 
 | status | when | body |
 | --- | --- | --- |
-| 200 | compiled | `{id, name, ok: true, ms, via, cursor: "cutter-cb"\|"generator", devScripts, mem, log, started, status}` |
+| 200 | compiled | `{id, name, ok: true, ms, via, cursor: "generator", devScripts, mem, log, started, status}` |
 | 400 | the script failed | `{ok: false, error: {phase: "syntax"\|"runtime"\|"library"\|"result"\|"request", name, message, line?, script?}, log}` (`library` = a saved script failed; `script` names it) |
 | 409 | busy | a stream is running (GET /stop first) or another job is compiling |
 | 411 / 413 / 415 | bad request | no content-length / over `maxJob` + 4 KB / not JSON |
@@ -1469,6 +1469,10 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * Spine beads come from a per-layer scan of the cross-section block (no flatArrange / outline table cached on the block); no `_memo` / `_paintCache` Maps on blocks; job-cursor also releases stack(...).outline / .cross. G-code unchanged (buildPlate 36f6c166, 54,813 lines; star 6a475c39; duck 667f07fc).
 * XS host estimate for the ESP32: buildPlate live heap ~45-50 KB lower (stream peak ~130 -> ~85 KB); more short-lived garbage per stream (re-scans), so more GCs. Watch slot / chunk used and system free in the instruments during the plate.
 
+
+## v107i: generator cursor only, ws-json only
+* The `cutter-cb` / `cutter-cursor` callback path is removed. Every job (and the built-in duck) streams through job-cursor.js, which pulls rows from the block's `arcs()` generator. `/job` and `/status` report `cursor: "generator"`; the board log line is `job N "name": compiled in M ms via ..., peak +K B`.
+* The app always uses the `/sync` WebSocket with JSON text frames (ws-json). The poll / lean / ws-bin modes and the "Sync" field in the Send job form are gone. `GET /progress` still answers with all traits as JSON for curl, but the app does not poll it.
 
 ## v107g: switchable sync modes (poll / lean / ws-json / ws-bin), one board link in the app
 

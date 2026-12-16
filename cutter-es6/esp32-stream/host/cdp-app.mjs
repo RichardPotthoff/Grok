@@ -88,7 +88,7 @@ ok("job form shown", /Nozzle °C/.test(await txt()));
 await ev(`(() => { const f = [...document.querySelectorAll('form')].pop(); const i = [...f.querySelectorAll('input')]; i[4].value = 'paced'; f.querySelector('button[type=submit]').click(); return true; })()`);
 await sleep(4000);
 L = await logText();
-ok("job compiled on the device and printing", /device: job \d+ compiled in \d+ ms \(cutter-cb\), printing paced/.test(L), L.slice(-600));
+ok("job compiled on the device and printing", /device: job \d+ compiled in \d+ ms \(generator\), printing paced/.test(L), L.slice(-600));
 ok("device log relayed", /device: duck library: area 2000/.test(L));
 t = await txt();
 ok("panel: printing / running / progress", /state\s+(running|done)/.test(t) && /progress/.test(t), t.slice(0, 900));

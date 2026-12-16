@@ -3,8 +3,6 @@
 //   node test-helix.js
 import assert from "node:assert/strict";
 import { Helix, Seq, Arc, helixPassCount, helixBeadHl } from "../es6/blocks.js";
-import { cutterCbState, cutterArcsCb } from "./cutter-cb.js";
-import { cutterCursor, cursorNext } from "./cutter-cursor.js";
 import { buildDuck } from "./bench-cases.js";
 import { gcodeLines } from "../es6/gcode.js";
 
@@ -31,38 +29,11 @@ function genRows(h) {
   return rows;
 }
 
-function cbRows(h) {
-  const st = cutterCbState(h);
-  const rows = [];
-  cutterArcsCb((r) => { rows.push([r[0], r[1], { ...r[2] }]); }, st);
-  return rows;
-}
-
-function curRows(h) {
-  const c = cutterCursor(cutterCbState(h));
-  const rows = [];
-  for (let r; (r = cursorNext(c)) !== null; ) rows.push([r[0], r[1], { ...r[2] }]);
-  return rows;
-}
-
-function sameRows(a, b) {
-  assert.equal(a.length, b.length, "row count gen vs other");
-  for (let i = 0; i < a.length; i++) {
-    assert.equal(a[i][0], b[i][0], "s @" + i);
-    assert.equal(a[i][1], b[i][1], "dth @" + i);
-    for (const k of ["width", "dw", "hl", "dhl", "dz"]) {
-      assert.ok(Object.is(a[i][2][k], b[i][2][k]), k + " @" + i + " " + a[i][2][k] + " vs " + b[i][2][k]);
-    }
-  }
-}
-
 function checkCase(name, H, hl, expectPasses) {
   const h = new Helix(outline, { H, hl, ew_bottom: 1, ew_top: 0.5 });
   assert.equal(helixPassCount(H, hl), expectPasses, name + " helixPassCount");
   assert.equal(h.computeLength(), OL * expectPasses, name + " computeLength");
   const g = genRows(h);
-  sameRows(g, cbRows(h));
-  sameRows(g, curRows(h));
   const passes = walkPasses(g, OL);
   assert.equal(passes.length, expectPasses, name + " emitted passes, got " + passes.length);
   const last = passes[passes.length - 1];

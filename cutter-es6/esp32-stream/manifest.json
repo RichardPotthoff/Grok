@@ -70,8 +70,6 @@
 			"../es6/sync-schema"
 		],
 		"es6-cb/*": [
-			"../es6-cb/cutter-cb",
-			"../es6-cb/cutter-cursor",
 			"../es6-cb/gcode-sink",
 			"../es6-cb/gcode-bytes",
 			"../es6-cb/gcode-ring",

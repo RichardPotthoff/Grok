@@ -1,10 +1,10 @@
-// Logic test of the UART streamer (uart-stream.js + gcode-ring.js + cutter-cursor.js) with a simulated
+// Logic test of the UART streamer (uart-stream.js + gcode-ring.js + job-cursor.js) with a simulated
 // ESP32 UART (128-byte FIFO, onWritable when it drains below 10 bytes) and a simulated Marlin-style printer
 // (answers "ok" per line after `delay` loop turns, at most `inflight` lines in flight). Deterministic event
 // loop of its own, so it runs in Node and in xst alike.
 //   node bench-stream.js [duck]      checks: received bytes == gcodeLines bytes (FNV), in-flight limit
 import { setup, gcodeTo } from "./bench-drains.js";
-import { cutterCursor } from "./cutter-cursor.js";
+import { jobCursor } from "../esp32-stream/job-cursor.js";
 import { gcodeRing } from "./gcode-ring.js";
 import { uartStream } from "./uart-stream.js";
 import { print, Hasher, ByteHasher } from "./bench-util.js";
@@ -19,7 +19,8 @@ function run(c, mode, ringSize, drainPerTurn, delay, inflight, opts) {
     later: (fn, ms) => later.push({ fn, at: clock + ms }),
     now: () => clock,
   };
-  const g = gcodeRing(c.printer, cutterCursor(c.st), { ring: ringSize, now: io.now });
+  const jc = jobCursor(c.block); jc.reset();
+  const g = gcodeRing(c.printer, jc.cursor, { ring: ringSize, now: io.now, next: jc.next });
   const fifo = []; let armed = true, maxInflight = 0, inflightNow = 0, okDue = [];
   const rx = new ByteHasher();
   io.write = (pos, k) => {

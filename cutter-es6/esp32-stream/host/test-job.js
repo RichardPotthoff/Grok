@@ -2,7 +2,7 @@
 // v92 unit tests (Node; no Moddable): script-store.js (names, streaming upload, limits, replace, delete) over an
 // in-memory fs, job-runner.js (the app's SPINE_PRINT_SCRIPT as a job -> the duck, checksum 667f07fc under V8; syntax /
 // runtime / library / request errors; device-script imports; library show3D does not hijack the print),
-// job-cursor.js (cutter-cb fast path and the arcs() fallback) and http-body.js (CORS, body route).
+// job-cursor.js (the generator cursor) and http-body.js (CORS, body route).
 //   node host/test-job.js
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -10,8 +10,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DrawingRepl, SPINE_PRINT_SCRIPT } from "../../es6/drawing-repl.js";
 import { printerDefaults } from "../../es6/gcode.js";
-import { cutterCbState } from "../../es6-cb/cutter-cb.js";
-import { cutterCursor, cursorReset, cursorNext } from "../../es6-cb/cutter-cursor.js";
 import { gcodeRing, DONE } from "../../es6-cb/gcode-ring.js";
 import { makeJobRunner, errorInfo, compileNeed, memoryError } from "../job-runner.js";
 import { jobCursor } from "../job-cursor.js";
@@ -42,7 +40,7 @@ function put(store, name, text, split = 7) {
   return w.commit();
 }
 function drain(r) {
-  const jc = jobCursor(r.block, { cutterCbState, cutterCursor, cursorReset, cursorNext });
+  const jc = jobCursor(r.block);
   jc.reset();
   const g = gcodeRing(r.printer, jc.cursor, { next: jc.next, now: Date.now });
   let h = 0x811c9dc5, bytes = 0;
@@ -104,11 +102,11 @@ await t("store: limits, incomplete and aborted uploads leave the old script", ()
   assert.throws(() => s.begin("k4", 10), /full/);
 });
 const runner = (store) => makeJobRunner({ DrawingRepl, printerDefaults, store, log: () => {} });
-await t("job: the app's spine example -> duck, cutter-cb, V8 checksum 667f07fc", async () => {
+await t("job: the app's spine example -> duck, generator cursor, V8 checksum 667f07fc", async () => {
   const r = await runner(null).run({ script: SPINE_PRINT_SCRIPT });
   assert.equal(r.ok, true, JSON.stringify(r.error));
   assert.equal(r.via, "print3D");
-  assert.deepEqual(drain(r), { kind: "cutter-cb", bytes: 1135887, lines: 35247, fnv: "667f07fc" });
+  assert.deepEqual(drain(r), { kind: "generator", bytes: 1135887, lines: 35247, fnv: "667f07fc" });
 });
 await t("job: printer settings reach printer() (and change the G-code)", async () => {
   const r = await runner(null).run({ script: 'stream(seq(seg(10), turn(90 * deg), seg(10)), printer({ feed: 600 }));', printer: { filamentDiameter: 2.85 } });

@@ -19,9 +19,9 @@
  *      v94: a job that does not fit the heap is saved to flash and compiled after a restart (fresh heap)
  *      v95: a restart (Wi-Fi disconnected first) when a job's stream ends, and before a job while a previous job
  *      is still loaded; the last job / stream result is kept in flash across the restart
- *      v107g: GET /sync (WebSocket, ?bin=1 binary frames) pushes the progress traits; GET /progress has them all
+ *      v107g: GET /sync (WebSocket, ws-json) pushes the progress traits; GET /progress has them all
  *   5. if config autostart=paced|free: start streaming at once (else wait for /start)
- * Streaming: es6-cb/cutter-cursor (pull rows) -> es6-cb/gcode-ring (resumable byte emitter, 2 KB ring)
+ * Streaming: job-cursor (the block's generator, pull rows) -> es6-cb/gcode-ring (resumable byte emitter, 2 KB ring)
  * -> es6-cb/uart-stream (free = backpressure only, paced = "ok" handshake, N lines in flight).
  * Everything allocates once per stream; nothing per line.
  */
@@ -35,8 +35,6 @@ import HTTPServer from "embedded:network/http/server";
 import Listener from "embedded:io/socket/listener";
 import platformExit from "platform-exit";
 import { buildDuck } from "es6-cb/bench-cases";
-import { cutterCbState } from "es6-cb/cutter-cb";
-import { cutterCursor, cursorReset, cursorNext } from "es6-cb/cutter-cursor";
 import { gcodeRing, DONE } from "es6-cb/gcode-ring";
 import { uartStream, RUNNING } from "es6-cb/uart-stream";
 import { lineQueue, sinkOf, exchange } from "es6-cb/app-sink";
@@ -122,21 +120,19 @@ const bootId = Math.floor(Math.random() * 0xffffff).toString(16) + (Time.ticks &
 // ---- 1. job ----
 // The built-in duck (es6-cb/bench-cases) is the job at boot (latency tests, /start). v92: POST /job replaces it with
 // a script compiled on the device; the duck is then released and rebuilt only when it is needed again.
-let job, printer, st, cursor;
+let job, printer, cursor;
 let t = ms();
 function buildBuiltin() {
-  let t0 = ms();
+  const t0 = ms();
   ({ block: job, printer } = buildDuck());
-  const tBuild = ms() - t0; t0 = ms();
-  st = cutterCbState(job);
-  cursor = cutterCursor(st);
-  return { tBuild, tState: ms() - t0 };
+  cursor = jobCursor(job);   // v107i: the generator cursor, as for every job
+  return { tBuild: ms() - t0 };
 }
-function releaseBuiltin() { job = printer = st = cursor = null; }
-const builtinCursor = () => ({ kind: "cutter-cb", cursor, next: cursorNext, reset() { cursorReset(cursor); } });
+function releaseBuiltin() { job = printer = cursor = null; }
+const builtinCursor = () => cursor;
 if (cfg.bootTests) {
   const b = buildBuiltin();
-  log(`esp32-stream: build ${b.tBuild} ms, cutterCbState ${b.tState} ms, heap ${JSON.stringify(sampleHeap())}`);
+  log(`esp32-stream: build ${b.tBuild} ms, heap ${JSON.stringify(sampleHeap())}`);
 }
 else log(`esp32-stream: built-in duck not built at boot (bootTests=1 to run the boot tests), heap ${JSON.stringify(sampleHeap())}`);
 /** what /start streams: {name, block, printer, jc: jobCursor(...)}; null = the built-in duck (rebuilt on demand) */
@@ -165,8 +161,8 @@ function gcTest(label) {
 // G-code itself is identical. `overshoot` is how far past the target the last step went.
 function genTest(label, bytes, done) {
   if (!job) buildBuiltin();
-  cursorReset(cursor);
-  const g = gcodeRing(printer, cursor, { ring: cfg.ring, now: ms });
+  cursor.reset();
+  const g = gcodeRing(printer, cursor.cursor, { ring: cfg.ring, now: ms, next: cursor.next });
   sampleGc();
   const gc0 = gcState.total;
   let maxSlice = 0, slices = 0;
@@ -495,7 +491,7 @@ const runner = makeJobRunner({ DrawingRepl, printerDefaults, store, log, now: ms
 const streamBusy = () => (stream && stream.state === RUNNING ? "a stream is running; GET /stop first" : null);
 function jobStatus() {
   return {
-    loaded: loaded ? { name: loaded.name, id: loaded.id, via: loaded.via, cursor: loaded.jc.kind, expect: loaded.expect } : { name: "builtin duck", cursor: "cutter-cb", expect: { lines: 35089 } },
+    loaded: loaded ? { name: loaded.name, id: loaded.id, via: loaded.via, cursor: loaded.jc.kind, expect: loaded.expect } : { name: "builtin duck", cursor: "generator", expect: { lines: 35089 } },
     compiling, last: lastJob, streaming: streamJob,
   };
 }
@@ -537,8 +533,8 @@ async function postJob(body) {
   }
   compiling = name;
   loaded = null;
-  releaseBuiltin();                    // the duck's cutter-cb state is ~30 KB; rebuilt on demand
-  // v93: the finished stream still holds the previous job (ring -> cursor -> state) and the port holds the stream:
+  releaseBuiltin();                    // the built-in duck job; rebuilt on demand
+  // v93: the finished stream still holds the previous job (ring -> cursor) and the port holds the stream:
   // keep its numbers for /status, close the port (frees the UART driver buffers too; /start reopens it)
   if (stream) lastStats = stream.stats();
   closePort();
@@ -567,7 +563,7 @@ async function postJob(body) {
   finally { compiling = null; }
   let jc = null;
   if (r.ok) {
-    try { jc = jobCursor(r.block, { cutterCbState, cutterCursor, cursorReset, cursorNext }); }
+    try { jc = jobCursor(r.block); }
     catch (e) { r = { ok: false, error: { phase: "result", name: e && e.name, message: String(e && e.message ? e.message : e) }, log: r.log, ms: r.ms }; }
   }
   const peakExtra = MemDiag.windowStop();
@@ -584,7 +580,7 @@ async function postJob(body) {
   }
   const expect = req.expect && req.expect.lines > 0 ? { lines: Number(req.expect.lines) } : undefined;   // v93: for a progress %
   loaded = { id, name, source: "job", via: r.via, printer: r.printer, jc, expect };
-  log(`job ${id} "${name}": compiled in ${r.ms} ms via ${r.via}, ${jc.kind} cursor, peak +${peakExtra} B`);
+  log(`job ${id} "${name}": compiled in ${r.ms} ms via ${r.via}, peak +${peakExtra} B`);
   let started;
   if (req.start !== false) {
     const sk = sinkOf(req.sink);   // v104; loopback default inflight 32: one exchange round trip carries up to 32 lines
@@ -808,16 +804,15 @@ function apiRoute(request) {
   if (p === "/scripts" || p.startsWith("/scripts/")) return scriptsRoute(request, hdrs);
   if (p === "/status" && m === "GET" && c) return jsonRoute(200, status(), hdrs);
   // v107f: the Mirror sync's poll. /status builds ~3 KB (stats(), memdiag, job) and polling it during a job ran the board out of memory
-  // v107g: all progress traits (sync modes "poll" and "lean": the Printer panel uses them instead of /status while a job runs)
+  // v107g: all progress traits as plain JSON (v107i: the app no longer polls it; kept for curl)
   if (p === "/progress" && m === "GET" && c) return jsonRoute(200, fillTraits({}), hdrs);
-  // v107g: sync modes "ws-json" / "ws-bin" (?bin=1): one WebSocket, the board pushes the changed traits (sync-ws.js)
+  // v107g/v107i: ws-json: one WebSocket, the board pushes the changed traits as JSON text (sync-ws.js)
   if (p === "/sync") {
     if (m !== "GET") return jsonRoute(405, { ok: false, error: "GET /sync (WebSocket)" }, hdrs);
     if (origin && !c) return jsonRoute(403, { ok: false, error: "origin " + origin + " not allowed (config corsOrigins)" });
     // the SDK handshake answers a bad upgrade with a 400 without content-length, which never ends the connection: refuse plain GETs here
     if ((request.headers.get("upgrade") || "").toLowerCase() !== "websocket") return jsonRoute(400, { ok: false, error: "GET /sync is a WebSocket (ws://<board>/sync)" }, hdrs);
-    const bin = query(request.query).bin === "1";
-    return { ...WebSocketHandshake, onDone() { if (this.valid !== false) syncHub().attach(this.detach(), bin); } };   // valid: false = 400 sent
+    return { ...WebSocketHandshake, onDone() { if (this.valid !== false) syncHub().attach(this.detach()); } };   // valid: false = 400 sent
   }
   if (p === "/gcode/exchange") {   // v104: {rx?: [replies], maxLines?: 32} -> {ok, sink, state, done, lines, dropped?, stats}
     if (m !== "POST") return jsonRoute(405, { ok: false, error: "POST /gcode/exchange" }, hdrs);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // v106/v107 unit tests: seq + placeat placement (blocks.js / place.js), block.start, rigid nesting, arrange compatibility,
 // walk-time travel from the TRACKED head pose (blocks that end early), centroid / scaleToArea / centerOn, the examples
-// (hotendPrimer, duckCookieCutter, starCutter, buildPlate) as jobs, and cutter-cb rows == block.arcs() rows through seq + placeat.
+// (hotendPrimer, duckCookieCutter, starCutter, buildPlate) as jobs, and the job-cursor (generator) G-code == gcodeLines through seq + placeat.
 //   node host/test-place.js
 import assert from "node:assert/strict";
 import { Arc, Block, Helix, Seq, Scale } from "../../es6/blocks.js";
@@ -9,8 +9,6 @@ import * as PL from "../../es6/place.js";
 import { place, arrange, placeat, centroid, scaleToArea, centerOn } from "../../es6/place.js";
 import { DrawingRepl, EXAMPLES } from "../../es6/drawing-repl.js";
 import { gcodeLines, printerDefaults, tubeMesh, gcodeToMesh } from "../../es6/gcode.js";
-import { cutterCbState } from "../../es6-cb/cutter-cb.js";
-import { cutterCursor, cursorReset, cursorNext } from "../../es6-cb/cutter-cursor.js";
 import { gcodeRing, DONE } from "../../es6-cb/gcode-ring.js";
 import { makeJobRunner } from "../job-runner.js";
 import { jobCursor } from "../job-cursor.js";
@@ -151,8 +149,8 @@ ok(!("goto" in PL) && !("Goto" in PL), "goto is removed");
 
 // the examples as jobs (the board's path: job-runner + DrawingRepl + print3D)
 const runner = makeJobRunner({ DrawingRepl, printerDefaults, store: null, log: () => {} });
-const fnvOf = (block, printer, deps) => {
-  const jc = jobCursor(block, deps);
+const fnvOf = (block, printer) => {
+  const jc = jobCursor(block);
   jc.reset();
   const g = gcodeRing(printer, jc.cursor, { next: jc.next, now: Date.now });
   let h = 0x811c9dc5;
@@ -164,8 +162,6 @@ const fnvOf = (block, printer, deps) => {
   }
   return { kind: jc.kind, fnv: h.toString(16) };
 };
-const CB = { cutterCbState, cutterCursor, cursorReset, cursorNext };
-const GEN = { ...CB, cutterCbState: () => { throw new Error("unsupported (forced)"); } };
 const jobs = {};
 for (const [name, want] of [["Examples/hotendPrimer", "HotendPrimer"], ["Examples/duckCookieCutter", "DuckCutter"], ["Examples/starCutter", "StarCutter"], ["Examples/buildPlate", "plate"]]) {
   const r = await runner.run({ script: EXAMPLES[name] });
@@ -192,9 +188,11 @@ for (const [name, want] of [["Examples/hotendPrimer", "HotendPrimer"], ["Example
   const gm = await gcodeToMesh(text, r.printer);
   const gpos = gm && (gm.positions || gm.pos || gm.vertices);
   ok(gpos && gpos.length > 0, name + ": gcodeToMesh " + (gpos ? gpos.length / 3 : 0) + " vertices");
-  const b = fnvOf(r.block, r.printer, GEN), a = fnvOf(r.block, r.printer, CB); // cutter-cb drops the trees: last
-  ok(a.fnv === b.fnv, name + ": " + a.kind + " fnv " + a.fnv + " == generator " + b.fnv);
-  jobs[name] = { r, minX, maxX, kind: a.kind };
+  let h = 0x811c9dc5, tl = 0;
+  for (const chunk of gcodeLines(r.block, r.printer)) for (const l of chunk.split("\n")) { const s = l + "\n"; tl++; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } }
+  const b = fnvOf(r.block, r.printer);
+  ok(b.fnv === h.toString(16), name + ": " + b.kind + " ring fnv " + b.fnv + " == gcodeLines " + h.toString(16));
+  jobs[name] = { r, minX, maxX, kind: b.kind };
 }
-ok(jobs["Examples/duckCookieCutter"].kind === "cutter-cb" && jobs["Examples/starCutter"].kind === "cutter-cb", "duck / star stay on the ESP32 cutter-cb fast path through seq + placeat");
+ok(Object.values(jobs).every((j) => j.kind === "generator"), "every job streams through the generator cursor");
 console.log("place v107: all " + n + " checks passed");

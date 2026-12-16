@@ -1,13 +1,10 @@
 /**
- * Row source for gcodeRing (v92) for ANY Block a job script produces.
+ * Row source for gcodeRing (v92) for ANY Block a job script produces: the block's own generator `block.arcs()`
+ * (the same rows as gcodeLines in the browser).
+ * v107i: the cutter-cb / cutter-cursor callback path (and its "unsupported block" fallback) is gone; every job
+ * streams through this generator cursor.
  *
- *   - stack(spine, blade) / spineWithBlade / SpineBrickwork / Helix (optionally inside arrange/place), the cookie cutters:
- *     es6-cb/cutter-cb + cutter-cursor, allocation-free per row (bit-identical rows, bench-compare.js);
- *   - everything else: the block's own generator `block.arcs()` (allocates per row in XS, so the GC runs
- *     during the stream; same rows as gcodeLines in the browser).
- * Dependencies are injected (module specifiers differ between the firmware and Node).
- *
- *   const jc = jobCursor(block, { cutterCbState, cutterCursor, cursorReset, cursorNext });
+ *   const jc = jobCursor(block);
  *   jc.reset(); gcodeRing(printer, jc.cursor, { next: jc.next, ... })
  */
 /** v107h: drop stack(...).outline / .cross (extra fields set by cookieCutter; printing never reads them). */
@@ -18,26 +15,9 @@ function releaseStacks(b) {
   else if (b.type === "stack") { b.outline = null; b.cross = null; }
 }
 
-export function jobCursor(block, deps) {
+export function jobCursor(block) {
   if (!block || typeof block.arcs !== "function") throw new TypeError("not a block (no arcs())");
-  let why = "";
-  try {
-    const st = deps.cutterCbState(block);
-    const c = deps.cutterCursor(st);
-    // v97: printing needs only what cutterCbState captured (outline S/T/C, the helix rows); let the outline
-    // trees go so the GC can free them before the stream starts. v107h: the spine keeps its cross-section
-    // block (the beads are scanned from it on the fly), and stack(...).outline / .cross (cookieCutter) are
-    // released too: they held the same trees, so the v97 release freed nothing.
-    for (const op of st.ops) {
-      if (op.sp) op.sp.outline = null;
-      if (op.hx) op.hx.outline = null;
-    }
-    releaseStacks(block);
-    return { kind: "cutter-cb", cursor: c, next: deps.cursorNext, reset() { deps.cursorReset(c); } };
-  } catch (e) {
-    why = String(e && e.message ? e.message : e);
-    if (!/unsupported/.test(why)) throw e;
-  }
+  releaseStacks(block);
   const g = { it: null };
   return {
     kind: "generator",

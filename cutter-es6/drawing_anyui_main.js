@@ -44,8 +44,6 @@ import {
   statusView,
   treeNodes,
   makeBoardLink,
-  SYNC_KEY,
-  SYNC_MODES,
   restartDone,
   runLoopback,
 } from "./es6/device-client.js";
@@ -107,12 +105,11 @@ let device = makeDevice({ fetch: (...a) => fetch(...a), base: deviceBase, pagePr
 let deviceList = null; // [{name, size}] once listed
 let deviceState = deviceBase ? "tap to connect" : "set the address: Printer panel";
 let lastStatus = null;
-// v107g: the board's progress traits as one model (es6/device-client.js makeBoardLink), fed by the sync mode chosen in
-// the Send job form: poll (v107f), lean, ws-json, ws-bin. The Mirror sync and the Printer panel read it.
-let syncMode = SYNC_MODES.includes(lsGet(SYNC_KEY)) ? lsGet(SYNC_KEY) : "poll";
+// v107g/v107i: the board's progress traits as one model (es6/device-client.js makeBoardLink), fed by the /sync
+// WebSocket (ws-json). The Mirror sync and the Printer panel read it.
 let sync = null; // v107e progress sync: {rec, sim, lines, fed, link, onChange, onError, seen, fails, t0}
 const newLink = () => {
-  const l = makeBoardLink({ device, base: deviceBase, mode: syncMode });
+  const l = makeBoardLink({ base: deviceBase });
   l.on("change", onLinkChange);
   return l;
 };
@@ -1849,13 +1846,13 @@ function renderPrinter(err) {
 let pollTimer = null;
 let pollBusy = false;
 const printerVisible = () => (leftOpen && leftViews.has("printer")) || (rightOpen && rightViews.has("printer"));
-/** v107g: the link polls / stays connected while the Mirror sync runs, or (lean / ws) while the Printer panel is open */
+/** v107g: the link stays connected while the Mirror sync runs or while the Printer panel is open */
 function updateLink() {
-  link.setActive(!!deviceBase && (!!sync || (link.pushes && printerVisible())));
+  link.setActive(!!deviceBase && (!!sync || printerVisible()));
 }
-/** v107g: lean / ws modes: while a job runs the Printer panel shows the link's traits over the last /status */
+/** v107g: while a job runs the Printer panel shows the link's traits over the last /status */
 function liveStatus() {
-  if (!lastStatus || !link.pushes || !link.get("state")) return lastStatus;
+  if (!lastStatus || !link.get("state")) return lastStatus;
   const t = link.traits();
   const job = { ...(lastStatus.job || {}) };
   if (t.name && t.state !== "idle") job.streaming = { ...(job.streaming || {}), name: t.name };
@@ -1863,7 +1860,7 @@ function liveStatus() {
     memdiag: { ...(lastStatus.memdiag || {}), free: t.free } };
 }
 function onLinkChange(names) {
-  if (!link.pushes || !printerVisible() || !lastStatus) return;
+  if (!printerVisible() || !lastStatus) return;
   renderPrinter("");
   if (names.includes("state") && link.get("state") !== "running") schedulePoll(0); // job over: one full /status
 }
@@ -1886,7 +1883,7 @@ async function pollStatus() {
     return;
   }
   const live = liveStatus();
-  if (link.pushes && live && live.state === "running") { // v107g: no /status during a job (the link has the progress)
+  if (live && live.state === "running") { // v107g: no /status during a job (the link has the progress)
     renderPrinter("");
     schedulePoll(5000);
     return;
@@ -1896,7 +1893,7 @@ async function pollStatus() {
   try {
     lastStatus = await device.status();
     renderPrinter("");
-    next = lastStatus.state === "running" ? 5000 : lastStatus.job && lastStatus.job.compiling ? 1000 : link.mode === "lean" ? 10000 : 3000;   // v107f: /status is ~3 KB; every 1 s during a job (plus the sync) ran the board out of memory
+    next = lastStatus.state === "running" ? 5000 : lastStatus.job && lastStatus.job.compiling ? 1000 : 3000;   // v107f: /status is ~3 KB; every 1 s during a job (plus the sync) ran the board out of memory
     if (deviceList === null) refreshDevice();
   } catch (err) {
     renderPrinter(err.message);
@@ -2254,7 +2251,7 @@ async function startSync(rec) {
   me.link.on("change", me.onChange);
   me.link.on("error", me.onError);
   updateLink();
-  if (me.link.get("state")) tick(); // the link was already open (Printer panel, lean / ws)
+  if (me.link.get("state")) tick(); // the link was already open (Printer panel)
 }
 function startLoop(sink) {
   stopSync();
@@ -2413,25 +2410,12 @@ async function askPrint(title) {
     { key: "mode", label: "Mode (paced / free)", value: cur.mode },
     { key: "baud", label: "Baud", value: cur.baud },
     { key: "start", label: "Start now (1 = yes, 0 = load only)", value: 1 },
-    { key: "sync", label: "Sync (poll / lean / ws-json / ws-bin)", value: syncMode },
   ]);
   if (!asked) return null;
-  const { start, mode, baud, sync: sm, ...printer } = asked;
-  setSyncMode(String(sm || "").trim());
+  const { start, mode, baud, ...printer } = asked;
   lsSet(JOB_KEY, JSON.stringify({ ...printer, mode, baud }));
   for (const k of Object.keys(printer)) if (typeof printer[k] !== "number") delete printer[k];
   return { printer, start: Number(start) !== 0, mode: mode === "free" ? "free" : "paced", baud: Number(baud) || 115200 };
-}
-/** v107g: a new sync mode (remembered in SYNC_KEY) replaces the board link; a running Mirror sync stops */
-function setSyncMode(m) {
-  if (!SYNC_MODES.includes(m) || m === syncMode) return;
-  syncMode = m;
-  lsSet(SYNC_KEY, m);
-  stopSync();
-  link.close();
-  link = newLink();
-  repl.note("device: sync mode " + m);
-  schedulePoll(0);
 }
 /** v94: a job answered 202 (the board restarts to compile it on a fresh heap): wait for the result */
 async function waitRestart(bootId) {
