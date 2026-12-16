@@ -48,7 +48,7 @@ import {
   runLoopback,
 } from "./es6/device-client.js";
 import { PrinterSim, fnv1a, FNV_INIT } from "./es6/printer-sim.js";
-import { printerDefaults, gcodeToMesh, startText, endText } from "./es6/gcode.js";
+import { printerDefaults, gcodeToMesh, gcodeLines, startText, endText } from "./es6/gcode.js";
 
 const fill = {
   display: "flex",
@@ -183,7 +183,7 @@ const btnSpoke = new Button({ description: "Spoke" });
 const btnStar = new Button({ description: "Star6" });
 const btnSlice = new Button({ description: "Slice" });
 const btnPrint = new Button({ description: "Print" });
-const btnClearStore = new Button({ description: "Clear store" });
+const btnClearStore = new Button({ description: "Clear loaded" }); // v107l: drops the load() cache
 const btnClearCanvas = new Button({ description: "Clear" });
 const btnRename = new Button({ description: "Rename" });
 const btnEmptyTrash = new Button({ description: "Empty trash" });
@@ -988,7 +988,7 @@ function applyLayout() {
   if (stage.fit) requestAnimationFrame(() => stage.fit());
 }
 
-async function runOne(idx, { quiet = false } = {}) {
+async function runOne(idx) {
   const src = editorText(idx);
   const s = scripts[idx];
   if (s) {
@@ -996,7 +996,7 @@ async function runOne(idx, { quiet = false } = {}) {
     persist();
   }
   try {
-    await repl.run(src, { scriptId: s && s.id, scriptName: scriptName(idx), quiet });
+    await repl.run(src, { scriptId: s && s.id, scriptName: scriptName(idx) });
     if (s) {
       s.ok = true;
       persist();
@@ -1021,13 +1021,12 @@ async function runScript() {
       await repl.run(exampleEditor.get("value") || "", {
         scriptId: exampleScriptId(examplePath),
         scriptName: examplePath,
-        quiet: false,
       });
     } catch {
       /* logged by the REPL */
     }
   } else {
-    await runOne(active, { quiet: false });
+    await runOne(active);
   }
   publishObjects();
   publishLog();
@@ -1295,14 +1294,14 @@ btnPrint.onClick(() => {
   openNamed("print", PRINT_SCRIPT);
 });
 btnClearStore.onClick(() => {
-  repl.resetStore();
-  repl.note("store cleared");
+  repl.modules.clear();
+  repl.note("loaded scripts cleared");
   publishObjects();
   publishLog();
 });
 btnClearCanvas.onClick(() => {
   repl.uses = [];
-  repl.note("canvas cleared — store kept");
+  repl.note("canvas cleared");
   publishStrokes();
   publishLog();
   if (stage.fit) stage.fit();
@@ -1715,7 +1714,7 @@ btn3dUpload.onClick(() => {
     const file = input.files && input.files[0];
     if (!file) return;
     try {
-      await repl.api().showGcode(file);
+      await repl.ui().showGcode(file);
       repl.note("gcode preview " + file.name);
     } catch (err) {
       repl.note("err gcode " + (err && err.message ? err.message : String(err)));
@@ -2009,7 +2008,7 @@ async function scriptResult({ path, text }) {
   const id = idx >= 0 && path !== examplePath ? scripts[idx].id : exampleScriptId(path);
   repl.result = null;
   try {
-    await repl.run(text, { scriptId: id, scriptName: path, quiet: false });
+    await repl.run(text, { scriptId: id, scriptName: path });
   } catch {
     /* logged by the REPL */
   }
@@ -2037,7 +2036,7 @@ async function downloadScriptGcode() {
   const g = await scriptGcode(currentScript());
   if (!g) return;
   try {
-    repl.note("gcode " + (await repl.api().downloadGcode(g.name, g.block, g.p)));
+    repl.note("gcode " + (await repl.ui().downloadGcode(g.name, g.block, g.p)));
   } catch (err) {
     repl.note("err gcode " + (err && err.message ? err.message : String(err)));
   }
@@ -2047,7 +2046,7 @@ async function downloadScriptGcode() {
 async function simulateScript(script = null) {
   const g = await scriptGcode(script || currentScript());
   if (!g) return false;
-  const lines = [...repl.api().gcode(g.block, g.p)];
+  const lines = [...gcodeLines(g.block, g.p)];
   const mesh = await gcodeToMesh(lines.join("\n"), g.p);
   preview3d.setMesh(mesh);
   showView("3d");
@@ -2206,11 +2205,12 @@ function stopSync() {
 async function syncLines(rec) {
   const sr = new DrawingRepl();
   sr.consumeResult = false;
+  sr.source = repl.source; // v107l: the job's load() of user / device scripts, as in the Editor
   await sr.run(rec.script, { scriptName: rec.name });
   const r = sr.result;
   if (!isPrintable(r)) throw new Error("the saved script is not printable");
   const p = printerDefaults({ ...(rec.printer || {}), ...(r.printer || {}) }); // as the board: job.printer, then the script's
-  return { lines: [...sr.api().gcode(await r.print3D(p), p)], p };
+  return { lines: [...gcodeLines(await r.print3D(p), p)], p };
 }
 async function startSync(rec) {
   stopSync();
@@ -2459,23 +2459,6 @@ async function waitRestart(bootId) {
 
 const mount = document.getElementById("app");
 
-// load("name/x") with no app script "name": run the device's copy (as a job on the board would)
-async function importFromDevice(key) {
-  if (!deviceBase || !deviceList) return false;
-  let best = null;
-  for (const e of deviceList) if ((key === e.name || key.startsWith(e.name + "/")) && (!best || e.name.length > best.length)) best = e.name;
-  if (!best) return false;
-  try {
-    const text = await device.read(best);
-    await repl.run(String(text), { scriptId: "device:" + best, scriptName: best, quiet: true });
-    repl.note("ran device script " + best + " for " + key);
-    return true;
-  } catch (err) {
-    repl.note("err device script " + best + ": " + (err.message || String(err)));
-    return false;
-  }
-}
-
 async function boot() {
   loadPrintable(); // v105
   repl.onResult = (name, result) => notePrintable(name, result);
@@ -2496,24 +2479,14 @@ async function boot() {
       return openForm(title, fields);
     },
   };
-  repl._import = async (key) => {
-    let idx = scripts.findIndex((s, i) => scriptName(i) === key);
-    if (idx < 0) idx = scripts.findIndex((s, i) => key.startsWith(scriptName(i) + "/"));
-    if (idx < 0) {
-      const owned = [...repl.owners.entries()].find(([k]) => k === key || k.endsWith("/" + key));
-      if (owned) idx = scripts.findIndex((s) => s.id === owned[1]);
-    }
-    if (idx < 0) return importFromDevice(key);
-    const ok = await runOne(idx, { quiet: true });
-    publishObjects();
-    publishLog();
-    return ok;
-  };
-  repl._stale = (key) => {
-    const id = repl.owners.get(key);
-    if (!id) return false;
-    const s = scripts.find((row) => row.id === id);
-    return !!(s && !s.ok);
+  // v107l: load(path) of a path that is not a site library or an Example: the user's script of that name (the
+  // Editor's live text), else the device's copy (Device/<name>, or a bare name as a board job would see it)
+  repl.source = async (key) => {
+    const idx = scripts.findIndex((s, i) => scriptName(i) === key);
+    if (idx >= 0) return editorText(idx);
+    if (isDevicePath(key)) return String(await device.read(key.slice(DEVICE_DIR.length + 1)));
+    if (deviceBase && deviceList && deviceList.some((e) => e.name === key)) return String(await device.read(key));
+    return undefined;
   };
   const migration = session.exampleMigration;
   if (migration && (migration.dropped.length || migration.moved.length)) {

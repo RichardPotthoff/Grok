@@ -1745,49 +1745,6 @@ export class Slice extends Block {
   }
 }
 
-/** Look up a named definition at eval time. Forwards the walk context. */
-export class Ref extends Block {
-  /**
-   * @param {string} refName
-   * @param {(name: string) => Block | undefined} resolve
-   */
-  constructor(refName, resolve, fields = {}) {
-    super("ref", fields);
-    this.refName = String(refName);
-    this.resolve = resolve;
-    this.name = this.name || this.refName;
-  }
-
-  target() {
-    const b = this.resolve(this.refName);
-    if (!b) throw new Error(`unknown block: ${this.refName}`);
-    if (!isBlock(b)) {
-      throw new Error(`ref expects a block (${this.refName} is ${typeof b}); use load() for a class or function`);
-    }
-    return b;
-  }
-
-  computeInterface(ctx) {
-    return this.target().interface(ctx);
-  }
-
-  computeLength(ctx) {
-    return this.target().length(ctx);
-  }
-
-  computeArea(ctx) {
-    return this.target().area(ctx);
-  }
-
-  computeArcCount(ctx) {
-    return this.target().arcCount(ctx);
-  }
-
-  *arcs(ctx = {}) {
-    yield* this.target().arcs(ctx);
-  }
-}
-
 /**
  * @param {Block | number[] | Block[]} x
  * @returns {Block}

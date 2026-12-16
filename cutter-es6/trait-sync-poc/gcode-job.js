@@ -6,13 +6,13 @@ import { gcodeLines } from "../es6/gcode.js";
 
 class CaptureRepl extends DrawingRepl {
   constructor() { super(); this.cap = { show: [], show3D: [] }; }
-  api() {
-    const api = super.api();
+  ui() {   // v107l: the drawing functions are the ui object passed to render2D(ui) / render3D(ui, p)
+    const ui = super.ui();
     const cap = this.cap;
-    const show = api.show, show3D = api.show3D;
-    api.show = (b, opts) => { const r = show(b, opts); cap.show.push(r && r.root ? r.root : b); return r; };
-    api.show3D = (b, printer) => { cap.show3D.push({ block: b, printer }); return show3D(b, printer); };
-    return api;
+    const show = ui.show, show3D = ui.show3D;
+    ui.show = (b, opts) => { const r = show(b, opts); cap.show.push(r && r.root ? r.root : b); return r; };
+    ui.show3D = (b, printer) => { cap.show3D.push({ block: b, printer }); return show3D(b, printer); };
+    return ui;
   }
 }
 
@@ -57,7 +57,7 @@ export async function generate(src, name = "") {
   const out = { ok: false, name, via: "", count: 0, bytes: 0, sha: "", text: "", ms: 0, error: "" };
   try {
     const repl = new CaptureRepl();
-    await repl.run(src, { scriptId: "poc", scriptName: name, quiet: false });
+    await repl.run(src, { scriptId: "poc", scriptName: name });
     let block, printer, via;
     const c3 = repl.cap.show3D;
     if (c3.length) { ({ block, printer } = c3[c3.length - 1]); via = "show3D"; }

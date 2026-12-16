@@ -1,35 +1,15 @@
 /**
  * Constrained JS REPL over lazy blocks.
  *
- * The script is the document. `define` publishes a named block.
- * `show` places a use on the page (pose + paint + root).
- * Flatten happens at show / paint, not inside seq / repeat.
+ * The script is the document. v107l: a script's globals are only load and print; its return value is its
+ * default export, which load(path) returns (like an ES6 import). The library functions come from load of site
+ * paths ("blocks", "spoke", "gcode", "geom", "brickwork"); the app's drawing functions are the ui object passed to
+ * render2D(ui) / render3D(ui, p) (and the body's third parameter). Flatten happens at show / paint only.
  */
 
-import {
-  Ah,
-  Arc,
-  Block,
-  Helix,
-  Mirror,
-  Orbit,
-  Ref,
-  Repeat,
-  Reverse,
-  Scale,
-  Seq,
-  Slice,
-  Offset,
-  Paint,
-  asBlock,
-  isBlock,
-} from "./blocks.js";
-import { asPose, ataArcs, biarc, line } from "./connector.js";
-import { ata } from "./ata.js"; // v98: oo is a true straight side (see ata.js)
-import { SpokeMesh } from "./spoke-mesh.js";
-import { arrange as arrangeParts, place as placePart, plateCenter as plateCenterOf, stack as stackParts, placeat as placeatBlock, centroid as centroidOf, scaleToArea as scaleToAreaOf, centerOn as centerOnOf } from "./place.js";
+import { Block, asBlock, isBlock } from "./blocks.js";
 import { siteGet, siteHas, siteList } from "./site.js";
-import { downloadLines, gcodeLines, gcodeStats, printerDefaults, tubeMesh, gcodeToMesh } from "./gcode.js";
+import { downloadLines, gcodeLines, printerDefaults, tubeMesh, gcodeToMesh } from "./gcode.js";
 
 export const STORAGE_KEY = "arc-drawing-repl-v2";
 
@@ -43,6 +23,10 @@ export function isPrintable(r) {
 }
 
 export const DEFAULT_SCRIPT = `// Spoke × 4  (same moves as the Forth pan example)
+// v107l: a script's globals are only load and print. Library functions come from load("blocks") etc.;
+// the app's drawing functions arrive as ui in render2D(ui) / render3D(ui, p). The returned object is
+// what another script gets from load("Examples/spoke").
+const { seq, seg, ah, repeat } = await load("blocks");
 const spoke = seq(
   seg(1, 0),
   ah(1, -2),
@@ -50,95 +34,107 @@ const spoke = seq(
   seg(1, 0),
   seg(0, Math.PI / 2),
 );
-store("spoke", spoke);
-show(repeat(spoke, 4));
+return {
+  spoke,
+  render2D: (ui) => ui.show(repeat(spoke, 4)),
+};
 `;
 
 export const STAR6_SCRIPT = `// 1/12 of the outline, then reverse + repeat 6
+const { seq, seg, reverse, repeat } = await load("blocks");
 const star6_ray = seq(
   seg(3, -Math.PI / 6),
   seg(15, 0),
   seg(4, Math.PI / 3),
 );
-store("star6_ray", star6_ray);
 const star6 = repeat(seq(star6_ray, reverse(star6_ray)), 6);
-store("star6", star6);
-show(star6);
+return {
+  star6_ray,
+  star6,
+  render2D: (ui) => ui.show(star6),
+};
 `;
 
-export const PRINT_SCRIPT = `// Print a stored path. Change the key to the object you want.
-const part = await load("MeshCam/camMesh");
-if (!part) {
-  print("load failed — run MeshCam once, then load the full key");
+export const PRINT_SCRIPT = `// Print another script's part: load its result, ask for the printer settings, download the G-code.
+// Change the path to the script you want (any printable script: its result has print3D(p)).
+// This one works at the top level, so it uses ui, the body's third parameter (app only).
+const { printer, gcodeStats } = await load("gcode");
+const lib = await load("Examples/hotendPrimer");
+const p = printer({
+  temp: 200,
+  bed: 60,
+  fan: 255,
+  nominalWidth: 0.75, // speed = min(maxSpeed, nominalSpeed * nominalWidth / width)
+  nominalSpeed: 20,   // mm/s at the nominal width
+  maxSpeed: 30,       // mm/s
+  layer: 0.2,
+  width: 0.45,
+  pitch: 0,
+  seg: 1,
+  ...(lib.printer || {}),
+});
+const asked = await ui.form("Print", [
+  { key: "temp", label: "Hotend C", value: p.temp },
+  { key: "bed", label: "Bed C", value: p.bed },
+  { key: "fan", label: "Fan 0-255", value: p.fan },
+  { key: "nominalSpeed", label: "Speed at nominal width mm/s", value: p.nominalSpeed },
+  { key: "maxSpeed", label: "Max speed mm/s", value: p.maxSpeed },
+  { key: "nominalWidth", label: "Nominal width mm", value: p.nominalWidth },
+  { key: "pitch", label: "Z per mm", value: p.pitch },
+  { key: "width", label: "Bead width", value: p.width },
+]);
+if (!asked) {
+  print("cancelled");
 } else {
-  const p = printer({
-    temp: 200,
-    bed: 60,
-    fan: 255,
-    nominalWidth: 0.75, // speed = min(maxSpeed, nominalSpeed * nominalWidth / width)
-    nominalSpeed: 20,   // mm/s at the nominal width
-    maxSpeed: 30,       // mm/s
-    layer: 0.2,
-    width: 0.45,
-    pitch: 0,
-    seg: 1,
-  });
-  const asked = await form("Print", [
-    { key: "temp", label: "Hotend C", value: p.temp },
-    { key: "bed", label: "Bed C", value: p.bed },
-    { key: "fan", label: "Fan 0-255", value: p.fan },
-    { key: "nominalSpeed", label: "Speed at nominal width mm/s", value: p.nominalSpeed },
-    { key: "maxSpeed", label: "Max speed mm/s", value: p.maxSpeed },
-    { key: "nominalWidth", label: "Nominal width mm", value: p.nominalWidth },
-    { key: "pitch", label: "Z per mm", value: p.pitch },
-    { key: "width", label: "Bead width", value: p.width },
-  ]);
-  if (!asked) {
-    print("cancelled");
-  } else {
-    Object.assign(p, asked);
-    const stats = gcodeStats(part, p);
-    print("length", stats.length.toFixed(1), "filament", stats.filament.toFixed(1), "min", stats.minutes.toFixed(1));
-    show3D(part, p);
-    const how = await downloadGcode("part.gcode", part, p);
-    print("gcode", how);
-  }
+  Object.assign(p, asked);
+  const part = await lib.print3D(p);
+  const stats = gcodeStats(part, p);
+  print("length", stats.length.toFixed(1), "filament", stats.filament.toFixed(1), "min", stats.minutes.toFixed(1));
+  ui.show3D(part, p);
+  const how = await ui.downloadGcode("part.gcode", part, p);
+  print("gcode", how);
 }
 `;
 
-export const GEOM_SCRIPT = `// Built-ins live under site/ and are loaded directly.
-// User scripts with the same path shadow them.
+export const GEOM_SCRIPT = `// Built-in libraries are site paths: load("geom") returns the whole set,
+// load("geom/ataSigned") one function. Site paths cannot be shadowed by a script.
 const { ataSigned, ataBest, intersectCC } = await load("geom");
-print("which", which("geom/ataSigned"), which("geom"));
-print("help", help("geom/ataSigned"));
-print("site", help());
+print("same function", (await load("geom/ataSigned")) === ataSigned);
+print("help", ui.help("geom/ataSigned"));
+print("libraries", ui.help("blocks"));
 `;
 
 export const SLICE_SCRIPT = `// Rounded square, a slice of it, and a parallel offset.
+const { seq, seg, repeat, slice, offset, circle, nearest } = await load("blocks");
 const side = seq(seg(20, 0), seg(Math.PI / 2, Math.PI / 2));
 const roundSq = repeat(side, 4);
-store("roundSq", roundSq);
 print("roundSq", roundSq);
 
-show(roundSq, { name: "roundSq", stroke: "ink" });
-
 const part = slice(roundSq, 10, 40);
-store("slice", part);
 print("slice", part);
-show(part, { at: [36, 0], name: "slice", stroke: "accent" });
 
 const rim = offset(roundSq, 3);
-store("offset", rim);
 print("offset", rim);
-show(rim, { at: [0, -36], name: "offset", stroke: "danger" });
 
 const c = circle(roundSq);
 print("bound", c.cx, c.cy, c.r);
-show(c.path, { at: c.at, name: "bound", stroke: "muted" });
 print("nearest", nearest(roundSq, 8, 6));
+
+return {
+  roundSq,
+  slice: part,
+  offset: rim,
+  render2D(ui) {
+    ui.show(roundSq, { name: "roundSq", stroke: "ink" });
+    ui.show(part, { at: [36, 0], name: "slice", stroke: "accent" });
+    ui.show(rim, { at: [0, -36], name: "offset", stroke: "danger" });
+    ui.show(c.path, { at: c.at, name: "bound", stroke: "muted" });
+  },
+};
 `;
 
 export const HELIX_DUCK_SCRIPT = `// Duck outline as a helix. Bottom ramps up, top tapers at H.
+const { seq, seg, biarc, helix, deg } = await load("blocks");
 const duckData = [
   [94 / 6, 94 * deg], [5, -90 * deg], [5, 20 * deg], [3, 170 * deg],
   [2, -20 * deg], [3, -90 * deg], [15, 220 * deg], [5.4, -135 * deg],
@@ -147,11 +143,17 @@ const duckData = [
 const duck = seq(...duckData.map((s) => seg(...s)));
 duck.items.push(biarc(duck.interface(), [0, 0, 0]));
 const duck3D = helix(duck, { hl: 0.2, H: 10, ew_bottom: 1.0, ew_top: 0.5 });
-show(duck);
-show3D(duck3D);
+return {
+  duck,
+  block: duck3D,
+  render2D: (ui) => ui.show(duck),
+  render3D: (ui) => ui.show3D(duck3D),
+};
 `;
 
 export const SPOKE_CAM_SCRIPT = `// Cam outlines woven into a spoke mesh.
+const { seq, ata, offset, reverse, deg, Block } = await load("blocks");
+const { spokeMesh } = await load("spoke");
 const oo = Infinity;
 class Cam extends Block {
   constructor(r1, r2, r3, r4, e, rh, d = 0, wo = 0.5, wh = 0.1) {
@@ -184,12 +186,19 @@ const mesh = spokeMesh({
   wo: cam.wo,
   wi: cam.wi,
 });
-show3D(mesh);
+return {
+  Cam,
+  cam,
+  mesh,
+  block: mesh,
+  render3D: (ui) => ui.show3D(mesh),
+};
 `;
 
 export const SPINE_BRICKWORK_SCRIPT = `// Cookie-cutter spine: cross-section outline and its brickwork.
 // Frame: x = offset from the cutter outline, y = z. Solid lies to the left of
 // the walking direction: outer outline CCW, void CW (mirror), beam CCW.
+const { seq, seg, turn, ata, reverse, mirror, repeat, placeat, deg } = await load("blocks");
 const { brickGenerator, brickPreview } = await load("brickwork");
 const oo = Infinity;
 const hs = 5.0;   // spine height
@@ -222,21 +231,22 @@ const spine = seq(
   placeat([0, w, 180 * deg], spineVoid),
   placeat([0, w, 0], spineBeam),
 );
-store("spine", spine);
 
 // bricks: [x_center (offset), z_top (nozzle), width, layer, span, brick]
 const opts = { hl, wmin: 0.5, wmax: 1.0, z0: 0, z1: hs };
 
-// v98 script interface: nothing above walks the bricks; the app calls render2D() for the preview
+// nothing above walks the bricks; the app calls render2D(ui) for the preview
 return {
-  render2D() {
+  spine,
+  opts,
+  render2D(ui) {
     let count = 0;
     for (const [x, z, bw, layer, span, i] of brickGenerator(spine, opts)) {
       if (layer < 6) print(layer, span, i, x.toFixed(3), z.toFixed(2), bw.toFixed(3));
       count++;
     }
     print("bricks", count);
-    show(brickPreview(spine, opts), { width: 0.05 });
+    ui.show(brickPreview(spine, opts), { width: 0.05 });
   },
 };
 `;
@@ -247,9 +257,10 @@ export const SPINE_PRINT_SCRIPT = `// Duck cookie cutter: the spine, then the bl
 // last bead the nozzle follows the outline at z = hs to its start, where the blade
 // (a helix on the outline) begins: cookieCutter = stack(spine, blade).
 // The script only DEFINES the job; the app / the board call print3D(p) etc.
-// Reuse: load this script's result in your own script (DuckCutter({area}) is a printable
-// block whose start pose is the cookie centroid: placeat([x, y, θ], cutter)).
-const { cookieCutter, spineCross, brickPreview, printInfo } = await load("brickwork");
+// Reuse: const { DuckCutter } = await load("Examples/duckCookieCutter") in your own script
+// (DuckCutter({area}) is a printable block whose start pose is the cookie centroid: placeat([x, y, θ], cutter)).
+const { seq, seg, biarc, scale, placeat, deg } = await load("blocks");
+const { cookieCutter, brickPreview, printInfo } = await load("brickwork");
 
 // the cutter outline: duck (closed, CCW)
 const duckData = [
@@ -265,7 +276,6 @@ const duck = scale(closed, Math.sqrt(2000 / Math.abs(closed.area()))); // 2000 m
 // H = blade height, hl = layer height; see help("brickwork/cookieCutter")
 const DuckCutter = (o = {}) => cookieCutter(duck, { area: 2000, ...o });
 const cutter = DuckCutter({ area: 2000, hs: 5, H: 10, hl: 0.2 });
-store("cutter", cutter);
 
 // plate placement: the cookie centroid at the centre of the 200 mm plate
 const job = placeat([100, 100, 0], cutter);
@@ -277,10 +287,10 @@ return {
   block: cutter,
   printer: { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 },
   print3D: (p) => job,
-  render3D: (p) => show3D(job, p),
-  render2D: () => {
-    show(cutter.outline, { name: "duck", stroke: "ink" });
-    show(brickPreview(cutter.cross, cutter.opts), { width: 0.05 });
+  render3D: (ui, p) => ui.show3D(job, p),
+  render2D: (ui) => {
+    ui.show(cutter.outline, { name: "duck", stroke: "ink" });
+    ui.show(brickPreview(cutter.cross, cutter.opts), { width: 0.05 });
   },
   info: (p) => printInfo(job, p),
 };
@@ -289,6 +299,8 @@ return {
 export const HOTEND_PRIMER_SCRIPT = `// Hotend primer: a flat spiral, n turns inward, one bead of width w (Richard's script).
 // v106: this.start puts the part's origin at the spiral centre, so
 // placeat([x, y, 0], new HotendPrimer()) centres it on (x, y), e.g. inside a cookie cutter.
+// Reuse: const { HotendPrimer } = await load("Examples/hotendPrimer")
+const { Block, placeat } = await load("blocks");
 class HotendPrimer extends Block {
   constructor(r = 10, w = 1, n = 5, hl = 0.2) {
     super("primer");
@@ -321,13 +333,14 @@ return {
   HotendPrimer,
   block: hp,
   print3D: (p) => job,
-  render2D: () => show(hp),
-  render3D: (p) => show3D(job, p),
+  render2D: (ui) => ui.show(hp),
+  render3D: (ui, p) => ui.show3D(job, p),
 };
 `;
 
 export const STAR_CUTTER_SCRIPT = `// Parametric star cookie cutter: one 3-segment ata ray (valley arc, straight, tip arc),
 // mirrored (reverse) and repeated n times. All parameters adjustable; area scales it.
+const { seq, ata, reverse, repeat, placeat, deg } = await load("blocks");
 const { cookieCutter, brickPreview, printInfo } = await load("brickwork");
 const oo = Infinity;
 
@@ -342,7 +355,6 @@ function starOutline({ n = 5, R = 30, r = 14, rTip = 2, rValley = 4 } = {}) {
 // area: cookie area in mm² (2500 mm² = 25 cm²); null keeps R / r as given
 const StarCutter = (o = {}) => cookieCutter(starOutline(o), { area: 2500, ...o });
 const cutter = StarCutter({ n: 5, R: 30, r: 14, rTip: 2, rValley: 4, area: 2500 });
-store("star", cutter);
 
 const job = placeat([100, 100, 0], cutter); // centroid at the plate centre
 
@@ -353,41 +365,22 @@ return {
   block: cutter,
   printer: { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 },
   print3D: (p) => job,
-  render3D: (p) => show3D(job, p),
-  render2D: () => {
-    show(cutter.outline, { name: "star", stroke: "ink" });
-    show(brickPreview(cutter.cross, cutter.opts), { width: 0.05 });
+  render3D: (ui, p) => ui.show3D(job, p),
+  render2D: (ui) => {
+    ui.show(cutter.outline, { name: "star", stroke: "ink" });
+    ui.show(brickPreview(cutter.cross, cutter.opts), { width: 0.05 });
   },
   info: (p) => printInfo(job, p),
 };
 `;
 
 export const BUILD_PLATE_SCRIPT = `// Build plate (200 x 200 mm): a hotend primer spiral inside a duck cutter, and a star
-// cutter beside it, laid out with seq + placeat. Each part's start pose is its origin
-// (spiral centre, cookie centroid), so placeat([x, y, θ], part) puts that origin at (x, y).
-// The parts are copies of Examples/hotendPrimer, duckCookieCutter and starCutter, so
-// this one script also runs on the board (Send job).
+// cutter beside it, each placed with seq + placeat. The whole plate is one printable job;
+// this one script also runs on the board (Send job): the board has the Examples too.
+const { seq, seg, ata, biarc, reverse, repeat, placeat, deg } = await load("blocks");
 const { cookieCutter, printInfo } = await load("brickwork");
+const { HotendPrimer } = await load("Examples/hotendPrimer");
 const oo = Infinity;
-
-class HotendPrimer extends Block {
-  constructor(r = 10, w = 1, n = 5, hl = 0.2) {
-    super("primer");
-    Object.assign(this, { r, w, n, hl });
-    this.start = [0, -r, 0, null]; // origin = spiral centre
-  }
-  *arcs(ctx = {}, result) {
-    if (result === undefined) result = [0.0, 0.0, undefined];
-    result[2] = { width: this.w, z: this.hl };
-    let l = this.r * Math.PI;
-    result[1] = Math.PI;
-    for (let i = 0; i < 2 * this.n; i++) {
-      result[0] = l;
-      l -= 0.5 * this.w * Math.PI;
-      yield result;
-    }
-  }
-}
 
 const duckData = [
   [94 / 6, 94 * deg], [5, -90 * deg], [5, 20 * deg], [3, 170 * deg],
@@ -416,18 +409,17 @@ const plate = seq(
   placeat([52, 100, 0], duckWithPrimer),       // duck x ≈ 8…100 mm
   placeat([150, 100, 90 * deg, 0.2], star),   // star x ≈ 106…186 mm (6 mm gap)
 );
-store("plate", plate);
 
 return {
   name: "plate",
-  HotendPrimer,
+  HotendPrimer,      // re-exported: load("Examples/buildPlate") also gives the class
   duckWithPrimer,
   plate,
   block: plate,
   printer: { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 },
   print3D: (p) => plate,
-  render3D: (p) => show3D(plate, p),
-  render2D: () => show(plate, { name: "plate", stroke: "ink" }),
+  render3D: (ui, p) => ui.show3D(plate, p),
+  render2D: (ui) => ui.show(plate, { name: "plate", stroke: "ink" }),
   info: (p) => printInfo(plate, p),
 };
 `;
@@ -451,89 +443,112 @@ export const EXAMPLES = {
 };
 
 export const API_HELP = [
-  "Block                base class for custom generators",
-  "  width*hl*length is the extruded volume. width 0 is a move",
-  "turn(dθ)             hinge, s = 0",
-  "ah(w, l)             arrowhead (Python AH)",
-  "seq(a, b, …) / cat   relative concatenate",
-  "repeat(b, n) / loop  replay moves n times",
-  "scale(b, k)          scale lengths",
-  "offset(b, d)         parallel curve, d to the right",
-  "helix(outline, {hl, H, ew_bottom, ew_top})  helical extrusion, mid+gradient extras",
-  "spokeMesh({ostart, oline, istart, iline, H, hl, n, m, rfo, rfi, sa, pitchO, pitchI, wo, wi})",
-  "placeat([x, y, θ, z?], block)  pen-up travel from where the head is NOW (tracked while the seq is walked, so",
+  "v107l script model: a script's only globals are load and print. Its return value is its default export.",
+  "load(path)           like an ES6 import: a site library, an Examples/... script, or one of your (or the device's) scripts;",
+  "                     returns that script's whole return object. Run once and cached; re-run only when its source",
+  "                     (or a script it loaded) changed. Examples never change. A load cycle throws.",
+  "print(...)           log pane (on the board: the console)",
+  "ui                   the app's drawing functions: render2D(ui), render3D(ui, p); also the body's 3rd parameter",
+  "                     (undefined on the board, which never calls render2D / render3D)",
+  "script result        return {print3D(p) → block, render3D(ui, p), render2D(ui), info(p) → {volume, minutes}, printer, block?, classes / factories}",
+  "                     the board calls only print3D(p)",
+  "",
+  "load('blocks')       path building blocks:",
+  "  Block              base class for custom generators",
+  "    width*hl*length is the extruded volume. width 0 is a move",
+  "  seg(s, dθ, extra?) arc; turn(dθ) hinge, s = 0; ah(w, l) arrowhead (Python AH)",
+  "  seq(a, b, …) / cat relative concatenate",
+  "  repeat(b, n) / loop  replay moves n times",
+  "  scale(b, k)        scale lengths",
+  "  offset(b, d)       parallel curve, d to the right",
+  "  slice(b, from, to) part of a path by length",
+  "  helix(outline, {hl, H, ew_bottom, ew_top})  helical extrusion, mid+gradient extras",
+  "  reverse(b)         leaf arcs last-to-first, same turns",
+  "  mirror(b, axisDeg?)  flip handedness across start axis",
+  "  orbit(b, n, deg)   n rotated copies, joined",
+  "  paint(b, {stroke, width, fill})  restyle; width 0 is a move",
+  "  circle(b)          bounding circle {cx, cy, r, path, at}",
+  "  nearest(b, x, y)   nearest point on the path",
+  "  line(from, to, extra?)     turn-line-turn",
+  "  biarc(from, to, p=1, extra?)  G1 biarc",
+  "  ata(from, to, r0=0, r1=0, rt?, extra?)  arc-tangent-arc; ataArcs(from, to, r0, r1, rt, buf)",
+  "    r0/r1 undefined or ±Infinity: that side is a true straight line, rt is the fillet",
+  "    from/to = [x, y, θ] or interface(); extra = {stroke, width, fill, dash}; analytic: load('geom')",
+  "  placeat([x, y, θ, z?], block)  pen-up travel from where the head is NOW (tracked while the seq is walked, so",
   "                     early-ending blocks are fine) to that pose in the enclosing seq's frame, aiming at",
-  "                     pose ∘ block.start, then print block; z = absolute travel height (omit: keep z) (v107)",
-  "block.start = [x, y, θ, z?]  where the part's path starts relative to its origin (default 0)",
-  "place(block, pose)   = placeat(pose, block)",
-  "centroid(b)          {area, cx, cy, length} of a closed path (mm², mm)",
-  "scaleToArea(b, mm2)  uniform scale to |area| = mm2 (2000 mm² = 20 cm²)",
-  "centerOn(part, outline)  part.start = −centroid: placeat puts the centroid on the target",
-  "load('brickwork')           {brickGenerator, brickPreview, brickRects, spansAt, walkArrange, cutsY, MinHeap, extrusionOrder, spine, blade, printInfo}",
-  "  brickGenerator(outline, {hl, wmin, wmax, z0, z1}) yields [x, z_top, width, layer, span, brick]",
-  "  brickPreview(outline, opts)  outline + brick rectangles, for show()",
-  "  spine(outline, cross, {hl, wmin, wmax, z0, z1=hs, rampLen=10, overlap=10, wipe=5, transition=5, seam0, speed})",
-  "    printable spine part: one closed bead per brick (hl 0→full over rampLen, full lap, complementary",
-  "    ramp over the overlap, zero-flow wipe), seam + overlap+wipe+transition per bead; ends at the outline start, z = hs",
-  "  blade(outline, {H=10, ew_bottom=1.0, ew_top=0.5, hl})  helix part on the outline (offset 0), its own widths",
-  "  spineWithBlade(outline, cross, {…spine opts, blade:{H, ew_bottom, ew_top}})  = stack(spine, blade), .spine .helix",
-  "  printInfo(block, printer) {volume mm³, minutes} without walking the rows",
-  "  cookieCutter(outline, {area=2000 mm², hs, H, hl, …}) spine + blade, start = centroid (v106); spineCross({hs, wst, w})",
-  "stack(a, b, …)       parts in one frame, one after the other; a pen-up move between them (none if poses match)",
-  "script result        return {print3D(p) → block, render3D(p), render2D(), info(p) → {volume, minutes}, printer, block?, classes / factories}",
-  "                     the board calls only print3D(); old scripts (stream / downloadGcode / show3D) still work",
-  "printer({nominalWidth=0.75, nominalSpeed=20, maxSpeed=30, speed, travel, tol, seg, flow, …})",
+  "                     pose ∘ block.start, then print block; z = absolute travel height (omit: keep z)",
+  "  block.start = [x, y, θ, z?]  where the part's path starts relative to its origin (default 0)",
+  "  place(block, pose) = placeat(pose, block); arrange([place, …]) old form of seq(placeat, …)",
+  "  stack(a, b, …)     parts in one frame, one after the other; a pen-up move between them (none if poses match)",
+  "  centroid(b)        {area, cx, cy, length} of a closed path (mm², mm)",
+  "  scaleToArea(b, mm2)  uniform scale to |area| = mm2 (2000 mm² = 20 cm²)",
+  "  centerOn(part, outline)  part.start = −centroid: placeat puts the centroid on the target",
+  "  plateCenter(block, plate?)  pose that centers the bound on the plate",
+  "  deg = π/180, asPose(p), asBlock(x)",
+  "load('spoke')        spokeMesh({ostart, oline, istart, iline, H, hl, n, m, rfo, rfi, sa, pitchO, pitchI, wo, wi}), SpokeMesh",
+  "load('gcode')        printer({nominalWidth=0.75, nominalSpeed=20, maxSpeed=30, speed, travel, tol, seg, flow, …}),",
+  "                     gcode(block, p) → lines, gcodeStats(block, p) → {length, filament, minutes}",
   "  bead speed v = min(maxSpeed, nominalSpeed*nominalWidth/width) mm/s; nominalSpeed 0 uses speed (mm/min)",
   "  arc extra {z, hl, dhl, width, dw, speed}: E = ∫ width*hl ds, speed in mm/min overrides the rule",
-  "arrange([place, …])  old form of seq(placeat, placeat, …)",
-  "plateCenter(block, plate?)   pose that centers the bound on the plate",
-  "circle(b)            bounding circle {cx, cy, r, path, at}",
-  "nearest(b, x, y)     nearest point on the path",
-  "reverse(b)           leaf arcs last-to-first, same turns",
-  "mirror(b, axisDeg?)  flip handedness across start axis",
-  "orbit(b, n, deg)     n rotated copies, joined",
-  "ref(name)            stored block only — load() for a class or function",
-  "store(name, value)   register anything; relative name → script/name",
-  "load(path)           user store first, then site/ (built-in)",
-  "which(path)          'user' | 'site' | undefined",
-  "help(path?)          help for a site/user value, or this list",
-  "script               this script's path",
-  "define(name, b)      same as store",
-  "forget(name)         drop one stored name",
-  "paint(b, {stroke, width, fill})  restyle; width 0 is a move",
-  "show(b, {at, heading, stroke, width, fill, name})  page. call again to add",
-  "show3D(b, printer?)  3D tube of the same path",
-  "showGcode(source, printer?)  3D preview from G-code stream/File/text (width from E)",
-  "size(w, h)          Fit window in world units. omit to fit the path",
-  "line(from, to, extra?)     turn-line-turn",
-  "biarc(from, to, p=1, extra?)  G1 biarc",
-  "ata(from, to, r0=0, r1=0, rt?, extra?)  arc-tangent-arc",
-  "  analytic: await load('geom') or load('geom/ataSigned')  (site/, user shadows)",
-  "  r0/r1 undefined or ±Infinity: that side is a true straight line, rt is the fillet (v98: solved directly)",
-  "  from/to = [x, y, θ] or interface(); extra = {stroke, width, fill, dash}",
-  "clear()              clear the 2D page. store stays",
-  "resetStore()         drop all stored names",
-  "list()               stored names",
-  "print(...)           log pane",
+  "load('geom')         {ataSigned, ataBest, intersectCC, intersectCL, intersectLL, intersect}; also load('geom/ataSigned')",
+  "load('brickwork')    {cookieCutter, spineCross, printInfo, brickGenerator, brickPreview, brickRects, spansAt, walkArrange,",
+  "                     cutsY, MinHeap, extrusionOrder, spine, blade, spineWithBlade, SpineBrickwork, …}",
+  "  cookieCutter(outline, {area=2000 mm², hs, H, hl, …}) spine + blade, start = centroid; spineCross({hs, wst, w})",
+  "  brickGenerator(outline, {hl, wmin, wmax, z0, z1}) yields [x, z_top, width, layer, span, brick]",
+  "  brickPreview(outline, opts)  outline + brick rectangles, for ui.show()",
+  "  printInfo(block, printer) {volume mm³, minutes} without walking the rows",
+  "load('Examples/hotendPrimer')  another script's result, e.g. const { HotendPrimer } = await load('Examples/buildPlate')",
+  "",
+  "ui.show(b, {at, heading, stroke, width, fill, name})  2D page; call again to add",
+  "ui.show3D(b, printer?)  3D tube of the same path",
+  "ui.showGcode(source, printer?)  3D preview from G-code stream/File/text (width from E)",
+  "ui.size(w, h)        Fit window in world units. omit to fit the path",
+  "ui.clear()           clear the 2D page",
+  "ui.shown()           blocks on the page",
+  "ui.help(path?)       help for a site path, or this list",
+  "ui.form(title, fields)  ask for values (dialog); ui.downloadGcode(name, block, p); ui.tube(block, p)",
 ].join("\n");
 
+/** 32-bit FNV-1a over a string's UTF-16 code units: the source fingerprint of a cached load() result (v107l) */
+export function textHash(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+const normPath = (p) => String(p || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+/**
+ * v107l script model: a script is an async function body with two globals, load and print (plus ui, the app's
+ * drawing functions, as a third parameter; undefined on the board). Its return value is its default export:
+ * load(path) returns it, like an ES6 import.
+ *
+ * load(path) resolves, in this order: a site library (site.js: blocks, spoke, gcode, geom, brickwork), an
+ * Examples/... script (EXAMPLES, read-only), then this.source(path) (the app: the user's scripts and the device
+ * copies; the board: its flash script store). A loaded script runs once; its result is cached with the hash of
+ * its source and the paths it loaded. A later load() re-runs it only when its source or one of those
+ * dependencies (recursively) changed. Examples never go stale. A cycle throws "load cycle: a → b → a".
+ */
 export class DrawingRepl {
   constructor() {
-    this.dict = new Map();
-    this.owners = new Map();
     this.uses = [];
     this.log = [];
-    this._scriptId = "";
-    this._scriptName = "";
-    this._quiet = false;
+    /** path → {value, hash, deps: [path], fixed}: cached load() results (fixed: Examples, never re-checked) */
+    this.modules = new Map();
+    /** async (path) → source text | undefined, for paths that are not site libraries or Examples */
+    this.source = null;
+    this.hasUi = true;   // the board sets false: script bodies get ui = undefined, render hooks are never called
     this._replaceOnShow = false;
     this.viewSize = null;
+    this.result = null;
   }
 
   reset() {
-    this.dict = new Map();
-    this.owners = new Map();
     this.uses = [];
+    this.modules = new Map();
   }
 
   note(msg) {
@@ -543,131 +558,115 @@ export class DrawingRepl {
     return line;
   }
 
-  /**
-   * Register any value. A relative name is stored under the script path.
-   * A name that already contains / is used as given.
-   */
-  qualify(name, scriptName = this._scriptName) {
-    const n = String(name || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-    if (!n) throw new Error("store: empty name");
-    if (n.includes("/")) return n;
-    const script = String(scriptName || "").replace(/\\/g, "/").replace(/\/+$/g, "");
-    return script ? script + "/" + n : n;
+  /** the script global print(...) (the board also sends it to the console) */
+  print(...args) {
+    return this.note(args.map(describe).join(" "));
   }
 
-  store(name, value) {
-    const key = this.qualify(name);
-    if (isBlock(value)) value.name = key;
-    this.dict.set(key, value);
-    if (this._scriptId) this.owners.set(key, this._scriptId);
-    return value;
-  }
-
-  define(name, value) {
-    return this.store(name, value);
+  /** source text of a non-site path, or undefined */
+  async sourceOf(key) {
+    if (hasOwn(EXAMPLES, key)) return EXAMPLES[key];
+    const text = this.source ? await this.source(key) : undefined;
+    return text == null ? undefined : String(text);
   }
 
   /**
-   * User store first, then built-in site/.
-   * A user value with the same path shadows the site version.
+   * load(path) as a script sees it. frame = {key, deps, chain} of the calling script: the path is recorded in
+   * its deps (for the staleness check) and checked against its chain (cycles).
    */
-  async load(path) {
-    const key = String(path || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-    if (!key) return undefined;
-    if (!(await this._fresh(key))) {
-      const importer = this._import;
-      if (importer) await importer(key);
-    }
-    const user = this._lookup(key);
-    if (user !== undefined) return user;
+  async load(path, frame = { key: "", deps: new Set(), chain: [] }) {
+    const key = normPath(path);
+    if (!key) throw new Error("load: empty path");
     if (siteHas(key)) return siteGet(key);
-    // site bag: load("geom") already handled if present;
-    // also accept load("geom/ataSigned") via the map above.
-    return undefined;
+    if (frame.chain.includes(key)) {
+      const err = new Error("load cycle: " + [...frame.chain.slice(frame.chain.indexOf(key)), key].join(" → "));
+      err.loadPath = key;
+      throw err;
+    }
+    frame.deps.add(key);
+    const entry = (await this._current(key)) || (await this._runModule(key, frame.chain));
+    return entry.value;
   }
 
-  /** "user" | "site" | undefined */
+  /** the cached entry if its source and all its dependencies are unchanged, else null */
+  async _current(key) {
+    const e = this.modules.get(key);
+    if (!e) return null;
+    if (e.fixed) return e;
+    const text = await this.sourceOf(key);
+    if (text === undefined || textHash(text) !== e.hash) return null;
+    for (const d of e.deps) if (!(await this._current(d))) return null;
+    return e;
+  }
+
+  async _runModule(key, chain) {
+    const text = await this.sourceOf(key);
+    if (text === undefined) {
+      const err = new Error('load("' + key + '"): no library, Example or script with that name');
+      err.loadPath = key;
+      throw err;
+    }
+    const frame = { key, deps: new Set(), chain: [...chain, key] };
+    let value;
+    try {
+      value = await this._exec(text, frame, undefined);
+    } catch (e) {
+      throw this.loadError(e, key);
+    }
+    const entry = { value, hash: textHash(text), deps: [...frame.deps], fixed: isExamplesPath(key) };
+    this.modules.set(key, entry);
+    return entry;
+  }
+
+  /** the error a failed load(key) throws (the board adds the script line) */
+  loadError(e, key) {
+    if (e && (e.loadPath || e.memory)) return e;
+    const err = new Error('in "' + key + '": ' + (e && e.message !== undefined ? e.message : String(e)));
+    err.name = (e && e.name) || "Error";
+    err.loadPath = key;
+    return err;
+  }
+
+  /** compile a script body (the board overrides this to check memory first; key = the script's path, "" for the job) */
+  compile(src, key) {
+    return new Function("load", "print", "ui", '"use strict";\nreturn (async () => {\n' + src + "\n})();\n");
+  }
+
+  _exec(src, frame, ui) {
+    const fn = this.compile(src, frame.key);
+    return fn((path) => this.load(path, frame), (...args) => this.print(...args), ui);
+  }
+
+  /** "site" | "example" | "loaded" | undefined */
   which(path) {
-    const key = String(path || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-    if (this.dict.has(key) || this._lookup(key) !== undefined) return "user";
+    const key = normPath(path);
     if (siteHas(key)) return "site";
-    return undefined;
+    if (hasOwn(EXAMPLES, key)) return "example";
+    return this.modules.has(key) ? "loaded" : undefined;
   }
 
   help(path) {
-    const key = String(path || "");
-    const v = this.dict.get(key) ?? siteGet(key);
+    const key = normPath(path);
+    if (!key) return siteList().join("\n");
+    const v = siteGet(key);
     if (v && v.help) return v.help;
-    if (!path) return siteList().join("\n");
+    if (v && typeof v === "object") return key + ": " + Object.keys(v).join(", ");
     return undefined;
-  }
-
-  _lookup(key) {
-    if (this.dict.has(key)) return this.dict.get(key);
-    const prefix = key + "/";
-    const bag = {};
-    let n = 0;
-    for (const [k, v] of this.dict) {
-      if (k === key || k.startsWith(prefix)) {
-        bag[k.slice(prefix.length) || k] = v;
-        n++;
-      }
-    }
-    if (n) return bag;
-    const bare = [];
-    for (const [k, v] of this.dict) {
-      if (k === key || k.endsWith("/" + key)) bare.push(v);
-    }
-    if (bare.length === 1) return bare[0];
-    return undefined;
-  }
-
-  async _fresh(key) {
-    if (!this.dict.has(key) && !this._lookup(key)) return false;
-    const stale = this._stale;
-    if (!stale) return true;
-    return !(await stale(key));
-  }
-
-  forget(name) {
-    const key = String(name);
-    const ok = this.dict.delete(key);
-    this.owners.delete(key);
-    if (!ok) this.note("forget: no " + key);
-    return ok;
-  }
-
-  dropOwned(scriptId) {
-    if (!scriptId) return;
-    for (const [k, owner] of [...this.owners]) {
-      if (owner === scriptId) {
-        this.dict.delete(k);
-        this.owners.delete(k);
-      }
-    }
-  }
-
-  resetStore() {
-    this.dict = new Map();
-    this.owners = new Map();
   }
 
   /**
-   * @param {Block | string} block
+   * @param {Block} block
    * @param {object} [opts]
    */
   show(block, opts = {}) {
-    if (this._quiet) return null;
     if (this._replaceOnShow) {
       this.uses = [];
       this._replaceOnShow = false;
     }
-    const root = typeof block === "string" ? this._lookup(block) : block;
-    if (!isBlock(root)) {
-      throw new Error("show: not a block" + (typeof block === "string" ? " (" + block + ")" : ""));
-    }
+    const root = block;
+    if (!isBlock(root)) throw new Error("show: not a block");
     const use = {
-      id: opts.id || `u${this.uses.length + 1}`,
+      id: opts.id || "u" + (this.uses.length + 1),
       name: opts.name || root.name || "",
       startPoint: Array.isArray(opts.at)
         ? opts.at.map(Number)
@@ -690,188 +689,42 @@ export class DrawingRepl {
     return this.viewSize;
   }
 
-  lookup(name) {
-    return this.dict.get(String(name));
-  }
-
-  api() {
+  /**
+   * v107l: the app's drawing functions, one object. Passed to render2D(ui), render3D(ui, p) and as the script
+   * body's third parameter (undefined on the board, which never calls the render hooks).
+   */
+  ui() {
     const self = this;
+    const hook = (k) => typeof window !== "undefined" && window.drawingRepl && window.drawingRepl[k];
     return {
-      seg(s, dtheta, fields) {
-        return new Arc(s, dtheta, fields || undefined);
-      },
-      turn(dtheta) {
-        return new Arc(0, dtheta);
-      },
-      ah(w, l) {
-        return new Ah(w, l);
-      },
-      seq(...items) {
-        return new Seq(items.flat());
-      },
-      cat(...items) {
-        return new Seq(items.flat());
-      },
-      repeat(b, n) {
-        return new Repeat(b, n);
-      },
-      loop(b, n) {
-        return new Repeat(b, n);
-      },
-      scale(b, k) {
-        return new Scale(b, k);
-      },
-      offset(b, d) {
-        return new Offset(b, d);
-      },
-      helix(outline, opts) {
-        return new Helix(outline, opts);
-      },
-      spokeMesh(opts) {
-        return new SpokeMesh(opts);
-      },
-      place(block, at) {
-        return placePart(block, at);
-      },
-      arrange(items, opts) {
-        return arrangeParts(items, opts);
-      },
-      placeat(at, block) {
-        return placeatBlock(at, block);
-      },
-      centroid(b) {
-        return centroidOf(b);
-      },
-      scaleToArea(b, area) {
-        return scaleToAreaOf(b, area);
-      },
-      centerOn(part, outline) {
-        return centerOnOf(part, outline);
-      },
-      stack(...parts) {
-        return stackParts(...parts);
-      },
-      plateCenter(block, plate) {
-        return plateCenterOf(block, plate);
-      },
-      paint(b, style) {
-        return new Paint(b, style);
-      },
-      slice(b, from, to) {
-        return new Slice(b, from, to);
-      },
-      circle(b) {
-        const block = asBlock(b);
-        const bound = block.bound();
-        return {
-          cx: bound.cx,
-          cy: bound.cy,
-          r: bound.r,
-          path: new Arc(2 * Math.PI * bound.r, 2 * Math.PI),
-          at: [bound.cx, bound.cy - bound.r],
-        };
-      },
-      nearest(b, x, y) {
-        return asBlock(b).nearest(Number(x) || 0, Number(y) || 0);
-      },
-      reverse(b) {
-        return new Reverse(b);
-      },
-      mirror(b, axisDeg) {
-        return new Mirror(b, axisDeg ?? 0);
-      },
-      orbit(b, n, deg) {
-        return new Orbit(b, n, deg);
-      },
-      line(from, to, extra) {
-        return line(from, to, extra);
-      },
-      biarc(from, to, p, extra) {
-        return biarc(from, to, p, extra);
-      },
-      ata(from, to, r0, r1, rt, extra) {
-        return ata(from, to, r0, r1, rt, extra);
-      },
-      ataArcs(from, to, r0, r1, rt, buf) {
-        return ataArcs(from, to, r0, r1, rt, buf);
-      },
-      deg: Math.PI / 180,
-      Block,
-      asPose(p) {
-        return asPose(p);
-      },
-      ref(name) {
-        return new Ref(name, (n) => self.dict.get(n));
-      },
-      store(name, value) {
-        return self.store(name, value);
-      },
-      define(name, value) {
-        return self.store(name, value);
-      },
-      load(path) {
-        return self.load(path);
-      },
-      which(path) {
-        return self.which(path);
-      },
-      help(path) {
-        const text = path ? self.help(path) : API_HELP;
-        self.note(text || "(no help)");
-        return text;
-      },
-      get script() {
-        return self._scriptName;
-      },
-      forget(name) {
-        return self.forget(name);
-      },
       show(b, opts) {
         return self.show(b, opts);
       },
       show3D(b, printer) {
-        if (self._quiet) return null;
         const mesh = tubeMesh(asBlock(b), printer);
-        const hook = typeof window !== "undefined" && window.drawingRepl && window.drawingRepl.show3d;
-        if (hook) hook(mesh);
+        const h = hook("show3d");
+        if (h) h(mesh);
         return mesh;
       },
       async showGcode(source, printer) {
-        if (self._quiet) return null;
         const mesh = await gcodeToMesh(source, printer);
-        const hook = typeof window !== "undefined" && window.drawingRepl && window.drawingRepl.show3d;
-        if (hook) hook(mesh);
+        const h = hook("show3d");
+        if (h) h(mesh);
         return mesh;
       },
       size(w, h) {
         return self.size(w, h);
       },
-      shown() {
-        return self.uses.map((u) => u.root);
-      },
       clear() {
         self.uses = [];
       },
-      resetStore() {
-        self.resetStore();
-        self.note("store cleared");
+      shown() {
+        return self.uses.map((u) => u.root);
       },
-      list() {
-        const names = [...self.dict.keys()];
-        self.note(names.join(" ") || "(empty)");
-        return names;
-      },
-      print(...args) {
-        self.note(args.map(describe).join(" "));
-      },
-      printer(over) {
-        return printerDefaults(over);
-      },
-      gcode(block, printer) {
-        return gcodeLines(asBlock(block), printer);
-      },
-      gcodeStats(block, printer) {
-        return gcodeStats(asBlock(block), printer);
+      help(path) {
+        const text = path ? self.help(path) : API_HELP;
+        self.note(text || "(no help)");
+        return text;
       },
       tube(block, printer) {
         return tubeMesh(asBlock(block), printer);
@@ -879,83 +732,58 @@ export class DrawingRepl {
       downloadGcode(name, block, printer) {
         return downloadLines(name || "part.gcode", gcodeLines(asBlock(block), printer));
       },
-      preview3d(block, printer) {
-        return this.show3D(block, printer);
-      },
       form(title, fields) {
-        const hook = typeof window !== "undefined" && window.drawingRepl && window.drawingRepl.form;
-        if (!hook) return Promise.resolve(Object.fromEntries((fields || []).map((f) => [f.key, f.value])));
-        return hook(title, fields);
+        const h = hook("form");
+        if (!h) return Promise.resolve(Object.fromEntries((fields || []).map((f) => [f.key, f.value])));
+        return h(title, fields);
       },
     };
   }
 
   /**
-   * Run `src` against the existing store.
-   * Uses previously shown by this scriptId are replaced.
-   * On throw, restore dict and uses.
+   * Run src as the Editor's script scriptName. Uses previously shown are replaced; on throw they are restored.
+   * Its result is cached under scriptName like a load() (so another script's load of it does not re-run it).
    */
-  async run(src, { scriptId = "", scriptName = "", quiet = false } = {}) {
-    const prevDict = new Map(this.dict);
-    const prevOwners = new Map(this.owners);
+  async run(src, { scriptId = "", scriptName = "" } = {}) {
     const prevUses = this.uses.slice();
-    const prevId = this._scriptId;
-    const prevName = this._scriptName;
-    const prevQuiet = this._quiet;
-    this.dropOwned(scriptId);
-    if (!quiet) this._replaceOnShow = true;
-    else if (scriptId) this.uses = this.uses.filter((u) => u.scriptId !== scriptId);
-    this._scriptId = scriptId;
-    this._scriptName = scriptName;
-    this._quiet = quiet;
-    const api = this.api();
-    const names = Object.keys(api);
+    this._replaceOnShow = true;
+    const key = normPath(scriptName);
+    const frame = { key, deps: new Set(), chain: key ? [key] : [] };
+    const ui = this.hasUi ? this.ui() : undefined;
     const markedFrom = this.uses.length;
     try {
-      const fn = new Function(...names, `"use strict";\nreturn (async () => {\n${src}\n})();\n`);
-      const result = await fn(...names.map((k) => api[k]));
+      const value = await this._exec(src, frame, ui);
+      if (key) this.modules.set(key, { value, hash: textHash(src), deps: [...frame.deps], fixed: false });
       // v98: a script may return {print3D, render3D, render2D, info, printer}; nothing is computed until
       // one of them is called. The app calls the preview ones here; the board's job runner only print3D().
-      if (!quiet) {
-        this.result = isScriptResult(result) ? result : null;
-        if (typeof this.onResult === "function") this.onResult(scriptName, this.result); // v105: Printable registry
-        if (this.result && this.consumeResult !== false) await this.consume(this.result, api);
-      }
+      this.result = isScriptResult(value) ? value : null;
+      if (typeof this.onResult === "function") this.onResult(scriptName, this.result); // v105: Printable registry
+      if (this.result && this.consumeResult !== false) await this.consume(this.result, ui);
       if (scriptId) {
-        for (let i = markedFrom; i < this.uses.length; i++) {
-          this.uses[i].scriptId = scriptId;
-        }
+        for (let i = markedFrom; i < this.uses.length; i++) this.uses[i].scriptId = scriptId;
       }
-      this.note(
-        `ok · ${this.dict.size} stored · ${this.uses.length} shown · ${this.totalArcs()} arcs`,
-      );
+      this.note("ok · " + this.modules.size + " loaded · " + this.uses.length + " shown · " + this.totalArcs() + " arcs");
     } catch (err) {
-      this.dict = prevDict;
-      this.owners = prevOwners;
       this.uses = prevUses;
-      this._scriptId = prevId;
-      this._scriptName = prevName;
       this.note("err " + (err && err.message ? err.message : String(err)));
       throw err;
     } finally {
-      this._quiet = prevQuiet;
       this._replaceOnShow = false;
     }
   }
 
   /**
-   * v98: the app's use of a returned script object: render2D(), render3D(p), info(p).
-   * v105: no "Save G-code?" question any more: the Editor shows Send job / Download G-code / Simulate G-code
-   * buttons for a printable script (print3D(p), p = printer(result.printer)).
+   * v98: the app's use of a returned script object: render2D(ui), render3D(ui, p), info(p) (v107l: ui argument).
+   * v105: the Editor shows Send job / Download G-code / Simulate G-code buttons for a printable script.
    */
-  async consume(r, api) {
+  async consume(r, ui) {
     const p = printerDefaults(r.printer || {});
-    if (typeof r.render2D === "function") await r.render2D();
-    if (typeof r.render3D === "function") await r.render3D(p);
+    if (typeof r.render2D === "function") await r.render2D(ui);
+    if (typeof r.render3D === "function") await r.render3D(ui, p);
     if (typeof r.info === "function") {
       const i = await r.info(p);
       if (i && Number.isFinite(i.volume)) {
-        this.note(`volume ${i.volume.toFixed(0)} mm³` + (Number.isFinite(i.minutes) ? ` · about ${i.minutes.toFixed(1)} min` : ""));
+        this.note("volume " + i.volume.toFixed(0) + " mm³" + (Number.isFinite(i.minutes) ? " · about " + i.minutes.toFixed(1) + " min" : ""));
       }
     }
   }
@@ -992,8 +820,9 @@ export class DrawingRepl {
     return this.uses.map((u) => this.flattenUse(u));
   }
 
+  /** v107l: the Objects panel lists the loaded scripts (path → result) */
   namedList() {
-    return [...this.dict.entries()].map(([name, value]) => describeStored(name, value));
+    return [...this.modules.entries()].map(([name, e]) => describeStored(name, e.value));
   }
 }
 
@@ -1017,6 +846,7 @@ function describeStored(name, value) {
         ? "array"
         : typeof value;
   const label = type === "function" ? value.name || "function" : type;
+  const keys = type === "object" ? ": " + Object.keys(value).join(", ") : "";
   return {
     name,
     type: label,
@@ -1024,7 +854,7 @@ function describeStored(name, value) {
     interface: null,
     arcs: "",
     length: "",
-    text: `${label} ${name}`,
+    text: `${label} ${name}${keys}`,
   };
 }
 

@@ -2,17 +2,13 @@
  * Print jobs from the app (v92): a drawing-REPL script compiled and run ON THE ESP32.
  *
  * The script is the same language as in the app (es6/drawing-repl.js DrawingRepl.run: an async function body
- * compiled with `new Function(...apiNames, body)`, the API injected as parameters): seg, turn, seq, ata,
- * biarc, placeat (v107 placement: seq + placeat), place, arrange, helix, spokeMesh, printer, store, load, print, …, and `await load("brickwork")`.
- * What it prints (first that applies):
- *   return {print3D(p) → block, printer?, …}   v98: only print3D() is called (v105: renamed from print) (render3D / render2D / info are for
- *                               the app); p = printer(result.printer) on top of job.printer
- *   stream(block, p)            v92, device only (in the app it is the same as downloadGcode)
- *   downloadGcode(name, block, p)
- *   show3D(block, p)            the preview of a print script, so the app's print scripts run unchanged
- * Printer settings: `job.printer` is the base; the script's printer(over) adds to it.
- * Saved device scripts are the library: load("duck/cutter") runs the device script "duck" once per job
- * (quiet, its store() names are qualified as "duck/…", as in the app) and returns the stored value.
+ * compiled with `new Function("load", "print", "ui", body)`). v107l: its only globals are load and print (print goes
+ * to the console too); ui is undefined here. Library functions come from load() of the preloaded site libraries
+ * ("blocks", "spoke", "gcode", "geom", "brickwork"; es6/site.js, frozen in flash), exactly as in the app.
+ * What it prints: return {print3D(p) → block, printer?, …}; only print3D() is called (render3D / render2D / info are
+ * for the app); p = printer(job.printer + result.printer).
+ * load("Examples/...") runs the built-in Example (its text is in flash, es6/drawing-repl.js EXAMPLES); any other path
+ * runs the saved device script of that name. Each loaded script runs once per job (the board restarts after a job).
  *
  * Injected: DrawingRepl, printerDefaults, store (script-store.js or null), log, now.
  */
@@ -66,61 +62,38 @@ export function errorInfo(e, phase) {
 export function makeJobRunner({ DrawingRepl, printerDefaults, store = null, log = () => {}, now = Date.now, maxScript = 24576, memCheck = null }) {
   const refuse = (m) => { const e = new RangeError(m.message); e.memory = m; return e; };
   class DeviceRepl extends DrawingRepl {
-    constructor(base) {
+    constructor() {
       super();
-      this.base = base || {};
-      this.queued = null;
-      this.preview = null;
-      this.ranDevice = new Set();
+      this.hasUi = false;           // v107l: script bodies get ui = undefined; render hooks are never called
       this.consumeResult = false;   // v98: the job runner calls only result.print3D()
+      this.source = async (key) => (store ? store.read(key) : undefined);
     }
-    api() {
-      const a = super.api();
-      const self = this;
-      // v107k: a plain-object p (old stream / downloadGcode / show3D scripts) also sits on job.printer; its own keys win
-      const toPrinter = (p) => (p && typeof p === "object" ? printerDefaults({ ...self.base, ...p }) : printerDefaults(self.base));
-      a.printer = (over) => printerDefaults({ ...self.base, ...(over || {}) });
-      // a library script (load() → device script, run quiet) does not choose what is printed
-      a.stream = (block, p) => { if (self._quiet) return null; self.queued = { block, printer: toPrinter(p), via: "stream" }; return "queued"; };
-      a.downloadGcode = (name, block, p) => { if (self._quiet) return null; self.queued = { block, printer: toPrinter(p), via: "downloadGcode" }; return "queued for the printer"; };
-      a.show3D = (block, p) => { if (block && !self._quiet) self.preview = { block, printer: toPrinter(p), via: "show3D" }; return null; };
-      a.preview3d = a.show3D;
-      a.showGcode = async () => null;
-      a.tube = () => null;
-      a.device = true;
-      return a;
+    print(...args) {
+      const line = super.print(...args);
+      log("print: " + line);
+      return line;
     }
-  }
-
-  /** load() of a name nobody stored yet: the device script whose name is the key or a prefix of it */
-  function importer(repl) {
-    return async (key) => {
-      if (!store) return false;
-      let best = null;
-      for (const e of store.list()) {
-        if ((key === e.name || key.startsWith(e.name + "/")) && (!best || e.name.length > best.length)) best = e.name;
+    /** v94: refuse a loaded script's compile with numbers instead of a failed allocation (the job is checked in run) */
+    compile(src, key) {
+      if (key) {
+        log(`job: load("${key}") (${src.length} B)`);
+        const m = memCheck && memCheck(src.length, (key.startsWith("Examples/") ? "example " : "device script ") + key);
+        if (m) throw refuse(m);
       }
-      if (!best || repl.ranDevice.has(best)) return false;
-      repl.ranDevice.add(best);
-      const text = store.read(best);
-      log(`job: load("${key}") runs device script ${best} (${text.length} B)`);
-      const m = memCheck && memCheck(text.length, "device script " + best);
-      if (m) throw refuse(m);
-      try {
-        await repl.run(text, { scriptId: "device:" + best, scriptName: best, quiet: true });
-      } catch (e) {
-        const info = errorInfo(e, "runtime");
-        if (info.phase === "memory") {   // stays a memory error (not "library"): the script itself is fine
-          const { phase, name, message, ...rest } = info;
-          throw refuse({ ...rest, message: message + ` (device script "${best}")`, script: best });
-        }
-        const err = new Error(`in device script "${best}"${info.line ? " line " + info.line : ""}: ${info.message}`);
-        err.name = info.name;
-        err.deviceScript = best;
-        throw err;
+      return super.compile(src, key);
+    }
+    loadError(e, key) {
+      if (e && (e.loadPath || e.memory)) return e;
+      const info = errorInfo(e, "runtime");
+      if (info.phase === "memory") {   // stays a memory error (not "library"): the script itself is fine
+        const { phase, name, message, ...rest } = info;
+        return refuse({ ...rest, message: message + ` (script "${key}")`, script: key });
       }
-      return true;
-    };
+      const err = new Error(`in "${key}"${info.line ? " line " + info.line : ""}: ${info.message}`);
+      err.name = info.name;
+      err.loadPath = key;
+      return err;
+    }
   }
 
   /**
@@ -136,12 +109,11 @@ export function makeJobRunner({ DrawingRepl, printerDefaults, store = null, log 
     if (job.printer !== undefined && (job.printer === null || typeof job.printer !== "object")) return { ok: false, error: { phase: "request", message: "job.printer must be an object" }, log: [], ms: 0 };
     const m = memCheck && memCheck(script.length, "job");
     if (m) return { ok: false, error: memoryError(m.message, m), log: [], ms: now() - t0 };
-    const repl = new DeviceRepl(job.printer);
-    repl._import = importer(repl);
+    const repl = new DeviceRepl();
     try {
-      await repl.run(script, { scriptId: "job", scriptName: "", quiet: false });
+      await repl.run(script, { scriptId: "job", scriptName: "" });
     } catch (e) {
-      const error = e && e.deviceScript && !e.memory ? { phase: "library", name: e.name, message: e.message, script: e.deviceScript } : errorInfo(e, "runtime");
+      const error = e && e.loadPath && !e.memory ? { phase: "library", name: e.name, message: e.message, script: e.loadPath } : errorInfo(e, "runtime");
       return { ok: false, error, log: repl.log.slice(-20), ms: now() - t0 };
     }
     let pick = null;
@@ -155,9 +127,9 @@ export function makeJobRunner({ DrawingRepl, printerDefaults, store = null, log 
         return { ok: false, error: errorInfo(e, "runtime"), log: repl.log.slice(-20), ms: now() - t0 };
       }
     }
-    pick = pick || repl.queued || repl.preview;
-    const done = { log: repl.log.slice(-20), ms: now() - t0, devScripts: [...repl.ranDevice] };
-    if (!pick) return { ok: false, error: { phase: "result", message: "the script printed nothing: return {print3D: (p) => block} or call stream(block, printer(...)) (or downloadGcode / show3D)" }, ...done };
+    // devScripts: the scripts the job loaded (device scripts and Examples), in load order
+    const done = { log: repl.log.slice(-20), ms: now() - t0, devScripts: [...repl.modules.keys()] };
+    if (!pick) return { ok: false, error: { phase: "result", message: "the script printed nothing: return {print3D: (p) => block, …}" }, ...done };
     if (!pick.block || typeof pick.block.arcs !== "function") return { ok: false, error: { phase: "result", message: pick.via + ": not a block" }, ...done };
     return { ok: true, block: pick.block, printer: pick.printer, via: pick.via, ...done };
   }

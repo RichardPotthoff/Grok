@@ -1,7 +1,16 @@
 /**
- * Built-in (site) modules. Read-only.
- * load() checks the user store first, then this map.
- * A user script with the same path shadows the site version.
+ * Built-in (site) libraries. Read-only. v107l: a script's only globals are load and print; everything else is
+ * `const { seq, placeat } = await load("blocks")`. load() looks here first (site paths cannot be shadowed),
+ * then Examples/..., then the user's / the device's scripts.
+ *
+ *   load("blocks")     path building blocks, connectors, placement, deg, Block, asPose
+ *   load("spoke")      spokeMesh
+ *   load("gcode")      printer, gcode, gcodeStats
+ *   load("geom")       analytic ata / intersections
+ *   load("brickwork")  cookieCutter, printInfo, brick preview, …
+ *
+ * On the ESP32 this module is preloaded: the bags below are built once at preload and frozen into flash with
+ * everything else in it. They are never written to, so the same paths work unchanged in a board job.
  */
 
 import { ataSigned, ataBest } from "./ata.js";
@@ -12,6 +21,12 @@ import {
   intersect,
 } from "./intersect.js";
 import * as brickwork from "./brickwork.js";
+import { Ah, Arc, Block, Helix, Mirror, Orbit, Repeat, Reverse, Scale, Seq, Slice, Offset, Paint, asBlock } from "./blocks.js";
+import { asPose, ataArcs, biarc, line } from "./connector.js";
+import { ata } from "./ata.js";
+import { SpokeMesh } from "./spoke-mesh.js";
+import { arrange, place, plateCenter, stack, placeat, centroid, scaleToArea, centerOn } from "./place.js";
+import { gcodeLines, gcodeStats as gcodeStatsOf, printerDefaults } from "./gcode.js";
 
 /** path → value. Paths use the same slash form as user scripts. */
 export const site = new Map();
@@ -93,6 +108,44 @@ site.set("brickwork", {
   printInfo: brickwork.printInfo,
   spineCross: brickwork.spineCross,
   cookieCutter: brickwork.cookieCutter,
+});
+
+// v107l: load("blocks") — the former script globals (DrawingRepl.api() up to v107k)
+function seg(s, dtheta, fields) { return new Arc(s, dtheta, fields || undefined); }
+function turn(dtheta) { return new Arc(0, dtheta); }
+function ah(w, l) { return new Ah(w, l); }
+function seq(...items) { return new Seq(items.flat()); }
+function repeat(b, n) { return new Repeat(b, n); }
+function circle(b) {
+  const bound = asBlock(b).bound();
+  return { cx: bound.cx, cy: bound.cy, r: bound.r, path: new Arc(2 * Math.PI * bound.r, 2 * Math.PI), at: [bound.cx, bound.cy - bound.r] };
+}
+site.set("blocks", {
+  seg, turn, ah, seq, cat: seq, repeat, loop: repeat,
+  scale: (b, k) => new Scale(b, k),
+  offset: (b, d) => new Offset(b, d),
+  helix: (outline, opts) => new Helix(outline, opts),
+  paint: (b, style) => new Paint(b, style),
+  slice: (b, from, to) => new Slice(b, from, to),
+  reverse: (b) => new Reverse(b),
+  mirror: (b, axisDeg) => new Mirror(b, axisDeg ?? 0),
+  orbit: (b, n, d) => new Orbit(b, n, d),
+  circle,
+  nearest: (b, x, y) => asBlock(b).nearest(Number(x) || 0, Number(y) || 0),
+  line, biarc, ata, ataArcs, asPose, asBlock,
+  placeat, place, arrange, stack, centroid, scaleToArea, centerOn, plateCenter,
+  deg: Math.PI / 180,
+  Block,
+});
+
+/** load("spoke") */
+site.set("spoke", { spokeMesh: (opts) => new SpokeMesh(opts), SpokeMesh });
+
+/** load("gcode"): G-code of a block without the UI (the Editor's Download / Send job use print3D instead) */
+site.set("gcode", {
+  printer: (over) => printerDefaults(over),
+  gcode: (block, p) => gcodeLines(asBlock(block), p),
+  gcodeStats: (block, p) => gcodeStatsOf(asBlock(block), p),
 });
 
 export function siteHas(key) {

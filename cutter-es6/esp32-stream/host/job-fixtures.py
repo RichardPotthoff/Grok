@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """v92 test fixtures: split the app's SPINE_PRINT_SCRIPT example (es6/drawing-repl.js) into a device library
-script (duck.js: the duck outline, store("outline", duck)) and a job that loads it (await load("duck/outline")),
+script (duck.js: the duck outline, return { outline: duck }) and a job that loads it (v107l: await load("duck")),
 plus the JSON bodies for POST /job. Usage: job-fixtures.py OUTDIR"""
 import json, os, sys
 here = os.path.dirname(os.path.abspath(__file__))
@@ -10,8 +10,8 @@ i = src.index(k) + len(k)
 spine = src[i:src.index("`;", i)]
 a = spine.index("// the cutter outline: duck")
 b = spine.index("\n", spine.index("const duck = scale(")) + 1
-lib = spine[:b] + 'store("outline", duck);\nprint("duck library: area", Math.abs(duck.area()).toFixed(0));\n'
-job = spine[:a] + 'const duck = await load("duck/outline");\n' + spine[b:]
+lib = spine[:b] + 'print("duck library: area", Math.abs(duck.area()).toFixed(0));\nreturn { outline: duck };\n'
+job = spine[:a] + 'const { outline: duck } = await load("duck");\n' + spine[b:]
 out = sys.argv[1]
 w = lambda n, s: open(os.path.join(out, n), "w", encoding="utf-8").write(s)
 w("duck.js", lib)

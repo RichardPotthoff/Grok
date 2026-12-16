@@ -57,7 +57,7 @@ await sleep(1200);
 t = await txt();
 ok("duck opened read-only from device", /Device\/duck \(on the device\)/.test(t), t.slice(0, 500));
 ok("Delete button offered for a device script", /Delete/.test(t));
-ok("editor shows the library text", (await ev("document.body.innerText.includes('store(\"outline\", duck)') || [...document.querySelectorAll('textarea')].some(x => x.value.includes('store(\"outline\"'))")));
+ok("editor shows the library text", (await ev("document.body.innerText.includes('return { outline: duck }') || [...document.querySelectorAll('textarea')].some(x => x.value.includes('return { outline: duck }'))")));
 // a new local script with the job text, then Send job
 await ev(`(async () => { const d = window.drawingRepl; })()`);
 ok("Done", await click("Done"));
@@ -74,14 +74,14 @@ ok("Send job (syntax error)", await click("Send job"));
 await sleep(500);
 ok("syntax error caught in the browser, not sent", /err syntax.*not sent/.test(await logText()), (await logText()).slice(-300));
 await ev(`(() => { const eds = window.drawingRepl.editors; const ed = eds[eds.length - 1]; ed.set("value", ${JSON.stringify(S.job)}); ed.save_changes(); return true; })()`);
-// Run locally: load("duck/outline") falls back to the device copy
+// Run locally: load("duck") falls back to the device copy (v107l: repl.source)
 ok("Run (local, uses the device's duck.js)", await click("Run"));
 await sleep(4000);
 let L = await logText();
 await ev(`(() => { const f = [...document.querySelectorAll('form')].find(f => f.textContent.includes('Save G-code?')); if (f) [...f.querySelectorAll('button')].find(b => b.textContent === 'Cancel').click(); return !!f; })()`);
 await sleep(500);
 L = await logText();
-ok("local run imported the device script", /ran device script duck for duck\/outline/.test(L), L.slice(-600));
+ok("local run imported the device script", /duck library: area 2000/.test(L) && /ok · \d+ loaded/.test(L), L.slice(-600));
 ok("Send job", await click("Send job"));
 await sleep(500);
 ok("job form shown", /Nozzle °C/.test(await txt()));

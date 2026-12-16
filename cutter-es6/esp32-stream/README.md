@@ -1107,12 +1107,13 @@ v92 is the device half of task GB-10: `POST /job` and the `/scripts` store. The 
 * **Line numbers.** XS release / instrument builds keep no line table. A syntax error is reported as `phase: "syntax"` with
   the XS message (for example `missing expression`) and no line. Runtime errors give the message, plus a line only on a debug build.
   For lines, run the script in the app first (V8 / JavaScriptCore report them). v93 will check the syntax in the browser before sending.
-* **Imports.** A job script has the same API as an app script, injected as parameters as `DrawingRepl.run` does in the app:
-  `seq`, `seg`, `ata`, `biarc`, `place`, `arrange`, `store`, `load`, `print`, `printer`, … For `load(path)`, the lookup order is:
-  1. the job's own `store()`;
-  2. the longest saved device script whose name prefixes the path (it runs once per job, quietly; `load("duck/outline")` runs
-     `/scripts/duck.js`, which calls `store("outline", …)`);
-  3. the built-in `site` library (`load("brickwork")`, `load("geom")`).
+* **Imports (v107l).** A job script has the same API as an app script: its only globals are `load` and `print` (print also
+  goes to the console); `ui` is undefined on the board. A script's return value is its default export and `load(path)` returns it.
+  For `load(path)`, the lookup order is:
+  1. a built-in site library (es6/site.js, preloaded and frozen in flash): `blocks`, `spoke`, `gcode`, `geom`, `brickwork`;
+  2. a built-in Example (`load("Examples/hotendPrimer")`; the text is in flash, es6/drawing-repl.js EXAMPLES);
+  3. the saved device script of exactly that name (`load("duck")` runs `/scripts/duck.js` and returns its result).
+  Each loaded script runs once per job; a load cycle fails with `load cycle: a → b → a` (phase "library").
 * **Fallback (not needed).** Had the parser been too big, the fallback was JSON job descriptors that call built-in builders with parameters.
 * **Chosen: `new Function` + the app's own `DrawingRepl`**, subclassed for the device. One script language on both sides, and
   the app's examples run unchanged: the `SPINE_PRINT_SCRIPT` example as a job prints the same bytes as the built-in duck
@@ -1125,18 +1126,14 @@ v92 is the device half of task GB-10: `POST /job` and the `/scripts` store. The 
 ```
 POST /job            content-type: application/json (required: a cross-site page cannot send it without CORS preflight)
 { "name": "duck",                       optional, for /status and the log
-  "script": "const d = await load(\"duck/outline\"); … stream(block, printer({ temp: 205 }));",
+  "script": "const { outline } = await load(\"duck\"); … return { print3D: (p) => job };",
   "printer": { "temp": 205, "bed": 60, "filament": 1.75 },   optional: defaults for printer() in the script (es6/gcode.js printerDefaults)
   "start": true,                        optional, default true: stream at once; false = compile only, /start streams it
   "mode": "paced", "baud": 115200, "inflight": 4 }           optional, as /start
 ```
 
-What gets printed:
-* the first `stream(block, p)` or `downloadGcode(name, block, p)` call;
-* otherwise the last `show3D(block, p)`.
-
-`show()`, `form()` (which returns its defaults) and `print()` work as in the app. Saved device scripts run quietly: their
-`show3D` calls do not pick the print.
+What gets printed (v107l): the block from the result's `print3D(p)`, p = printer(job.printer + result.printer). The old
+`stream` / `downloadGcode` / `show3D` globals are gone; render2D / render3D are never called on the board.
 
 Replies:
 
@@ -1261,8 +1258,8 @@ The app half of GB-10, on top of v92. The board side is unchanged except for two
     (and missing acks), time and lines/s, checksum, Wi-Fi, the system heap (free / largest / low-water mark; red below 32 KB),
     the last job (✓ ms, cursor, compile heap) or its error, warnings and UART write errors.
   * **Stop** asks for confirmation, then sends `GET /stop`.
-* **load() in the app** finds app scripts first. If none matches, the app runs the device's copy, the same longest-prefix
-  rule as on the board. So a job script that uses `load("duck/outline")` also runs in the app before you send it.
+* **load() in the app** (v107l): site library, Example, then the app script of that name, then the device's copy (`Device/name`
+  or a bare name, as on the board). So a job script that uses `load("duck")` also runs in the app before you send it.
 * **Service worker:** none in the single-file bundle (v92). `sw.js` is `cutter-offline-v99-20261210` (v98: `-v98-20261210`) and precaches
   `es6/device-client.js`.
 
@@ -1481,6 +1478,13 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * No initial `G1 X0 Y0 Z0`; repeated identical travel moves are skipped everywhere (gcodeLines, ring/bytes, gcodeSink, 3D preview). The first move goes straight to the first print point with `Z0.000 F6000`.
 * Send job dialog: optional Start G-code / End G-code (empty = default, shown as placeholder), remembered like the other settings, sent as `printer.start` / `printer.end`.
 * Download and Simulate use the dialog settings; a script's own printer values win over the dialog. Reflash needed. SW cutter-offline-v107k-20261216.
+
+## v107l: load() is import; script globals are only load and print
+* A script's return value is its default export; `load(path)` returns it (the whole object). Paths: site libraries (`blocks`, `spoke`, `gcode`, `geom`, `brickwork`), `Examples/...`, the user's scripts (app) and device scripts (app and board). Example: `const { seq, placeat, deg } = await load("blocks"); const { HotendPrimer } = await load("Examples/hotendPrimer");`.
+* Cache: a loaded result keeps the hash of its source and the paths it loaded; a later load re-runs it only when that source or a dependency changed (Examples never). Cycles throw `load cycle: a → b → a`. On the board the cache lives for one job (the board restarts after each job).
+* Removed: `store`, `define`, `ref`, `forget`, `resetStore`, `list`, `which`, `script` and every other injected global; the board's `stream` / `downloadGcode` / `show3D` print paths (only `print3D(p)` prints). The app's drawing functions are one `ui` object: `render2D(ui)`, `render3D(ui, p)`, and the body's third parameter (undefined on the board).
+* Board: the site libraries are plain objects built once in es6/site.js at preload and frozen into flash (never written), so the same paths work in a job. buildPlate now loads HotendPrimer from `Examples/hotendPrimer` on the board too (job `devScripts: ["Examples/hotendPrimer"]`); its own text is 2,173 chars (was 2,644), the primer example 1,409 chars is compiled separately (compile memory is checked for it like for a device script).
+* G-code unchanged: star 6df3a793 (15,692 lines), buildPlate 6c30620c (54,463), duck a3f28c7a (35,075), hotendPrimer 5379bc14, spokeCam 46b73e3d, helixDuck f39de378 (Node and xst_instr). Firmware files changed: es6/site.js, es6/drawing-repl.js, es6/blocks.js (Ref removed), esp32-stream/job-runner.js, plus the /app/ bundle. Reflash needed. SW cutter-offline-v107l-20261216.
 
 ## v107g: switchable sync modes (poll / lean / ws-json / ws-bin), one board link in the app
 

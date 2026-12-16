@@ -458,7 +458,7 @@ export function renderObjects({ model, el }) {
     if (!rows.length) {
       const empty = document.createElement("div");
       empty.className = "obj";
-      empty.innerHTML = `<div class="nm">(none)</div><div class="meta">store("name", block)</div>`;
+      empty.innerHTML = `<div class="nm">(none)</div><div class="meta">scripts you load("path") appear here</div>`;
       list.appendChild(empty);
       return;
     }

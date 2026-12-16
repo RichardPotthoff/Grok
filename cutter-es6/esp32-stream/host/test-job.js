@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // v92 unit tests (Node; no Moddable): script-store.js (names, streaming upload, limits, replace, delete) over an
 // in-memory fs, job-runner.js (the app's SPINE_PRINT_SCRIPT as a job -> the duck, checksum a3f28c7a under V8 (v107k; before: 667f07fc); syntax /
-// runtime / library / request errors; device-script imports; library show3D does not hijack the print),
+// runtime / library / request errors; v107l load(): device scripts and Examples, once per job, cycles; print to the console),
 // job-cursor.js (the generator cursor) and http-body.js (CORS, body route).
 //   node host/test-job.js
 import assert from "node:assert/strict";
@@ -60,8 +60,8 @@ const splitDuck = () => {
   const a = SPINE_PRINT_SCRIPT.indexOf("// the cutter outline: duck");
   const b = SPINE_PRINT_SCRIPT.indexOf("\n", SPINE_PRINT_SCRIPT.indexOf("const duck = scale(")) + 1;
   return {
-    lib: SPINE_PRINT_SCRIPT.slice(0, b) + 'store("outline", duck);\nshow3D(duck, printer());\n',
-    job: SPINE_PRINT_SCRIPT.slice(0, a) + 'const duck = await load("duck/outline");\n' + SPINE_PRINT_SCRIPT.slice(b),
+    lib: SPINE_PRINT_SCRIPT.slice(0, b) + 'print("duck library: area", Math.abs(duck.area()).toFixed(0));\nreturn { outline: duck };\n',
+    job: SPINE_PRINT_SCRIPT.slice(0, a) + 'const { outline: duck } = await load("duck");\n' + SPINE_PRINT_SCRIPT.slice(b),
   };
 };
 
@@ -108,21 +108,37 @@ await t("job: the app's spine example -> duck, generator cursor, V8 checksum a3f
   assert.equal(r.via, "print3D");
   assert.deepEqual(drain(r), { kind: "generator", bytes: 1132413, lines: 35075, fnv: "a3f28c7a" });
 });
-await t("job: printer settings reach printer() (and change the G-code)", async () => {
-  const r = await runner(null).run({ script: 'stream(seq(seg(10), turn(90 * deg), seg(10)), printer({ feed: 600 }));', printer: { filamentDiameter: 2.85 } });
+await t("job: job.printer + result.printer reach print3D(p)", async () => {
+  const r = await runner(null).run({ script: 'const { seq, seg, turn, deg } = await load("blocks");\nreturn { printer: { feed: 600 }, print3D: (p) => seq(seg(10), turn(90 * deg), seg(10)) };', printer: { filamentDiameter: 2.85 } });
   assert.equal(r.ok, true, JSON.stringify(r.error));
   assert.equal(r.printer.filamentDiameter, 2.85);
   assert.equal(r.printer.feed, 600);
   assert.equal(drain(r).kind, "generator");
 });
-await t("job: device library script (store/load), library show3D ignored", async () => {
+await t("job: device library script (v107l load = import), print goes to the console", async () => {
   const fs = memFs(1 << 20), s = makeScriptStore(fs);
   const { lib, job } = splitDuck();
   put(s, "duck", lib);
-  const r = await runner(s).run({ script: job });
+  const logged = [];
+  const r = await makeJobRunner({ DrawingRepl, printerDefaults, store: s, log: (m) => logged.push(m) }).run({ script: job });
   assert.equal(r.ok, true, JSON.stringify(r.error));
   assert.deepEqual(r.devScripts, ["duck"]);
+  assert.ok(logged.includes("print: duck library: area 2000"), JSON.stringify(logged));
   assert.equal(drain(r).fnv, "a3f28c7a");
+});
+await t("job: load() runs a script once per job; Examples from flash; only load and print are globals", async () => {
+  const s = makeScriptStore(memFs(1 << 20));
+  put(s, "lib/n", 'print("lib ran");\nreturn { k: 7 };\n');
+  let r = await runner(s).run({ script: 'const a = await load("lib/n"), b = await load("lib/n");\nprint(a === b, a.k, typeof ui, typeof seq, typeof store, typeof show3D);\nconst { HotendPrimer } = await load("Examples/buildPlate");\nconst { placeat } = await load("blocks");\nreturn { print3D: () => placeat([100, 100, 0], new HotendPrimer(7, 1, 4)) };' });
+  assert.equal(r.ok, true, JSON.stringify(r.error));
+  assert.deepEqual(r.log.filter((l) => !l.startsWith("ok")), ["lib ran", "true 7 undefined undefined undefined undefined"]);
+  assert.deepEqual(r.devScripts, ["lib/n", "Examples/hotendPrimer", "Examples/buildPlate"]);
+  put(s, "cyc/a", 'return await load("cyc/b");');
+  put(s, "cyc/b", 'return await load("cyc/a");');
+  r = await runner(s).run({ script: 'await load("cyc/a");' });
+  assert.equal(r.error.phase, "library"); assert.equal(r.error.message, "load cycle: cyc/a → cyc/b → cyc/a");
+  r = await runner(s).run({ script: 'await load("nope");' });
+  assert.equal(r.error.phase, "library"); assert.match(r.error.message, /no library, Example or script/);
 });
 await t("job: errors (syntax, runtime line, library, nothing printed, request)", async () => {
   const R = runner(makeScriptStore(memFs(1 << 20)));
@@ -136,7 +152,7 @@ await t("job: errors (syntax, runtime line, library, nothing printed, request)",
     r = await R.run(bad); assert.equal(r.error.phase, "request", JSON.stringify(bad).slice(0, 40));
   }
   const s = makeScriptStore(memFs(1 << 20)); put(s, "broken", "\n\nundefinedThing();\n");
-  r = await runner(s).run({ script: 'const x = await load("broken/y");' });
+  r = await runner(s).run({ script: 'const x = await load("broken");' });
   assert.equal(r.error.phase, "library"); assert.equal(r.error.script, "broken"); assert.match(r.error.message, /line 3/);
   assert.equal(errorInfo(new SyntaxError("x"), "runtime").phase, "syntax");
 });

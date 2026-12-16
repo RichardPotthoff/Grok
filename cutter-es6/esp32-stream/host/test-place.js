@@ -169,7 +169,7 @@ for (const [name, want] of [["Examples/hotendPrimer", "HotendPrimer"], ["Example
   const repl = new DrawingRepl();
   repl.consumeResult = false;
   await repl.run(EXAMPLES[name], { scriptName: name });
-  repl.result.render2D();
+  repl.result.render2D(repl.ui());
   ok(repl.uses.length > 0, name + ": render2D() shows " + repl.uses.length + " use(s)");
   ok(repl.result && want in repl.result && typeof repl.result.render2D === "function" && typeof repl.result.render3D === "function", name + " returns " + want + " + render2D / render3D");
   let lines = 0, bad = 0, ext = 0, minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity;
@@ -195,4 +195,5 @@ for (const [name, want] of [["Examples/hotendPrimer", "HotendPrimer"], ["Example
   jobs[name] = { r, minX, maxX, kind: b.kind };
 }
 ok(Object.values(jobs).every((j) => j.kind === "generator"), "every job streams through the generator cursor");
+ok(JSON.stringify(jobs["Examples/buildPlate"].r.devScripts) === '["Examples/hotendPrimer"]', "v107l: buildPlate as a board job loads HotendPrimer from the built-in Examples/hotendPrimer");
 console.log("place v107: all " + n + " checks passed");
