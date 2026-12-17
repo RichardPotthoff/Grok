@@ -424,6 +424,44 @@ return {
 };
 `;
 
+export const ROUNDED_RECT_SCRIPT = `// Rounded-rectangle cookie cutters built with the v108 chain methods.
+// A quarter of the outline (half bottom side, corner arc, half right side), closed with
+// .reverse() into the right half, then .repeat(2) for the full outline.
+// Copies are placed on a serpentine grid: placeat(grid(...), cutter).
+const { seq, seg, placeat, grid } = await load("blocks");
+const { cookieCutter, brickPreview, printInfo } = await load("brickwork");
+
+// outer size w x h, corner radius r (before area scaling), mm
+function roundedRectOutline({ w = 60, h = 40, r = 8 } = {}) {
+  const quarter = seq(seg(w / 2 - r), seg(r * Math.PI / 2, Math.PI / 2), seg(h / 2 - r));
+  return seq(quarter, quarter.reverse()).repeat(2);
+}
+
+// area: cookie area in mm² (2000 mm² = 20 cm²)
+// cookie options (area, hs, H, hl, …); w is the spine bead width there, so the size stays in the outline
+const RoundedRectCutter = ({ w = 60, h = 40, r = 8, ...o } = {}) =>
+  cookieCutter(roundedRectOutline({ w, h, r }), { area: 2000, ...o });
+const cutter = RoundedRectCutter({ w: 60, h: 40, r: 8, area: 2000 });
+
+// four copies, 2 x 2 serpentine grid with 80 mm spacing, the grid centred on the 200 mm plate
+const job = cutter.placeat(grid(2, 2, 80, 80)).placeat([60, 60, 0]);
+
+return {
+  name: "roundedRect",
+  RoundedRectCutter,
+  roundedRectOutline,
+  block: cutter,
+  printer: { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 },
+  print3D: (p) => job,
+  render3D: (ui, p) => ui.show3D(job, p),
+  render2D: (ui) => {
+    ui.show(cutter.outline, { name: "roundedRect", stroke: "ink" });
+    ui.show(brickPreview(cutter.cross, cutter.opts), { width: 0.05 });
+  },
+  info: (p) => printInfo(job, p),
+};
+`;
+
 export const EXAMPLES = {
   "Examples/spoke": DEFAULT_SCRIPT,
   "Examples/star6": STAR6_SCRIPT,
@@ -440,6 +478,8 @@ export const EXAMPLES = {
   "Examples/hotendPrimer": HOTEND_PRIMER_SCRIPT,
   "Examples/starCutter": STAR_CUTTER_SCRIPT,
   "Examples/buildPlate": BUILD_PLATE_SCRIPT,
+  // v108: chain methods (.reverse(), .repeat()) and placeat(grid(...), cutter)
+  "Examples/roundedRectCutter": ROUNDED_RECT_SCRIPT,
 };
 
 export const API_HELP = [

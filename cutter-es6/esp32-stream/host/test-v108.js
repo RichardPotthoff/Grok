@@ -1,0 +1,159 @@
+#!/usr/bin/env node
+// v108 unit tests: placeat composition / collapsing (nested placeat, placed seq of placeats), multi-pose placeat
+// (array, reusable iterable, function) and the one-shot iterator TypeError, grid / hexGrid / ring, the Block chain
+// methods (non-mutating), and the Examples/roundedRectCutter example.
+//   node host/test-v108.js
+import assert from "node:assert/strict";
+import { Arc, Seq, Pose, PlaceAt, Reverse, Mirror, Repeat, placeat, grid, hexGrid, ring } from "../../es6/blocks.js";
+import { siteGet } from "../../es6/site.js";
+import { DrawingRepl, EXAMPLES } from "../../es6/drawing-repl.js";
+import { gcodeLines, printerDefaults } from "../../es6/gcode.js";
+
+let n = 0;
+const ok = (c, m) => { assert.ok(c, m); n++; };
+const near = (a, b, m, e = 1e-6) => ok(Math.abs(a - b) < e, m + " (" + a + " vs " + b + ")");
+const seg = (s, a = 0, f) => new Arc(s, a, f);
+const seq = (...a) => new Seq(a);
+
+/** pen-down rows as absolute [x, y] segment ends, plus the number of pen-up travel rows */
+function walk(block) {
+  let x = 0, y = 0, th = 0;
+  const drawn = [];
+  let travel = 0;
+  for (const [s, d = 0, ex] of block.arcs()) {
+    const h = d / 2, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+    x += ch * Math.cos(th + h); y += ch * Math.sin(th + h); th += d;
+    if (ex && ex.width === 0) travel++;
+    else if (Math.abs(s) > 1e-12) drawn.push([x, y]);
+  }
+  return { drawn, travel };
+}
+const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6)))) === JSON.stringify(b.map((p) => p.map((v) => +v.toFixed(6))));
+
+// nested placeat collapses at construction: one travel, same result as the composed pose
+{
+  const part = seg(10, 2 * Math.PI);
+  part.start = [0, -10 / (2 * Math.PI), 0, null];
+  const nested = placeat([50, 50, Math.PI / 2], placeat([5, 0, 0], part));
+  ok(nested instanceof PlaceAt && nested.of === part, "placeat(P, placeat(S, b)) collapses to one PlaceAt of b");
+  near(nested.at[0], 50, "collapsed x"); near(nested.at[1], 55, "collapsed y = 50 + 5 rotated by 90°");
+  const a = walk(seq(nested)), b = walk(seq(placeat([50, 55, Math.PI / 2], part)));
+  ok(same(a.drawn, b.drawn), "collapsed placement draws where placeat(P ∘ S, b) draws");
+  ok(a.travel === b.travel, "collapsed placement: one travel (" + a.travel + " travel rows)");
+  const deep = placeat([1, 0, 0], placeat([0, 2, 0], placeat([3, 0, 0], seg(1))));
+  ok(deep instanceof PlaceAt && deep.of instanceof Arc, "three nested placeats collapse");
+  near(deep.at[0], 4, "deep collapse x"); near(deep.at[1], 2, "deep collapse y");
+  // z: the inner z wins when set, else the outer z
+  const z1 = placeat([0, 0, 0, 5], placeat([1, 0, 0], seg(1)));
+  ok(z1.at[3] === 5, "collapsed z: outer z kept when inner has none");
+  const z2 = placeat([0, 0, 0, 5], placeat([1, 0, 0, 0.2], seg(1)));
+  ok(z2.at[3] === 0.2, "collapsed z: inner z wins");
+}
+
+// a placed seq of placeats (a sub-assembly) is placed rigidly: each copy composed, still one travel per copy
+{
+  const sub = seq(placeat([0, 0, 0], seg(4)), placeat([10, 0, 0], seg(4)));
+  const placed = placeat([100, 100, Math.PI / 2], sub);
+  ok(placed instanceof Seq && placed.items.every((k) => k instanceof PlaceAt && k.of instanceof Arc), "placeat(P, seq of placeats) composes into each copy");
+  const d = walk(seq(placed)).drawn;
+  near(d[0][0], 100, "sub-assembly copy 1 x"); near(d[0][1], 104, "sub-assembly copy 1 y");
+  near(d[1][0], 100, "sub-assembly copy 2 x"); near(d[1][1], 114, "sub-assembly copy 2 y");
+}
+
+// Pose argument, unplaced blocks chain turtle-style
+{
+  const p = new Pose().init(20, 10, 0);
+  const d = walk(seq(seg(5), placeat(p, seg(5)), seg(2))).drawn;
+  near(d[1][0], 25, "Pose argument: placed at x 25"); near(d[1][1], 10, "Pose argument: placed at y 10");
+  near(d[2][0], 27, "after a placed block the next unplaced block continues turtle-style");
+  const solo = walk(placeat([7, 3, 0], seg(2))).drawn;
+  near(solo[0][0], 9, "standalone placeat travels from the frame origin"); near(solo[0][1], 3, "standalone y");
+}
+
+// multi-pose: array, reusable iterable, function returning poses
+{
+  const m = placeat([[0, 0, 0], [30, 0, 0], [0, 20, 0]], seg(5));
+  ok(m instanceof Seq && m.items.length === 3 && m.items.every((k) => k instanceof PlaceAt), "array of poses → Seq of 3 placed copies");
+  const d = walk(m).drawn;
+  ok(d.length === 3, "three copies drawn");
+  near(d[1][0], 35, "copy 2 ends at x 35"); near(d[2][1], 20, "copy 3 at y 20");
+  const reusable = { poses: [[0, 0, 0], [10, 0, 0]], [Symbol.iterator]() { return this.poses[Symbol.iterator](); } };
+  const a = walk(placeat(reusable, seg(2))).drawn, b = walk(placeat(reusable, seg(2))).drawn;
+  ok(a.length === 2 && same(a, b), "reusable iterable can be used twice");
+  const f = walk(placeat(() => [[0, 0, 0], [10, 5, 0]], seg(2))).drawn;
+  ok(f.length === 2, "function returning poses"); near(f[1][1], 5, "function copy 2 y");
+  let threw = null;
+  try { placeat((function* () { yield [0, 0, 0]; })(), seg(1)); } catch (e) { threw = e; }
+  ok(threw instanceof TypeError, "generator object (one-shot iterator) → TypeError");
+  threw = null;
+  try { placeat((function* () { yield [0, 0, 0]; })(), seg(1)); } catch (e) { threw = e; }
+  const gen = (function* () { yield [0, 0, 0]; })();
+  threw = null;
+  try { placeat(() => gen, seg(1)); } catch (e) { threw = e; }
+  ok(threw instanceof TypeError, "function returning a generator → TypeError");
+  const one = placeat([[4, 4, 0]], seg(1));
+  ok(one instanceof PlaceAt, "array with one pose → one PlaceAt");
+}
+
+// grid / hexGrid / ring
+{
+  const g = grid(3, 2, 10, 5);
+  ok(JSON.stringify(g) === JSON.stringify([[0, 0, 0], [10, 0, 0], [20, 0, 0], [20, 5, 0], [10, 5, 0], [0, 5, 0]]), "grid 3x2 serpentine");
+  const hx = hexGrid(2, 10);
+  ok(hx.length === 19 && hexGrid(1, 10).length === 7 && hexGrid(0, 10).length === 1, "hexGrid(n) has 1 + 3n(n+1) poses");
+  const key = new Set(hx.map((p) => p[0].toFixed(4) + "," + p[1].toFixed(4)));
+  ok(key.size === 19, "hexGrid poses are distinct");
+  let minD = Infinity;
+  for (let i = 0; i < 19; i++) for (let j = i + 1; j < 19; j++) minD = Math.min(minD, Math.hypot(hx[i][0] - hx[j][0], hx[i][1] - hx[j][1]));
+  near(minD, 10, "hexGrid nearest neighbours are pitch apart");
+  const r0 = ring(4, 10), r1 = ring(4, 10, { rotate: true });
+  near(r0[1][0], 0, "ring pose 1 x"); near(r0[1][1], 10, "ring pose 1 y"); near(r0[2][2], 0, "ring default heading 0");
+  near(r1[1][2], Math.PI / 2, "ring rotate: heading points outward");
+  near(ring(4, 10, { rotate: Math.PI })[0][2], Math.PI, "ring rotate number adds a heading");
+  const lib = siteGet("blocks");
+  ok(lib.grid === grid && lib.hexGrid === hexGrid && lib.ring === ring && lib.placeat === placeat, "load('blocks') exports grid, hexGrid, ring, placeat");
+  const copies = walk(placeat([100, 100, 0], placeat(ring(6, 20), seg(1)))).drawn;
+  ok(copies.length === 6 && copies.every(([x, y]) => Math.abs(Math.hypot(x - 100, y - 100) - 20) < 1 + 1e-6), "placeat(ring(...)) placed copies on the ring around [100, 100]");
+}
+
+// chain methods return new blocks and do not change the receiver
+{
+  const b = seq(seg(10), seg(5, Math.PI / 2));
+  const before = JSON.stringify([...b.arcs()].map((r) => [r[0], r[1]]));
+  const rv = b.reverse(), mi = b.mirror(), rp = b.repeat(3), am = b.addmirror(), pl = b.placeat([1, 2, 0]);
+  ok(rv instanceof Reverse && rv.of === b, ".reverse()");
+  ok(mi instanceof Mirror && mi.of === b && b.mirror(90).axisDeg === 90, ".mirror(axisDeg)");
+  ok(rp instanceof Repeat && rp.n === 3, ".repeat(n)");
+  ok(pl instanceof PlaceAt && pl.of === b, ".placeat(pose)");
+  ok(am instanceof Seq && am.items[0] === b && am.items[1] instanceof Reverse && am.items[1].of instanceof Mirror, ".addmirror() = seq(b, reverse(mirror(b)))");
+  near(b.repeat(3).length(), 3 * b.length(), ".repeat(3) length");
+  near(am.length(), 2 * b.length(), ".addmirror() length");
+  ok(b.pipe((x, k) => x.repeat(k), 2) instanceof Repeat, ".pipe(f, ...args)");
+  ok(JSON.stringify([...b.arcs()].map((r) => [r[0], r[1]])) === before && b.items.length === 2, "chain methods do not mutate the receiver");
+  // star: ray.addmirror() is not the star; seq(ray, ray.reverse()).repeat(n) is (like Examples/starCutter)
+  const ray = seq(seg(3, -Math.PI / 6), seg(15, 0), seg(4, Math.PI / 3));
+  const star = seq(ray, ray.reverse()).repeat(6);
+  near(star.interface()[0], 0, "star6 chained closes x", 1e-9); near(star.interface()[1], 0, "star6 chained closes y", 1e-9);
+}
+
+// Examples/roundedRectCutter
+{
+  ok(typeof EXAMPLES["Examples/roundedRectCutter"] === "string", "Examples/roundedRectCutter registered");
+  const r = new DrawingRepl();
+  r.consumeResult = false;
+  await r.run(EXAMPLES["Examples/roundedRectCutter"], { scriptName: "Examples/roundedRectCutter" });
+  const res = r.result;
+  const o = res.roundedRectOutline();
+  near(o.interface()[0], 0, "rounded rect outline closed x", 1e-9); near(o.interface()[1], 0, "rounded rect outline closed y", 1e-9);
+  near(o.area(), 60 * 40 - (4 - Math.PI) * 64, "rounded rect area = w·h − (4 − π)·r²", 1e-6);
+  const p = printerDefaults(res.printer || {});
+  const job = await res.print3D(p);
+  const lines = [];
+  for (const c of gcodeLines(job, p)) for (const l of c.split("\n")) lines.push(l);
+  ok(lines.length > 1000 && !lines.some((l) => /NaN|undefined|Infinity/.test(l)), "roundedRectCutter: " + lines.length + " G-code lines, no NaN");
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const l of lines) { const m = /^G1 X(\S+) Y(\S+)(?: Z\S+)? E/.exec(l); if (m) { minX = Math.min(minX, +m[1]); maxX = Math.max(maxX, +m[1]); minY = Math.min(minY, +m[2]); maxY = Math.max(maxY, +m[2]); } }
+  ok(minX > 0 && maxX < 200 && minY > 0 && maxY < 200, "roundedRectCutter on the plate x " + minX.toFixed(1) + "…" + maxX.toFixed(1) + " y " + minY.toFixed(1) + "…" + maxY.toFixed(1));
+  ok(maxX - minX > 100 && maxY - minY > 100, "roundedRectCutter: 2 x 2 grid spans both rows and columns");
+}
+console.log("v108: all " + n + " checks passed");

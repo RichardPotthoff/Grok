@@ -1492,6 +1492,15 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * es6/spoke-mesh.js: per-outline walker reuses one Slice and one Pose and steps from the previous spoke position; `_spoke` reuses its arc buffer.
 * CamPlate H=10 (Node): about 1.5x faster streaming, minor GCs 40 -> 14, allocation about 10.1 -> 3.6 KB/line. G-code byte-identical to v107l for all printable Examples and CamPlate (Node and xst_instr). Firmware JS changed (es6/blocks.js, es6/spoke-mesh.js): reflash needed. SW `cutter-offline-v107m-20261217`.
 
+## v108: placeat composition, pose patterns, Block chain methods (reflash)
+
+* es6/blocks.js `placeat(poses, block)`: one pose (Pose or [x, y, θ, z?]) records at ∘ start(block) as before; the single pen-up travel is still emitted by the enclosing seq at walk time from the tracked head pose (v107k: no initial origin move, no repeated identical moves). Nested `placeat(P, placeat(S, b))` collapses at construction to `placeat(P ∘ S, b)`; placing a seq made only of placeats (a sub-assembly) composes P into each copy. `startPoseOf(PlaceAt)` is its placed start. poses may also be an array of poses, a reusable iterable, or a function returning one (several poses → seq of placed copies); a one-shot iterator (generator object) throws TypeError. No startat, no travel merging.
+* New pose patterns, exported from blocks.js and load("blocks"): `grid(nx, ny, dx, dy)` (serpentine rows), `hexGrid(n, pitch)` (n rings around the centre, 1 + 3n(n+1) poses), `ring(n, R, {rotate})` (rotate true = heading outward, a number = outward + that heading in radians).
+* Block chain methods, returning new blocks: `.placeat(poses)`, `.addmirror()` = seq(b, reverse(mirror(b))), `.repeat(n)`, `.reverse()`, `.mirror(axisDeg)`, `.pipe(f, ...args)`. Free functions stay.
+* New Example `Examples/roundedRectCutter`: quarter outline closed with `seq(quarter, quarter.reverse()).repeat(2)`, cookieCutter, four copies with `cutter.placeat(grid(2, 2, 80, 80)).placeat([60, 60, 0])`. Node: 33,793 lines, 1,093,291 bytes, fnv1a32 d031e4a8.
+* G-code vs v107m: hotendPrimer 5379bc14, duck a3f28c7a, star 6df3a793, helixDuck f39de378, spokeCam 46b73e3d, CamPlate 836e5713 unchanged. buildPlate changed 6c30620c → 4990e369 (54,463 → 54,462 lines): the primer inside the placed duck sub-assembly is now reached by one travel straight to the primer start (52, 93) instead of a travel to the duck origin (52, 100) plus the primer's own start move; the rest of the file is identical.
+* Tests: new esp32-stream/host/test-v108.js (59 checks); es6-cb/run-node.sh, run-xs.sh and all host test-*.js pass. Firmware JS changed (es6/blocks.js, es6/site.js, es6/drawing-repl.js with the new Example in flash): reflash needed. SW `cutter-offline-v108-20261217`.
+
 ## v107g: switchable sync modes (poll / lean / ws-json / ws-bin), one board link in the app
 
 Long UART jobs crashed the board only while the app polled it (instruments: sockets 1 -> 2-3, system heap shrinking). v107g keeps the

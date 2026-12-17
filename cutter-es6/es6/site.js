@@ -26,6 +26,7 @@ import { asPose, ataArcs, biarc, line } from "./connector.js";
 import { ata } from "./ata.js";
 import { SpokeMesh } from "./spoke-mesh.js";
 import { arrange, place, plateCenter, stack, placeat, centroid, scaleToArea, centerOn } from "./place.js";
+import { grid, hexGrid, ring } from "./blocks.js";
 import { gcodeLines, gcodeStats as gcodeStatsOf, printerDefaults } from "./gcode.js";
 
 /** path → value. Paths use the same slash form as user scripts. */
@@ -133,7 +134,7 @@ site.set("blocks", {
   circle,
   nearest: (b, x, y) => asBlock(b).nearest(Number(x) || 0, Number(y) || 0),
   line, biarc, ata, ataArcs, asPose, asBlock,
-  placeat, place, arrange, stack, centroid, scaleToArea, centerOn, plateCenter,
+  placeat, grid, hexGrid, ring, place, arrange, stack, centroid, scaleToArea, centerOn, plateCenter,
   deg: Math.PI / 180,
   Block,
 });

@@ -1061,8 +1061,103 @@ export class PlaceAt extends Block {
   *arcs(ctx = {}, row) { yield* this._solo().arcs(ctx, row); }
 }
 
+/** v108: one pose? A Pose, [x, y, θ, z?], or {x|dx, y|dy, …}. */
+function isPoseArg(x) {
+  if (x instanceof Pose) return true;
+  if (Array.isArray(x)) return x.length >= 2 && typeof x[0] === "number";
+  return !!x && typeof x === "object" && typeof x.length !== "number"
+    && (typeof x.x === "number" || typeof x.dx === "number");
+}
+
+/** v108: pose argument → [x, y, θ, z | null] (z null = keep the current height). */
+function poseArg(p) {
+  if (p == null) return [0, 0, 0, null];
+  if (p instanceof Pose) return [p.x, p.y, p.th, p.z];
+  const q = pose3(p);
+  const z = typeof p.length === "number" ? p[3] : (p.z ?? p.dz);
+  return [q[0], q[1], q[2], z == null ? null : Number(z)];
+}
+
+/** v108: P ∘ S. The z of the result is S's z when S sets one, else P's. */
+function composeAt(P, S) {
+  const out = [0, 0, 0, 0];
+  composeInto(out, [P[0], P[1], P[2], 0], [S[0], S[1], S[2], 0]);
+  out[3] = S[3] != null ? S[3] : P[3];
+  return out;
+}
+
+/** v108: place one pose. Nested placeat(P, placeat(S, b)) collapses to placeat(P ∘ S, b). */
+function placeOne(at, b) {
+  if (b instanceof PlaceAt) return placeOne(composeAt(at, b.at), b.of);
+  if (b instanceof Seq && b.items.length && b.items.every((k) => k instanceof PlaceAt)) {
+    return new Seq(b.items.map((k) => placeOne(composeAt(at, k.at), k.of)));
+  }
+  return new PlaceAt(at, b);
+}
+
+/**
+ * v108: placeat(poses, block).
+ * poses: one pose (Pose or [x, y, θ, z?]), an array of poses, a reusable iterable of poses, or a
+ * function returning one. A one-shot iterator (generator object) throws TypeError.
+ * One pose → PlaceAt, which only records at ∘ start(block); the single pen-up travel is emitted by the
+ * enclosing Seq while it walks (from the tracked head pose), or from the frame origin when walked alone.
+ * Several poses → Seq of placed copies.
+ */
 export function placeat(at, block) {
-  return new PlaceAt(at, block);
+  const b = asBlock(block);
+  if (typeof at === "function") at = at();
+  if (isPoseArg(at) || at == null) return placeOne(poseArg(at), b);
+  if (typeof at[Symbol.iterator] !== "function") throw new TypeError("placeat: expected a pose, poses, or a function returning poses");
+  if (at[Symbol.iterator]() === at) throw new TypeError("placeat: one-shot iterator; pass a reusable iterable or a function returning one");
+  const copies = [];
+  for (const p of at) copies.push(placeOne(poseArg(p), b));
+  return copies.length === 1 ? copies[0] : new Seq(copies);
+}
+
+/** v108: nx × ny grid, spacing dx / dy, serpentine order (rows alternate direction). */
+export function grid(nx, ny, dx, dy) {
+  nx = Math.max(0, Math.floor(Number(nx) || 0));
+  ny = Math.max(0, Math.floor(Number(ny) || 0));
+  const out = [];
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const ii = j & 1 ? nx - 1 - i : i;
+      out.push([ii * dx, j * dy, 0]);
+    }
+  }
+  return out;
+}
+
+/** v108: hexagonal grid, n rings around the centre (1 + 3n(n+1) poses), neighbour distance pitch. */
+export function hexGrid(n, pitch) {
+  n = Math.max(0, Math.floor(Number(n) || 0));
+  const out = [[0, 0, 0]];
+  const dirs = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]]; // axial (q, r) neighbours
+  for (let k = 1; k <= n; k++) {
+    let q = -k, r = k; // corner: k steps along dirs[4]
+    for (let side = 0; side < 6; side++) {
+      for (let step = 0; step < k; step++) {
+        out.push([pitch * (q + r / 2), pitch * (Math.sqrt(3) / 2) * r, 0]);
+        q += dirs[side][0]; r += dirs[side][1];
+      }
+    }
+  }
+  return out;
+}
+
+/** v108: n poses on a circle of radius R, starting at angle 0. {rotate: true} turns each pose to point outward; a number adds that heading (radians). */
+export function ring(n, R, opts = {}) {
+  n = Math.max(0, Math.floor(Number(n) || 0));
+  const rot = opts ? opts.rotate : false;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const a = n ? (i * TAU) / n : 0;
+    let th = 0;
+    if (rot === true) th = a;
+    else if (typeof rot === "number") th = a + rot;
+    out.push([R * Math.cos(a), R * Math.sin(a), th]);
+  }
+  return out;
 }
 
 /**
@@ -1089,6 +1184,7 @@ export function trackRow(tr, r) {
  * on the target.
  */
 export function startPoseOf(b) {
+  if (b instanceof PlaceAt) return b.destPlain(); // v108: a placed block starts at at ∘ start(of)
   const s = b && b.start;
   if (s && typeof s.length === "number" && s.length >= 2) {
     return [Number(s[0]) || 0, Number(s[1]) || 0, Number(s[2]) || 0, s[3] == null ? null : Number(s[3])];
@@ -1916,3 +2012,12 @@ export function asBlock(x) {
 export function isBlock(x) {
   return x instanceof Block;
 }
+
+/** v108: chain methods return NEW blocks and never change the receiver. Free functions stay as aliases. */
+Block.prototype.placeat = function (poses) { return placeat(poses, this); };
+Block.prototype.reverse = function () { return new Reverse(this); };
+Block.prototype.mirror = function (axisDeg = 0) { return new Mirror(this, axisDeg); };
+Block.prototype.repeat = function (n) { return new Repeat(this, n); };
+/** seq(b, reverse(mirror(b))): the mirrored copy walked back, so a half outline closes into a symmetric one. */
+Block.prototype.addmirror = function () { return new Seq([this, new Reverse(new Mirror(this, 0))]); };
+Block.prototype.pipe = function (f, ...args) { return f(this, ...args); };
