@@ -10,8 +10,18 @@
  * Poses are reused; composeInto writes into caller-supplied arrays.
  */
 
-import { Block, Slice, asBlock, composeInto, pose3 } from "./blocks.js";
 import { ata, line } from "./connector.js";
+import { Block, Pose, Slice, asBlock, composeInto, pose3 } from "./blocks.js";
+
+/**
+ * v107m: per-outline walker for one SpokeMesh.arcs() run (created there, nothing at module level).
+ * Spoke positions only move forward, so the pose at s is the pose at the previous s composed with
+ * the interface of [previous s, s]. One Slice and one accumulated Pose are reused for every spoke
+ * instead of a new Slice(outline, 0, s) that walks from 0 on every spoke end.
+ */
+function outlineWalker(outline) {
+  return { outline, s: 0, p: new Pose(), slice: new Slice(outline, 0, 0) };
+}
 
 export class SpokeMesh extends Block {
   /**
@@ -89,6 +99,9 @@ export class SpokeMesh extends Block {
     const nl = Math.max(1, Math.round(this.H / this.hl));
     const extra = {};
     const result = [0, 0, undefined];
+    const wO = outlineWalker(this.oline);
+    const wI = outlineWalker(this.iline);
+    const arcBuf = [];
 
     yield* line([0, 0, 0, 0], this.ostart, { width: 0 }).arcs(ctx);
 
@@ -96,7 +109,7 @@ export class SpokeMesh extends Block {
     let lo1 = dlo * 0.5 - go;
     let zO = this.ostart[3] || 0;
     let zI = this.istart[3] || 0;
-    zO = yield* this._outline(this.oline, lo, lo1, zOf, Lo, this.wo, extra, result, ctx, zO, bead);
+    zO = yield* this._outline(wO, lo, lo1, zOf, Lo, this.wo, extra, result, ctx, zO, bead);
     lo = lo1;
 
     let li = dli * 2 + gi;
@@ -107,12 +120,12 @@ export class SpokeMesh extends Block {
       const bI = bead(zOf(li, Li));
       zO = bO.z;
       zI = bI.z;
-      this._poseAt(this.oline, this.ostart, lo, zO, this._opose, ctx);
-      this._poseAt(this.iline, this.istart, li, zI, this._ipose, ctx);
-      yield* this._spoke(this._opose, this._ipose, this.rfo, -this.rfi, this.wo, this.wi, bO.hl, bI.hl, extra, result, ctx);
+      this._poseAt(wO, this.ostart, lo, zO, this._opose, ctx);
+      this._poseAt(wI, this.istart, li, zI, this._ipose, ctx);
+      yield* this._spoke(this._opose, this._ipose, this.rfo, -this.rfi, this.wo, this.wi, bO.hl, bI.hl, extra, result, ctx, arcBuf);
 
       const li1 = li + dli - 2 * gi;
-      zI = yield* this._outline(this.iline, li, li1, zOf, Li, this.wi, extra, result, ctx, zI, bead);
+      zI = yield* this._outline(wI, li, li1, zOf, Li, this.wi, extra, result, ctx, zI, bead);
       li = li1;
 
       lo += (this.m - 1) * dlo + 2 * go;
@@ -120,12 +133,12 @@ export class SpokeMesh extends Block {
       const bI2 = bead(zOf(li, Li));
       zO = bO2.z;
       zI = bI2.z;
-      this._poseAt(this.oline, this.ostart, lo, zO, this._opose, ctx);
-      this._poseAt(this.iline, this.istart, li, zI, this._ipose, ctx);
-      yield* this._spoke(this._ipose, this._opose, -this.rfi, this.rfo, this.wi, this.wo, bI2.hl, bO2.hl, extra, result, ctx);
+      this._poseAt(wO, this.ostart, lo, zO, this._opose, ctx);
+      this._poseAt(wI, this.istart, li, zI, this._ipose, ctx);
+      yield* this._spoke(this._ipose, this._opose, -this.rfi, this.rfo, this.wi, this.wo, bI2.hl, bO2.hl, extra, result, ctx, arcBuf);
 
       const lo2 = lo + dlo - 2 * go;
-      zO = yield* this._outline(this.oline, lo, lo2, zOf, Lo, this.wo, extra, result, ctx, zO, bead);
+      zO = yield* this._outline(wO, lo, lo2, zOf, Lo, this.wo, extra, result, ctx, zO, bead);
       lo = lo2;
       li += (this.m - 1) * dli + 2 * gi;
       if (zOf(lo, Lo) > this.H + this.hl && zOf(li, Li) > this.H + this.hl) break;
@@ -136,11 +149,14 @@ export class SpokeMesh extends Block {
    * Emit an outline window. Z is the parameter height clamped to H;
    * hl ramps in at the bottom and out over the extra m turns.
    */
-  *_outline(outline, a, b, zOf, L, width, extra, result, ctx, z0, bead) {
+  *_outline(w, a, b, zOf, L, width, extra, result, ctx, z0, bead) {
+    const outline = w.outline;
     if (!(b > a)) return bead(zOf(a, L)).z;
     let z = z0;
     let s = a;
-    for (const arc of new Slice(outline, a, b).arcs(ctx)) {
+    const sl = w.slice;
+    sl.from = a; sl.to = b;
+    for (const arc of sl.arcs(ctx)) {
       const len = arc[0];
       s += len;
       const b1 = bead(zOf(s, L));
@@ -164,12 +180,14 @@ export class SpokeMesh extends Block {
    * in proportion to arc length. A single dz on the Paint would be applied
    * once per arc by the walker, so a 3-arc ATA would triple the step.
    */
-  *_spoke(from, to, r0, r1, wFrom, wTo, hlFrom, hlTo, extra, result, ctx) {
+  *_spoke(from, to, r0, r1, wFrom, wTo, hlFrom, hlTo, extra, result, ctx, arcs) {
     const block = ata(from, to, r0, r1, Infinity);
     let total = 0;
-    const arcs = [];
+    let k = 0;
     for (const arc of block.arcs(ctx)) {
-      arcs.push([arc[0], arc[1]]);
+      const e = arcs[k] || (arcs[k] = [0, 0]);
+      e[0] = arc[0]; e[1] = arc[1];
+      k++;
       total += Math.abs(arc[0]);
     }
     const dz = to[3] - from[3];
@@ -178,7 +196,8 @@ export class SpokeMesh extends Block {
     const wMid = (wFrom + wTo) / 2;
     const hlMid = (hlFrom + hlTo) / 2;
     let acc = 0;
-    for (const [len, da] of arcs) {
+    for (let j = 0; j < k; j++) {
+      const len = arcs[j][0], da = arcs[j][1];
       const f0 = total > 0 ? acc / total : 0;
       const f1 = total > 0 ? (acc + Math.abs(len)) / total : 1;
       extra.width = wMid + (0.5 * (f0 + f1) - 0.5) * dw;
@@ -195,8 +214,20 @@ export class SpokeMesh extends Block {
   }
 
   /** Write the pose at arc length `s` (plus start pose and z) into `out`. */
-  _poseAt(outline, start, s, z, out, ctx) {
-    const iface = new Slice(outline, 0, s).interface(ctx);
+  _poseAt(w, start, s, z, out, ctx) {
+    // pose(s) = pose(prev) then interface of [prev, s]; restart from 0 if s went backwards
+    const sl = w.slice;
+    if (s >= w.s) {
+      if (s > w.s) {
+        sl.from = w.s; sl.to = s;
+        w.p.add(sl.interface(ctx));
+      }
+    } else {
+      sl.from = 0; sl.to = s;
+      w.p.init(sl.interface(ctx));
+    }
+    w.s = Math.max(s, 0);
+    const iface = w.p;
     composeInto(this._tmp, start, iface);
     out[0] = this._tmp[0];
     out[1] = this._tmp[1];

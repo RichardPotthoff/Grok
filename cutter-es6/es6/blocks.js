@@ -23,6 +23,110 @@ export function sinc(x) {
 
 export const IFACE0 = { dx: 0, dy: 0, dtheta: 0, dz: 0 };
 
+/**
+ * v107m: a pose (x, y, heading th, height z), used as the scratch type for interfaces.
+ * Plain class with four number fields; recycled through the depth-indexed pools below, which are
+ * created on first use (never a mutable module-level object: preloaded XS modules are frozen).
+ */
+export class Pose {
+  constructor() { this.x = 0; this.y = 0; this.th = 0; this.z = 0; }
+
+  /** init(): zero. init(pose): copy a Pose, an array [x, y, th, z?] or {dx, dy, dtheta, dz}. init(x, y, th = 0, z = 0). */
+  init(a, b, c, d) {
+    if (a === undefined) {
+      this.x = 0; this.y = 0; this.th = 0; this.z = 0;
+    } else if (typeof a === "object" && a !== null) {
+      if (typeof a.length === "number") {
+        this.x = a[0] || 0; this.y = a[1] || 0; this.th = a[2] || 0; this.z = a[3] || 0;
+      } else {
+        this.x = a.x ?? a.dx ?? 0;
+        this.y = a.y ?? a.dy ?? 0;
+        this.th = a.th ?? a.dtheta ?? a.heading ?? a.h ?? 0;
+        this.z = a.z ?? a.dz ?? 0;
+      }
+    } else {
+      this.x = a; this.y = b || 0; this.th = c || 0; this.z = d || 0;
+    }
+    return this;
+  }
+
+  /** Compose b (Pose, array or interface object) after this, in this pose's frame. Returns this.
+   *  b's values are read into locals first, so p.add(p) is safe. */
+  add(b) {
+    let bx, by, bt, bz;
+    if (typeof b.length === "number") {
+      bx = b[0]; by = b[1]; bt = b[2] || 0; bz = b[3] || 0;
+    } else {
+      bx = b.x ?? b.dx ?? 0; by = b.y ?? b.dy ?? 0;
+      bt = b.th ?? b.dtheta ?? b.heading ?? b.h ?? 0; bz = b.z ?? b.dz ?? 0;
+    }
+    const c = Math.cos(this.th), s = Math.sin(this.th);
+    this.x += c * bx - s * by;
+    this.y += s * bx + c * by;
+    this.th += bt;
+    this.z += bz;
+    return this;
+  }
+
+  /** Compose one arc (length s, turn dtheta in radians, height change dz) after this. Returns this. */
+  addArc(s, dtheta, dz = 0) {
+    const ang = Number(dtheta) || 0;
+    const half = ang / 2;
+    const chord = Number(s) * sinc(half);
+    const bx = chord * Math.cos(half), by = chord * Math.sin(half);
+    const c = Math.cos(this.th), sn = Math.sin(this.th);
+    this.x += c * bx - sn * by;
+    this.y += sn * bx + c * by;
+    this.th += ang;
+    this.z += Number(dz) || 0;
+    return this;
+  }
+}
+
+let posePool = null, poseDepth = 0, tmpPool = null, tmp2Pool = null, tmp3Pool = null, sqPool = null;
+function poolGet(pool, d) {
+  let p = pool[d];
+  if (p === undefined) p = pool[d] = new Pose();
+  return p;
+}
+function withPose(fn) {
+  if (posePool === null) posePool = [];
+  const d = poseDepth++;
+  try { return fn(poolGet(posePool, d)); } finally { poseDepth--; }
+}
+function tmpPose() { if (tmpPool === null) tmpPool = []; return poolGet(tmpPool, poseDepth); }
+function tmpPose2() { if (tmp2Pool === null) tmp2Pool = []; return poolGet(tmp2Pool, poseDepth); }
+function tmpPose3() { if (tmp3Pool === null) tmp3Pool = []; return poolGet(tmp3Pool, poseDepth); }
+let ctxPool = null, ctxDepth = 0;
+/** v107m: a normalized copy of ctx in the recycled slot for the current wrapper depth (borrowed by the Scale / Mirror / Reverse / Offset / Paint wrappers). */
+function borrowCtx(ctx) {
+  if (ctxPool === null) ctxPool = [];
+  ctxDepth++;
+  let c = ctxPool[ctxDepth];
+  if (c === undefined) c = ctxPool[ctxDepth] = {};
+  return walkCtx(ctx, c);
+}
+function ownCtx(ctx) {
+  if (ctxPool === null) ctxPool = [];
+  let c = ctxPool[ctxDepth];
+  if (c === undefined) c = ctxPool[ctxDepth] = {};
+  return walkCtx(ctx, c);
+}
+let EMIT = null;
+
+/** acc = one composed n times (repeated squaring; step.add(step) is safe). */
+function repeatInto(acc, one, n) {
+  if (sqPool === null) sqPool = [];
+  const step = poolGet(sqPool, poseDepth).init(one);
+  let k = n;
+  while (k > 0) {
+    if (k & 1) acc.add(step);
+    k >>= 1;
+    if (k > 0) step.add(step);
+  }
+  return acc;
+}
+
 let nextId = 1;
 function uid(prefix = "b") {
   return `${prefix}_${nextId++}`;
@@ -37,7 +141,7 @@ export function pose3(p) {
   return [
     p.dx ?? p.x ?? 0,
     p.dy ?? p.y ?? 0,
-    p.dtheta ?? p.heading ?? p.h ?? 0,
+    p.dtheta ?? p.th ?? p.heading ?? p.h ?? 0,
     p.dz ?? p.z ?? 0,
   ];
 }
@@ -332,13 +436,35 @@ export class Block {
 
   /** v107h: computes every time (was a per-block Map memo of interface / length / area / count / bound). */
   _remember(kind, ctx, compute) {
-    return compute(walkCtx(ctx));
+    return compute(ctx);
   }
 
   /** @returns {[number, number, number, number]} [dx, dy, Δθ, Δz] in radians / mm */
   interface(ctx = {}) {
-    const o = this._remember("i", ctx, (c) => this.computeInterface(c));
-    return pose3(o);
+    ctxDepth++;
+    try {
+      const c = ownCtx(ctx);
+      return withPose((o) => {
+        this.ifaceInto(c, o);
+        return [o.x, o.y, o.th, o.z];
+      });
+    } finally { ctxDepth--; }
+  }
+
+  /** Interface written into `out` (Pose); ctx must be owned/normalized. Returns out. */
+  ifaceInto(ctx, out) {
+    if (posePool === null) posePool = [];
+    poseDepth++;
+    try {
+      const o = this.computeInterface(ctx, out);
+      return o === out ? out : out.init(o);
+    } finally { poseDepth--; }
+  }
+
+  /** Length with an owned ctx copy (wrappers mutate it). */
+  length(ctx = {}) {
+    ctxDepth++;
+    try { return this.computeLength(ownCtx(ctx)); } finally { ctxDepth--; }
   }
 
   /**
@@ -358,53 +484,48 @@ export class Block {
     }
     const q = Math.floor(s / L);
     const r = s - q * L;
-    const one = pose3(this.interface(ctx));
-    let acc = q > 0 ? this._repeatIface(one, q) : [0, 0, 0];
-    if (r > 1e-12) {
-      let walked = 0;
-      for (const [ss, da] of this.arcs(ctx)) {
-        const len = Math.abs(ss);
-        const next = walked + len;
-        if (len < 1e-12) {
-          if (walked >= r) break;
-          acc = composeIface(acc, arcIface(0, da));
-        } else if (next >= r) {
-          const f = (r - walked) / len;
-          acc = composeIface(acc, arcIface(ss * f, da * f));
-          break;
-        } else {
-          acc = composeIface(acc, arcIface(ss, da));
+    ctxDepth++;
+    const cc = ownCtx(ctx);
+    let p;
+    try {
+    p = withPose((acc) => {
+      const t = tmpPose();
+      this.ifaceInto(cc, t);
+      const one = tmpPose2().init(t);
+      if (q > 0) repeatInto(acc.init(), one, q); else acc.init();
+      if (r > 1e-12) {
+        let walked = 0;
+        for (const [ss, da] of this.arcs(cc)) {
+          const len = Math.abs(ss);
+          const next = walked + len;
+          if (len < 1e-12) {
+            if (walked >= r) break;
+            acc.addArc(0, da);
+          } else if (next >= r) {
+            const f = (r - walked) / len;
+            acc.addArc(ss * f, da * f);
+            break;
+          } else {
+            acc.addArc(ss, da);
+          }
+          walked = next;
         }
-        walked = next;
       }
-    }
-    const p = pose3(acc);
+      return [acc.x, acc.y, acc.th];
+    });
+    } finally { ctxDepth--; }
     out[0] = p[0];
     out[1] = p[1];
     out[2] = p[2];
     return out;
   }
 
-  _repeatIface(one, n) {
-    let acc = [0, 0, 0];
-    let step = one;
-    let k = n;
-    while (k > 0) {
-      if (k & 1) acc = composeIface(acc, step);
-      step = composeIface(step, step);
-      k >>= 1;
-    }
-    return acc;
-  }
+
 
   computeInterface(_ctx) {
     return { ...IFACE0 };
   }
 
-  /** Path length. Lazy; repeat and scale use shortcuts. */
-  length(ctx = {}) {
-    return this._remember("L", ctx, (c) => this.computeLength(c));
-  }
 
   computeLength(_ctx) {
     let n = 0;
@@ -655,12 +776,16 @@ export class Arc extends Block {
     this._ownPaint = ownPaint(fields);
   }
 
-  computeInterface(ctx) {
-    const row = emitArc(this.s, this.dtheta, ctx);
+  computeInterface(ctx, out) {
+    if (EMIT === null) EMIT = {};
+    const row = emitArc(this.s, this.dtheta, ctx, EMIT);
     const paint = this.paintObject(ctx.paint);
     let dz = paint && paint.dz != null ? paint.dz : 0;
     if (ctx.reverse) dz = -dz;
-    return arcIface(row.s, row.dtheta, dz);
+    const ang = Number(row.dtheta) || 0;
+    const half = ang / 2;
+    const chord = Number(row.s) * sinc(half);
+    return out.init(chord * Math.cos(half), chord * Math.sin(half), ang, Number(dz) || 0);
   }
 
   computeLength(ctx) {
@@ -714,7 +839,7 @@ export class Seq extends Block {
    * this: it travels from the head's actual, tracked pose (_walkPlaced).
    */
   _kids(ctx) {
-    const c = walkCtx(ctx);
+    const c = ctx;
     const items = this._hasPlaceat() ? this._planKids(c) : this.items;
     return c.reverse ? items.slice().reverse() : items;
   }
@@ -766,10 +891,14 @@ export class Seq extends Block {
     return out;
   }
 
-  computeInterface(ctx) {
-    let acc = { ...IFACE0 };
-    for (const child of this._kids(ctx)) acc = composeIface(acc, child.interface(ctx));
-    return acc;
+  computeInterface(ctx, out) {
+    const t = tmpPose();
+    out.init();
+    for (const child of this._kids(ctx)) {
+      child.ifaceInto(ctx, t);
+      out.add(t);
+    }
+    return out;
   }
 
   computeLength(ctx) {
@@ -922,7 +1051,7 @@ export class PlaceAt extends Block {
     return this._s || (this._s = new Seq([this]));
   }
 
-  computeInterface(ctx) { return this._solo().interface(ctx); }
+  computeInterface(ctx, out) { return this._solo().ifaceInto(ctx, out); }
   computeLength(ctx) { return this._solo().length(ctx); }
   computeArea(ctx) { return this._solo().area(ctx); }
   computeArcCount(ctx) { return this._solo().arcCount(ctx); }
@@ -1045,10 +1174,10 @@ export class Repeat extends Block {
     return new Slice(this.of, 0, this.n * L);
   }
 
-  computeInterface(ctx) {
-    if (this.n === 0) return { ...IFACE0 };
-    if (this.n === 1) return this.of.interface(ctx);
-    return this._asSlice(ctx).interface(ctx);
+  computeInterface(ctx, out) {
+    if (this.n === 0) return out.init();
+    if (this.n === 1) return this.of.ifaceInto(ctx, out);
+    return this._asSlice(ctx).ifaceInto(ctx, out);
   }
 
   computeLength(ctx) {
@@ -1130,33 +1259,38 @@ export class Scale extends Block {
     if (!Number.isFinite(this.k)) this.k = 1;
   }
 
-  _ctx(ctx) {
-    const c = walkCtx(ctx);
-    return { ...c, scale: c.scale * this.k, offset: c.offset * this.k };
+
+  computeInterface(ctx, out) {
+    const s0 = ctx.scale, f0 = ctx.offset;
+    ctx.scale = s0 * this.k; ctx.offset = f0 * this.k;
+    try { return this.of.ifaceInto(ctx, out); } finally { ctx.scale = s0; ctx.offset = f0; }
   }
 
-  computeInterface(ctx) {
-    return this.of.interface(this._ctx(ctx));
+  _scaled(ctx) {
+    const c = borrowCtx(ctx);
+    c.scale *= this.k;
+    c.offset *= this.k;
+    return c;
   }
 
   computeLength(ctx) {
-    return this.of.length(this._ctx(ctx));
+    try { return this.of.computeLength(this._scaled(ctx)); } finally { ctxDepth--; }
   }
 
   computeArea(ctx) {
-    return this.of.area(this._ctx(ctx));
+    try { return this.of.computeArea(this._scaled(ctx)); } finally { ctxDepth--; }
   }
 
   computeArcCount(ctx) {
-    return this.of.arcCount(this._ctx(ctx));
+    try { return this.of.computeArcCount(this._scaled(ctx)); } finally { ctxDepth--; }
   }
 
   *arcs(ctx = {}) {
-    yield* this.of.arcs(this._ctx(ctx));
+    try { yield* this.of.arcs(this._scaled(ctx)); } finally { ctxDepth--; }
   }
 
   computeBound(ctx) {
-    return this.of.bound(this._ctx(ctx));
+    try { return this.of.computeBound(this._scaled(ctx)); } finally { ctxDepth--; }
   }
 }
 
@@ -1176,31 +1310,38 @@ export class Mirror extends Block {
     this.axisDeg = Number(axisDeg) || 0;
   }
 
-  _ctx(ctx) {
-    const c = walkCtx(ctx);
-    return { ...c, mirror: c.mirror !== true, offset: -c.offset };
+
+  computeInterface(ctx, out) {
+    if (Math.abs(this.axisDeg) < 1e-12) {
+      const m0 = ctx.mirror, f0 = ctx.offset;
+      ctx.mirror = m0 !== true; ctx.offset = -f0;
+      try { return this.of.ifaceInto(ctx, out); } finally { ctx.mirror = m0; ctx.offset = f0; }
+    }
+    return new Seq([new Arc(0, this.axisDeg), new Mirror(this.of, 0), new Arc(0, -this.axisDeg)]).ifaceInto(ctx, out);
   }
 
-  computeInterface(ctx) {
-    if (Math.abs(this.axisDeg) < 1e-12) return this.of.interface(this._ctx(ctx));
-    return new Seq([new Arc(0, this.axisDeg), new Mirror(this.of, 0), new Arc(0, -this.axisDeg)]).interface(ctx);
+  _mirrored(ctx) {
+    const c = borrowCtx(ctx);
+    c.mirror = !c.mirror;
+    c.offset = -c.offset;
+    return c;
   }
 
   computeLength(ctx) {
-    return this.of.length(this._ctx(ctx));
+    try { return this.of.computeLength(this._mirrored(ctx)); } finally { ctxDepth--; }
   }
 
   computeArea(ctx) {
-    return this.of.area(this._ctx(ctx));
+    try { return this.of.computeArea(this._mirrored(ctx)); } finally { ctxDepth--; }
   }
 
   computeArcCount(ctx) {
-    return this.of.arcCount(this._ctx(ctx));
+    try { return this.of.computeArcCount(this._mirrored(ctx)); } finally { ctxDepth--; }
   }
 
   *arcs(ctx = {}) {
     if (Math.abs(this.axisDeg) < 1e-12) {
-      yield* this.of.arcs(this._ctx(ctx));
+      try { yield* this.of.arcs(this._mirrored(ctx)); } finally { ctxDepth--; }
       return;
     }
     yield* new Seq([new Arc(0, this.axisDeg), new Mirror(this.of, 0), new Arc(0, -this.axisDeg)]).arcs(ctx);
@@ -1208,7 +1349,8 @@ export class Mirror extends Block {
 
   computeBound(ctx) {
     if (Math.abs(this.axisDeg) < 1e-12) {
-      const b = this.of.bound(this._ctx(ctx));
+      let b;
+      try { b = this.of.computeBound(this._mirrored(ctx)); } finally { ctxDepth--; }
       return { cx: b.cx, cy: -b.cy, r: b.r };
     }
     return new Seq([new Arc(0, this.axisDeg), new Mirror(this.of, 0), new Arc(0, -this.axisDeg)]).bound(ctx);
@@ -1226,33 +1368,37 @@ export class Reverse extends Block {
     this.of = asBlock(of);
   }
 
-  _ctx(ctx) {
-    const c = walkCtx(ctx);
-    return { ...c, reverse: !c.reverse };
+
+  computeInterface(ctx, out) {
+    const r0 = ctx.reverse;
+    ctx.reverse = !r0;
+    try { return this.of.ifaceInto(ctx, out); } finally { ctx.reverse = r0; }
   }
 
-  computeInterface(ctx) {
-    return this.of.interface(this._ctx(ctx));
+  _reversed(ctx) {
+    const c = borrowCtx(ctx);
+    c.reverse = !c.reverse;
+    return c;
   }
 
   computeLength(ctx) {
-    return this.of.length(this._ctx(ctx));
+    try { return this.of.computeLength(this._reversed(ctx)); } finally { ctxDepth--; }
   }
 
   computeArea(ctx) {
-    return this.of.area(this._ctx(ctx));
+    try { return this.of.computeArea(this._reversed(ctx)); } finally { ctxDepth--; }
   }
 
   computeArcCount(ctx) {
-    return this.of.arcCount(this._ctx(ctx));
+    try { return this.of.computeArcCount(this._reversed(ctx)); } finally { ctxDepth--; }
   }
 
   *arcs(ctx = {}) {
-    yield* this.of.arcs(this._ctx(ctx));
+    try { yield* this.of.arcs(this._reversed(ctx)); } finally { ctxDepth--; }
   }
 
   computeBound(ctx) {
-    return this.of.bound(this._ctx(ctx));
+    try { return this.of.computeBound(this._reversed(ctx)); } finally { ctxDepth--; }
   }
 }
 
@@ -1294,8 +1440,8 @@ export class Ah extends Block {
     ]);
   }
 
-  computeInterface(ctx) {
-    return this.leaves().interface(ctx);
+  computeInterface(ctx, out) {
+    return this.leaves().ifaceInto(ctx, out);
   }
 
   computeLength(ctx) {
@@ -1340,8 +1486,10 @@ export class Orbit extends Block {
     return (out.turtlePath || []).map((seg) => [Number(seg[0]), Number(seg[1]) * DEG]);
   }
 
-  computeInterface(ctx) {
-    return this.baked(ctx).reduce((acc, [s, da]) => composeIface(acc, arcIface(s, da)), { ...IFACE0 });
+  computeInterface(ctx, out) {
+    out.init();
+    for (const [s, da] of this.baked(ctx)) out.addArc(s, da);
+    return out;
   }
 
   computeLength(ctx) {
@@ -1374,33 +1522,37 @@ export class Offset extends Block {
     this.d = Number(d) || 0;
   }
 
-  _ctx(ctx) {
-    const c = walkCtx(ctx);
-    return { ...c, offset: c.offset + this.d * c.scale };
+
+  computeInterface(ctx, out) {
+    const f0 = ctx.offset;
+    ctx.offset = f0 + this.d * ctx.scale;
+    try { return this.of.ifaceInto(ctx, out); } finally { ctx.offset = f0; }
   }
 
-  computeInterface(ctx) {
-    return this.of.interface(this._ctx(ctx));
+  _offset(ctx) {
+    const c = borrowCtx(ctx);
+    c.offset += this.d * c.scale;
+    return c;
   }
 
   computeLength(ctx) {
-    return this.of.length(this._ctx(ctx));
+    try { return this.of.computeLength(this._offset(ctx)); } finally { ctxDepth--; }
   }
 
   computeArea(ctx) {
-    return this.of.area(this._ctx(ctx));
+    try { return this.of.computeArea(this._offset(ctx)); } finally { ctxDepth--; }
   }
 
   computeArcCount(ctx) {
-    return this.of.arcCount(this._ctx(ctx));
+    try { return this.of.computeArcCount(this._offset(ctx)); } finally { ctxDepth--; }
   }
 
   *arcs(ctx = {}) {
-    yield* this.of.arcs(this._ctx(ctx));
+    try { yield* this.of.arcs(this._offset(ctx)); } finally { ctxDepth--; }
   }
 
   computeBound(ctx) {
-    return this.of.bound(this._ctx(ctx));
+    try { return this.of.computeBound(this._offset(ctx)); } finally { ctxDepth--; }
   }
 }
 
@@ -1424,10 +1576,10 @@ export class Helix extends Block {
     this.ew_top = Number(opts.ew_top) || 0.5;
   }
 
-  computeInterface(ctx) {
-    const base = this.outline.interface(ctx);
-    const p = pose3(base);
-    return { dx: p[0], dy: p[1], dtheta: p[2], dz: this.H };
+  computeInterface(ctx, out) {
+    this.outline.ifaceInto(ctx, out);
+    out.z = this.H;
+    return out;
   }
 
   computeLength(ctx) {
@@ -1567,9 +1719,10 @@ export class Paint extends Block {
     this._ownPaint = ownPaint(style) || ownPaint(fields);
   }
 
-  computeInterface(ctx) {
-    const paint = this.paintObject(ctx.paint);
-    return this.of.interface({ ...ctx, paint });
+  computeInterface(ctx, out) {
+    const p0 = ctx.paint;
+    ctx.paint = this.paintObject(p0);
+    try { return this.of.ifaceInto(ctx, out); } finally { ctx.paint = p0; }
   }
 
   computeLength(ctx) {
@@ -1585,9 +1738,9 @@ export class Paint extends Block {
   }
 
   *arcs(ctx = {}) {
-    const c = walkCtx(ctx);
-    const paint = this.paintObject(c.paint);
-    yield* this.of.arcs({ ...c, paint });
+    const c = borrowCtx(ctx);
+    c.paint = this.paintObject(c.paint);
+    try { yield* this.of.arcs(c); } finally { ctxDepth--; }
   }
 
   computeBound(ctx) {
@@ -1633,15 +1786,14 @@ export class Slice extends Block {
    * prefix costs one period walk plus a divmod, not a walk of the
    * whole distance.
    */
-  computeInterface(ctx) {
-    const L = this.of.length(ctx);
-    if (!(L > 0) || this.to <= this.from) return { ...IFACE0 };
+  computeInterface(ctx, out) {
+    const L = this.of.computeLength(ctx);
+    if (!(L > 0) || this.to <= this.from) return out.init();
     if (!Number.isFinite(this.to)) {
-      let acc = { ...IFACE0 };
-      for (const [s, da] of this.arcs(ctx)) acc = composeIface(acc, arcIface(s, da));
-      return acc;
+      out.init();
+      for (const [s, da] of this.arcs(ctx)) out.addArc(s, da);
+      return out;
     }
-    const one = pose3(this.of.interface(ctx));
     const a = this.from;
     const b = this.to;
     const q0 = Math.floor(a / L);
@@ -1649,48 +1801,45 @@ export class Slice extends Block {
     const q1 = Math.floor(b / L);
     const r1 = b - q1 * L;
     if (q0 === q1) {
-      return this._window(ctx, r0, r1);
+      return this._window(ctx, r0, r1, out);
     }
-    let acc = this._window(ctx, r0, L);
+    this._window(ctx, r0, L, out);
     const full = q1 - q0 - 1;
-    if (full > 0) acc = composeIface(acc, this._repeat(one, full));
-    if (r1 > 1e-12) acc = composeIface(acc, this._window(ctx, 0, r1));
-    return acc;
-  }
-
-  /** Interface of one period, composed n times. */
-  _repeat(one, n) {
-    let acc = { ...IFACE0 };
-    let step = one;
-    let k = n;
-    while (k > 0) {
-      if (k & 1) acc = composeIface(acc, step);
-      step = composeIface(step, step);
-      k >>= 1;
+    const t = tmpPose();
+    if (full > 0) {
+      this.of.ifaceInto(ctx, t);
+      const one = tmpPose2().init(t);
+      const rp = tmpPose3().init();
+      repeatInto(rp, one, full);
+      out.add(rp);
     }
-    return acc;
+    if (r1 > 1e-12) {
+      this._window(ctx, 0, r1, t);
+      out.add(t);
+    }
+    return out;
   }
 
-  /** Interface of the source from arc length a to b, both in [0, L]. */
-  _window(ctx, a, b) {
-    if (b <= a + 1e-12) return { ...IFACE0 };
-    let acc = { ...IFACE0 };
+  _window(ctx, a, b, out) {
+    out.init();
+    if (b <= a + 1e-12) return out;
+    const t = tmpPose2();
     let sAcc = 0;
     for (const [s, da] of this.of.arcs(ctx)) {
       const len = Math.abs(s);
       const next = sAcc + len;
       if (len < 1e-12) {
-        if (sAcc >= a && sAcc <= b) acc = composeIface(acc, arcIface(0, da));
+        if (sAcc >= a && sAcc <= b) out.addArc(0, da);
       } else if (next > a && sAcc < b) {
         const u = Math.max(0, a - sAcc);
         const v = Math.min(len, b - sAcc);
         const f = (v - u) / len;
-        if (f > 1e-12) acc = composeIface(acc, arcIface(s * f, da * f));
+        if (f > 1e-12) out.addArc(s * f, da * f);
       }
       sAcc = next;
       if (sAcc >= b) break;
     }
-    return acc;
+    return out;
   }
 
   computeArea(ctx) {

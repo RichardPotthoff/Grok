@@ -1486,6 +1486,12 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * Board: the site libraries are plain objects built once in es6/site.js at preload and frozen into flash (never written), so the same paths work in a job. buildPlate now loads HotendPrimer from `Examples/hotendPrimer` on the board too (job `devScripts: ["Examples/hotendPrimer"]`); its own text is 2,173 chars (was 2,644), the primer example 1,409 chars is compiled separately (compile memory is checked for it like for a device script).
 * G-code unchanged: star 6df3a793 (15,692 lines), buildPlate 6c30620c (54,463), duck a3f28c7a (35,075), hotendPrimer 5379bc14, spokeCam 46b73e3d, helixDuck f39de378 (Node and xst_instr). Firmware files changed: es6/site.js, es6/drawing-repl.js, es6/blocks.js (Ref removed), esp32-stream/job-runner.js, plus the /app/ bundle. Reflash needed. SW cutter-offline-v107l-20261216.
 
+## v107m: Pose class, fewer allocations in interface / spoke mesh
+
+* es6/blocks.js: `Pose` (x, y, th, z; `init`, `add`, `addArc`) and internal `ifaceInto(ctx, out)` replace the per-compose `{dx, dy, dtheta, dz}` objects; recycled scratch Poses / ctx copies are depth-indexed and created on first use (preload-safe). Scale / Mirror / Reverse / Offset / Paint use recycled ctx copies instead of spreads.
+* es6/spoke-mesh.js: per-outline walker reuses one Slice and one Pose and steps from the previous spoke position; `_spoke` reuses its arc buffer.
+* CamPlate H=10 (Node): about 1.5x faster streaming, minor GCs 40 -> 14, allocation about 10.1 -> 3.6 KB/line. G-code byte-identical to v107l for all printable Examples and CamPlate (Node and xst_instr). Firmware JS changed (es6/blocks.js, es6/spoke-mesh.js): reflash needed. SW `cutter-offline-v107m-20261217`.
+
 ## v107g: switchable sync modes (poll / lean / ws-json / ws-bin), one board link in the app
 
 Long UART jobs crashed the board only while the app polled it (instruments: sockets 1 -> 2-3, system heap shrinking). v107g keeps the
