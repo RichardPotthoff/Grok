@@ -10,8 +10,8 @@
  * Poses are reused; composeInto writes into caller-supplied arrays.
  */
 
-import { ata, line } from "./connector.js";
-import { Block, Pose, Slice, asBlock, composeInto, pose3 } from "./blocks.js";
+import { line } from "./connector.js";
+import { Ata, Block, Pose, Slice, asBlock, composeInto, pose3 } from "./blocks.js";
 
 /**
  * v107m: per-outline walker for one SpokeMesh.arcs() run (created there, nothing at module level).
@@ -101,7 +101,7 @@ export class SpokeMesh extends Block {
     const result = [0, 0, undefined];
     const wO = outlineWalker(this.oline);
     const wI = outlineWalker(this.iline);
-    const arcBuf = [];
+    const spoke = new Ata(); // v108a: one Ata reused for every spoke
 
     yield* line([0, 0, 0, 0], this.ostart, { width: 0 }).arcs(ctx);
 
@@ -122,7 +122,7 @@ export class SpokeMesh extends Block {
       zI = bI.z;
       this._poseAt(wO, this.ostart, lo, zO, this._opose, ctx);
       this._poseAt(wI, this.istart, li, zI, this._ipose, ctx);
-      yield* this._spoke(this._opose, this._ipose, this.rfo, -this.rfi, this.wo, this.wi, bO.hl, bI.hl, extra, result, ctx, arcBuf);
+      yield* this._spoke(this._opose, this._ipose, this.rfo, -this.rfi, this.wo, this.wi, bO.hl, bI.hl, extra, result, ctx, spoke);
 
       const li1 = li + dli - 2 * gi;
       zI = yield* this._outline(wI, li, li1, zOf, Li, this.wi, extra, result, ctx, zI, bead);
@@ -135,7 +135,7 @@ export class SpokeMesh extends Block {
       zI = bI2.z;
       this._poseAt(wO, this.ostart, lo, zO, this._opose, ctx);
       this._poseAt(wI, this.istart, li, zI, this._ipose, ctx);
-      yield* this._spoke(this._ipose, this._opose, -this.rfi, this.rfo, this.wi, this.wo, bI2.hl, bO2.hl, extra, result, ctx, arcBuf);
+      yield* this._spoke(this._ipose, this._opose, -this.rfi, this.rfo, this.wi, this.wo, bI2.hl, bO2.hl, extra, result, ctx, spoke);
 
       const lo2 = lo + dlo - 2 * go;
       zO = yield* this._outline(wO, lo, lo2, zOf, Lo, this.wo, extra, result, ctx, zO, bead);
@@ -180,24 +180,21 @@ export class SpokeMesh extends Block {
    * in proportion to arc length. A single dz on the Paint would be applied
    * once per arc by the walker, so a 3-arc ATA would triple the step.
    */
-  *_spoke(from, to, r0, r1, wFrom, wTo, hlFrom, hlTo, extra, result, ctx, arcs) {
-    const block = ata(from, to, r0, r1, Infinity);
+  *_spoke(from, to, r0, r1, wFrom, wTo, hlFrom, hlTo, extra, result, ctx, spoke) {
+    // v108a: rewrite the one reused Ata (3 Arcs) instead of building a new ata() block per spoke
+    spoke.init(from, to, r0, r1, Infinity);
+    const kids = spoke.children;
     let total = 0;
-    let k = 0;
-    for (const arc of block.arcs(ctx)) {
-      const e = arcs[k] || (arcs[k] = [0, 0]);
-      e[0] = arc[0]; e[1] = arc[1];
-      k++;
-      total += Math.abs(arc[0]);
-    }
+    for (let j = 0; j < 3; j++) total += Math.abs(kids[j].s);
     const dz = to[3] - from[3];
     const dw = wTo - wFrom;
     const dhl = hlTo - hlFrom;
     const wMid = (wFrom + wTo) / 2;
     const hlMid = (hlFrom + hlTo) / 2;
     let acc = 0;
-    for (let j = 0; j < k; j++) {
-      const len = arcs[j][0], da = arcs[j][1];
+    for (let j = 0; j < 3; j++) {
+      const len = kids[j].s, da = kids[j].dtheta;
+      if (len === 0 && da === 0) continue; // unused (zeroed) arc
       const f0 = total > 0 ? acc / total : 0;
       const f1 = total > 0 ? (acc + Math.abs(len)) / total : 1;
       extra.width = wMid + (0.5 * (f0 + f1) - 0.5) * dw;

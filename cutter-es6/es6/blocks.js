@@ -1022,6 +1022,27 @@ export class Seq extends Block {
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /**
+ * v108a: reusable arc-tangent-arc connector. An Ata is a Seq of 3 pre-allocated Arcs; init(from, to, r0, r1, rt, extra)
+ * rewrites those Arcs in place, so one Ata can stand for every spoke of a SpokeMesh.
+ * ata(from, to, r0, r1, rt, extra) is new Ata().init(...). children is an alias of the Seq's items.
+ */
+export class Ata extends Seq {
+  constructor(fields = {}) {
+    super([new Arc(0, 0), new Arc(0, 0), new Arc(0, 0)], fields);
+    this.children = this.items;
+  }
+
+  /**
+   * Arc, tangent, arc from pose 'from' to pose 'to' (written in the start frame). r0 and r1 are signed radii
+   * (positive = left); rt curves the tangent (omitted or +/-Infinity: straight). Returns this, or a Paint of this
+   * when extra sets a paint field (stroke, width, ...), exactly like ata() did.
+   */
+  init(from, to, r0, r1, rt, extra) {
+    return ataInto(this, from, to, r0, r1, rt, extra);
+  }
+}
+
+/**
  * v107: placeat([x, y, θ, z?], block) — print block with its origin placed at the pose [x, y, θ] of the
  * ENCLOSING seq's own frame (the seq starts at [0, 0, 0]); z (optional) is the absolute nozzle height of the
  * travel: higher → Z up first, lower → Z down last, null keeps the current z. When the walk reaches it, the seq
@@ -2021,3 +2042,321 @@ Block.prototype.repeat = function (n) { return new Repeat(this, n); };
 /** seq(b, reverse(mirror(b))): the mirrored copy walked back, so a half outline closes into a symmetric one. */
 Block.prototype.addmirror = function () { return new Seq([this, new Reverse(new Mirror(this, 0))]); };
 Block.prototype.pipe = function (f, ...args) { return f(this, ...args); };
+
+// ---- v108a: ata geometry, moved from connector.js; writes its 3 arcs straight into an Ata's pre-allocated Arcs ----
+
+function ataNum(v, d = 0) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+}
+
+function ataWrap(a) {
+  return Math.atan2(Math.sin(a), Math.cos(a));
+}
+
+/** Relative pose of b in the frame of a, as numbers (no array). */
+function ataRel(from, to, k) {
+  const fa = from == null ? null : from, fb = to == null ? null : to;
+  let ax = 0, ay = 0, ath = 0, bx = 0, by = 0, bth = 0;
+  if (fa != null) {
+    if (typeof fa.length === "number" && fa.length >= 3 && typeof fa[0] === "number") { ax = ataNum(fa[0]); ay = ataNum(fa[1]); ath = ataNum(fa[2]); }
+    else if (typeof fa === "object") { const at = fa.at || fa.startPoint; ax = ataNum(fa.dx ?? fa.x ?? at?.[0]); ay = ataNum(fa.dy ?? fa.y ?? at?.[1]); ath = ataNum(fa.dtheta ?? fa.heading ?? fa.h ?? fa.startAngle); }
+    else throw new Error("pose must be [x, y, θ, z?] or {dx, dy, dtheta, dz}");
+  }
+  if (fb != null) {
+    if (typeof fb.length === "number" && fb.length >= 3 && typeof fb[0] === "number") { bx = ataNum(fb[0]); by = ataNum(fb[1]); bth = ataNum(fb[2]); }
+    else if (typeof fb === "object") { const at = fb.at || fb.startPoint; bx = ataNum(fb.dx ?? fb.x ?? at?.[0]); by = ataNum(fb.dy ?? fb.y ?? at?.[1]); bth = ataNum(fb.dtheta ?? fb.heading ?? fb.h ?? fb.startAngle); }
+    else throw new Error("pose must be [x, y, θ, z?] or {dx, dy, dtheta, dz}");
+  }
+  const th = -ath;
+  const dx = bx - ax;
+  const dy = by - ay;
+  if (k === 0) return dx * Math.cos(th) - dy * Math.sin(th);
+  if (k === 1) return dx * Math.sin(th) + dy * Math.cos(th);
+  return bth - ath;
+}
+
+function ataPaintOf(opts) {
+  if (!opts) return null;
+  const fields = {};
+  let any = false;
+  for (const key of ["stroke", "width", "dw", "hl", "dhl", "dz", "fill", "dash", "line"]) {
+    if (opts[key] != null) {
+      fields[key] = opts[key];
+      any = true;
+    }
+  }
+  return any ? fields : null;
+}
+
+function ataSet(a, i, s, dtheta) {
+  const arc = a.items[i];
+  arc.s = Number(s) || 0;
+  arc.dtheta = Number(dtheta) || 0;
+}
+
+/**
+ * Fill the Ata a (3 arcs, start frame) for the connector from -> to. Returns a, or a Paint of a for extra.
+ * Same cases and results as the former connector.js ata().
+ */
+export function ataInto(a, from, to, r0, r1, rt, extra) {
+  if (rt && typeof rt === "object") {
+    extra = rt;
+    rt = extra.rt;
+  }
+  const rx = ataRel(from, to, 0), ry = ataRel(from, to, 1), dh = ataRel(from, to, 2);
+  const i0 = r0 == null || !Number.isFinite(Number(r0));
+  const i1 = r1 == null || !Number.isFinite(Number(r1));
+  const paint = ataPaintOf(extra);
+  if (i0 && i1 && rt != null && Number.isFinite(Number(rt)) && !Object.is(Number(rt), 0) && !Object.is(Number(rt), -0)) {
+    ataCorner(a, rx, ry, dh, Number(rt));
+    return paint ? new Paint(a, paint) : a;
+  }
+  if (i0 || i1) {
+    const big = 1e6;
+    const R0 = i0 ? big * (Object.is(r0, -Infinity) ? -1 : 1) : ataNum(r0, 0);
+    const R1 = i1 ? big * (Object.is(r1, -Infinity) ? -1 : 1) : ataNum(r1, 0);
+    ataInto(a, from, to, R0, R1, rt);
+    ataFlattenWide(a);
+    return paint ? new Paint(a, paint) : a;
+  }
+  const R0 = ataNum(r0, 0);
+  const R1 = ataNum(r1, 0);
+  if (Math.abs(R0) < 1e-9 && Math.abs(R1) < 1e-9) {
+    ataLine(a, rx, ry, dh);
+    return paint ? new Paint(a, paint) : a;
+  }
+  if (Math.abs(R0) < 1e-9) ataPointArc(a, rx, ry, dh, R1, false);
+  else if (Math.abs(R1) < 1e-9) ataPointArc(a, rx, ry, dh, R0, true);
+  else if (rt == null || !Number.isFinite(Number(rt))) ataBlockInto(a, rx, ry, dh, R0, R1);
+  else ataCurveInto(a, rx, ry, dh, R0, R1, Number(rt));
+  return paint ? new Paint(a, paint) : a;
+}
+
+/** Turn of the same sign as r, so s = r·Δθ is never negative. */
+function ataPosTurn(delta, r) {
+  let t = ataWrap(delta);
+  if (r > 0 && t < 0) t += 2 * Math.PI;
+  if (r < 0 && t > 0) t -= 2 * Math.PI;
+  return Math.abs(t) < 1e-12 ? 0 : t;
+}
+
+/** Interface of the Ata's 3 arcs from the origin: writes [x, y, θ] into out (an array of 3). */
+function ataEnd(a, out) {
+  let x = 0, y = 0, th = 0;
+  for (let i = 0; i < 3; i++) {
+    const s = a.items[i].s, ang = a.items[i].dtheta, half = ang / 2;
+    const chord = s * (Math.abs(half) < 1e-12 ? 1 : Math.sin(half) / half);
+    x += chord * Math.cos(th + half);
+    y += chord * Math.sin(th + half);
+    th += ang;
+  }
+  out[0] = x; out[1] = y; out[2] = th;
+  return out;
+}
+
+/** Turn, straight, turn. End pose matches exactly. */
+function ataLine(a, rx, ry, dh) {
+  const len = Math.hypot(rx, ry);
+  if (len < 1e-9) {
+    ataSet(a, 0, 0, dh); ataSet(a, 1, 0, 0); ataSet(a, 2, 0, 0);
+    return;
+  }
+  const aim = Math.atan2(ry, rx);
+  ataSet(a, 0, 0, aim); ataSet(a, 1, len, 0); ataSet(a, 2, 0, ataWrap(dh - aim));
+}
+
+/** A very large radius is a straight side. Collapse it to Δθ = 0. */
+function ataFlattenWide(a) {
+  for (let i = 0; i < 3; i++) {
+    const arc = a.items[i];
+    if (Math.abs(arc.dtheta) > 1e-6 && Math.abs(arc.s / arc.dtheta) > 1e5) arc.dtheta = 0;
+  }
+}
+
+function ataCorner(a, rx, ry, dh, rt) {
+  const turn = ataPosTurn(dh, rt);
+  const left1x = -Math.sin(dh), left1y = Math.cos(dh);
+  const px = rx + rt * left1x;
+  const py = ry + rt * left1y;
+  let t;
+  if (Math.abs(Math.sin(dh)) > 1e-8) t = (rt - py) / Math.sin(dh);
+  else if (Math.abs(py - rt) < 1e-6) t = 0;
+  else return ataLine(a, rx, ry, dh);
+  const cx = px + t * Math.cos(dh);
+  const t0x = cx;
+  const t1x = cx - rt * left1x;
+  const t1y = rt - rt * left1y;
+  const s0 = t0x;
+  const s1 = Math.hypot(rx - t1x, ry - t1y);
+  if (s0 < -1e-9 || s1 < -1e-9) return ataLine(a, rx, ry, dh);
+  ataSet(a, 0, Math.abs(s0), 0); ataSet(a, 1, rt * turn, turn); ataSet(a, 2, s1, 0);
+  const e = ataEnd(a, a._e || (a._e = [0, 0, 0]));
+  if (Math.hypot(e[0] - rx, e[1] - ry) + Math.abs(ataWrap(e[2] - dh)) > 1e-3) return ataLine(a, rx, ry, dh);
+}
+
+/** One radius is zero: hinge, tangent line, arc — or arc, line, hinge. */
+function ataPointArc(a, rx, ry, dh, r, startArc) {
+  const cx = startArc ? 0 : rx - r * Math.sin(dh);
+  const cy = startArc ? r : ry + r * Math.cos(dh);
+  const px = startArc ? rx : 0;
+  const py = startArc ? ry : 0;
+  const toCenter = Math.atan2(cy - py, cx - px);
+  const toPoint = Math.atan2(py - cy, px - cx);
+  const d = Math.hypot(cx - px, cy - py);
+  if (d < Math.abs(r) - 1e-9) throw new Error("ata: point inside circle");
+  const alpha = Math.asin(Math.max(-1, Math.min(1, Math.abs(r) / d))) * Math.sign(r || 1);
+  let found = false;
+  let bestCost = 0;
+  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0;
+  const e = a._e || (a._e = [0, 0, 0]);
+  for (let q = 0; q < 4; q++) {
+    const phi = q === 0 ? toCenter - alpha : q === 1 ? toCenter + alpha : q === 2 ? toPoint - alpha : toPoint + alpha;
+    const turn = ataPosTurn(startArc ? phi : dh - phi, r);
+    const s = r * turn;
+    let a0s, a0t, a2s, a2t;
+    if (startArc) {
+      a0s = s; a0t = turn;
+      a2s = 0; a2t = ataWrap(dh - phi);
+    } else {
+      a0s = 0; a0t = phi;
+      a2s = s; a2t = turn;
+    }
+    const tx = cx + r * Math.sin(phi);
+    const ty = cy - r * Math.cos(phi);
+    const lineLen = Math.hypot((startArc ? rx : tx) - (startArc ? tx : 0), (startArc ? ry : ty) - (startArc ? ty : 0));
+    ataSet(a, 0, a0s, a0t); ataSet(a, 1, lineLen, 0); ataSet(a, 2, a2s, a2t);
+    ataEnd(a, e);
+    const err = Math.hypot(e[0] - rx, e[1] - ry) + Math.abs(ataWrap(e[2] - dh));
+    if (err > 1e-3) continue;
+    const cost = Math.abs(s) + lineLen;
+    if (!found || cost < bestCost) {
+      found = true; bestCost = cost;
+      b0 = a.items[0].s; b1 = a.items[0].dtheta; b2 = lineLen; b3 = 0; b4 = a.items[2].s; b5 = a.items[2].dtheta;
+    }
+  }
+  if (!found) throw new Error("ata: no tangent");
+  ataSet(a, 0, b0, b1); ataSet(a, 1, b2, b3); ataSet(a, 2, b4, b5);
+}
+
+function ataBlockInto(a, rx, ry, dh, r0, r1) {
+  const c1x = rx - r1 * Math.sin(dh);
+  const c1y = ry + r1 * Math.cos(dh);
+  const vx = c1x;
+  const vy = c1y - r0;
+  const d = Math.hypot(vx, vy);
+  const base = Math.atan2(vy, vx);
+  let found = false;
+  let bestCost = 0;
+  let b0 = 0, b1 = 0, b2 = 0, b4 = 0, b5 = 0;
+  for (let k = 0; k < 4; k++) {
+    const internal = k >= 2;
+    const R1 = internal ? -r1 : r1;
+    const dr = R1 - r0;
+    if (d < Math.abs(dr) - 1e-9) continue;
+    const alpha = Math.asin(Math.max(-1, Math.min(1, dr / d)));
+    const raw = (k & 1) === 0 ? base - alpha : base - Math.PI + alpha;
+    const phi = internal ? raw + Math.PI : raw;
+    const turn0 = ataPosTurn(phi, r0);
+    const s0 = r0 * turn0;
+    const t0x = r0 * Math.sin(turn0);
+    const t0y = r0 * (1 - Math.cos(turn0));
+    const t1x = c1x + r1 * Math.sin(phi);
+    const t1y = c1y - r1 * Math.cos(phi);
+    const lx = t1x - t0x;
+    const ly = t1y - t0y;
+    const line = Math.hypot(lx, ly);
+    const dir = Math.atan2(ly, lx);
+    if (line > 1e-8 && Math.abs(ataWrap(dir - phi)) > 1e-4) continue;
+    const turn1 = ataPosTurn(dh - phi, r1);
+    const s1 = r1 * turn1;
+    const endx = t1x + r1 * (Math.sin(dh) - Math.sin(phi));
+    const endy = t1y - r1 * (Math.cos(dh) - Math.cos(phi));
+    const err = Math.hypot(endx - rx, endy - ry) + Math.abs(ataWrap(phi + turn1 - dh));
+    if (err > 1e-4 || s0 < -1e-9 || s1 < -1e-9) continue;
+    const cost = Math.abs(s0) + line + Math.abs(s1);
+    if (!found || cost < bestCost) {
+      found = true; bestCost = cost;
+      b0 = s0; b1 = turn0; b2 = line; b4 = s1; b5 = turn1;
+    }
+  }
+  if (!found) throw new Error("ata: no tangent");
+  ataSet(a, 0, b0, b1); ataSet(a, 1, b2, 0); ataSet(a, 2, b4, b5);
+}
+
+/** Middle arc of radius rt, tangent to both end circles (see the former ataCurve). */
+function ataCurveInto(a, rx, ry, dh, r0, r1, rt) {
+  const c1x = rx - r1 * Math.sin(dh);
+  const c1y = ry + r1 * Math.cos(dh);
+  let ok = Object.is(rt, 0) || Object.is(rt, -0) ? false : ataSolveCurve(a, rt, rx, ry, dh, r0, r1, c1x, c1y);
+  if (!ok) {
+    const span = Math.max(Math.abs(r0), Math.abs(r1), Math.hypot(c1x, c1y - r0), 1) * 16;
+    const works = (v) => Math.abs(v) > 1e-6 && ataSolveCurve(a, v, rx, ry, dh, r0, r1, c1x, c1y);
+    let max = span;
+    let min = -span;
+    for (let v = span; v > 1e-3; v *= 0.6) if (works(v)) max = v;
+    for (let v = span; v > 1e-3; v *= 0.6) if (works(-v)) min = -v;
+    const radius = Object.is(rt, -0) || rt < 0 ? min : max;
+    ok = ataSolveCurve(a, radius, rx, ry, dh, r0, r1, c1x, c1y);
+  }
+  if (!ok) ataBlockInto(a, rx, ry, dh, r0, r1);
+}
+
+function ataCircleHits(x0, y0, r0, x1, y1, r1, out) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const d = Math.hypot(dx, dy);
+  if (d < 1e-9) return 0;
+  const h = (d * d + r0 * r0 - r1 * r1) / (2 * d);
+  const k2 = r0 * r0 - h * h;
+  if (k2 < -1e-8) return 0;
+  const k = Math.sqrt(Math.max(0, k2));
+  const ux = dx / d;
+  const uy = dy / d;
+  const px = x0 + h * ux;
+  const py = y0 + h * uy;
+  if (k < 1e-9) { out[0] = px; out[1] = py; return 1; }
+  out[0] = px - k * uy; out[1] = py + k * ux;
+  out[2] = px + k * uy; out[3] = py - k * ux;
+  return 2;
+}
+
+function ataSolveCurve(a, rt, rx, ry, dh, r0, r1, c1x, c1y) {
+  const hits = a._h || (a._h = [0, 0, 0, 0]);
+  const n = ataCircleHits(0, r0, Math.abs(rt - r0), c1x, c1y, Math.abs(rt - r1), hits);
+  let found = false;
+  let bestCost = 0;
+  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0;
+  const e = a._e || (a._e = [0, 0, 0]);
+  for (let i = 0; i < n; i++) {
+    const ctx = hits[2 * i], cty = hits[2 * i + 1];
+    const l0x = ctx - 0, l0y = cty - r0, sc0 = rt - r0;
+    const len0 = Math.hypot(l0x, l0y);
+    if (len0 < 1e-9 || Math.abs(sc0) < 1e-9) continue;
+    const f0 = Math.sign(sc0) / len0;
+    const l1x = ctx - c1x, l1y = cty - c1y, sc1 = rt - r1;
+    const len1 = Math.hypot(l1x, l1y);
+    if (len1 < 1e-9 || Math.abs(sc1) < 1e-9) continue;
+    const f1 = Math.sign(sc1) / len1;
+    const phi0 = Math.atan2(-l0x * f0, l0y * f0);
+    const phi1 = Math.atan2(-l1x * f1, l1y * f1);
+    const turn0 = ataPosTurn(phi0, r0);
+    const turnM = ataPosTurn(phi1 - phi0, rt);
+    const turn1 = ataPosTurn(dh - phi1, r1);
+    const s0 = r0 * turn0;
+    const sm = rt * turnM;
+    const s1 = r1 * turn1;
+    if (s0 < -1e-9 || sm < -1e-9 || s1 < -1e-9) continue;
+    ataSet(a, 0, s0, turn0); ataSet(a, 1, sm, turnM); ataSet(a, 2, s1, turn1);
+    ataEnd(a, e);
+    const err = Math.hypot(e[0] - rx, e[1] - ry) + Math.abs(ataWrap(e[2] - dh));
+    if (err > 1e-3) continue;
+    const cost = s0 + sm + s1;
+    if (!found || cost < bestCost) {
+      found = true; bestCost = cost;
+      b0 = s0; b1 = turn0; b2 = sm; b3 = turnM; b4 = s1; b5 = turn1;
+    }
+  }
+  if (found) { ataSet(a, 0, b0, b1); ataSet(a, 1, b2, b3); ataSet(a, 2, b4, b5); }
+  return found;
+}

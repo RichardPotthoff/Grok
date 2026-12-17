@@ -1501,6 +1501,13 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * G-code vs v107m: hotendPrimer 5379bc14, duck a3f28c7a, star 6df3a793, helixDuck f39de378, spokeCam 46b73e3d, CamPlate 836e5713 unchanged. buildPlate changed 6c30620c → 4990e369 (54,463 → 54,462 lines): the primer inside the placed duck sub-assembly is now reached by one travel straight to the primer start (52, 93) instead of a travel to the duck origin (52, 100) plus the primer's own start move; the rest of the file is identical.
 * Tests: new esp32-stream/host/test-v108.js (59 checks); es6-cb/run-node.sh, run-xs.sh and all host test-*.js pass. Firmware JS changed (es6/blocks.js, es6/site.js, es6/drawing-repl.js with the new Example in flash): reflash needed. SW `cutter-offline-v108-20261217`.
 
+## v108a: reusable Ata block for SpokeMesh (reflash)
+* New class Ata extends Seq in es6/blocks.js: 3 pre-allocated Arcs, init(from, to, r0, r1, rt, extra) rewrites them in place and returns the Ata (or a Paint of it when extra sets paint, like ata()). children is an alias of items. The ata geometry moved from connector.js into blocks.js and now writes straight into those Arcs (no temporary arc arrays or result objects); ata(...) = new Ata().init(...). ataArcs() now goes through ata() for every case. Ata exported from blocks.js and load("blocks").
+* SpokeMesh.arcs() creates one Ata and _spoke() calls spoke.init(from, to, r0, r1, Infinity) and reads the 3 Arcs directly, instead of a new ata() block (Seq + 3 Arcs) and the arcBuf copy per spoke. Zero (0, 0) arcs are skipped.
+* Behaviour note: ata() now always returns 3 arcs; cases that used to return fewer (e.g. a zero-length line: 1 hinge arc) are padded with (0, 0) arcs, which emit nothing.
+* Node CamPlate H=10 (median of 3): stream about 55.8 -> 52.7 ms, minor GCs 14 -> 12, sampled allocation about 3.64 -> 3.15 KB/line.
+* G-code byte-identical to v108: CamPlate 87514c08, buildPlate 4990e369, spokeCam 46b73e3d, roundedRectCutter d031e4a8, starCutter 6df3a793, duckCookieCutter a3f28c7a, hotendPrimer 5379bc14, helixDuck f39de378. test-v108.js 69 checks; es6-cb/run-node.sh, run-xs.sh (xst64 + xst_instr) and all host test-*.js pass. Firmware JS changed (blocks.js, connector.js, site.js, spoke-mesh.js): reflash needed. SW cutter-offline-v108a-20261217.
+
 ## v107g: switchable sync modes (poll / lean / ws-json / ws-bin), one board link in the app
 
 Long UART jobs crashed the board only while the app polled it (instruments: sockets 1 -> 2-3, system heap shrinking). v107g keeps the

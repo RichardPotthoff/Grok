@@ -4,7 +4,7 @@
 // methods (non-mutating), and the Examples/roundedRectCutter example.
 //   node host/test-v108.js
 import assert from "node:assert/strict";
-import { Arc, Seq, Pose, PlaceAt, Reverse, Mirror, Repeat, placeat, grid, hexGrid, ring } from "../../es6/blocks.js";
+import { Arc, Seq, Ata, Pose, PlaceAt, Reverse, Mirror, Repeat, placeat, grid, hexGrid, ring } from "../../es6/blocks.js";
 import { siteGet } from "../../es6/site.js";
 import { DrawingRepl, EXAMPLES } from "../../es6/drawing-repl.js";
 import { gcodeLines, printerDefaults } from "../../es6/gcode.js";
@@ -155,5 +155,22 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   for (const l of lines) { const m = /^G1 X(\S+) Y(\S+)(?: Z\S+)? E/.exec(l); if (m) { minX = Math.min(minX, +m[1]); maxX = Math.max(maxX, +m[1]); minY = Math.min(minY, +m[2]); maxY = Math.max(maxY, +m[2]); } }
   ok(minX > 0 && maxX < 200 && minY > 0 && maxY < 200, "roundedRectCutter on the plate x " + minX.toFixed(1) + "…" + maxX.toFixed(1) + " y " + minY.toFixed(1) + "…" + maxY.toFixed(1));
   ok(maxX - minX > 100 && maxY - minY > 100, "roundedRectCutter: 2 x 2 grid spans both rows and columns");
+}
+// v108a: reusable Ata (Seq of 3 pre-allocated Arcs) with init()
+{
+  const { ata } = await import("../../es6/connector.js");
+  const rows = (b) => JSON.stringify([...b.arcs()].map((r) => [r[0], r[1], r[2] ? { ...r[2] } : null]));
+  const a = new Ata();
+  ok(a instanceof Seq && a.children.length === 3 && a.children === a.items, "Ata extends Seq with 3 children");
+  const kids = a.children.slice();
+  const cases = [[[0, 0, 0], [10, 5, 1], 1, -0.5, Infinity], [[5, 5, 0.3], [-2, 9, -1], 2, 3, 4], [[0, 0, 0], [10, 5, 1], 0, 0], [[0, 0, 0], [10, 5, 1], 0, 2], [[0, 0, 0], [10, 5, 1], Infinity, Infinity, 2]];
+  for (const c of cases) ok(a.init(...c) === a && rows(a) === rows(ata(...c)), "Ata.init" + JSON.stringify(c.slice(1)) + " == ata(...)");
+  ok(a.children.every((k, i) => k === kids[i]), "Ata.init reuses the same 3 Arc objects");
+  const p = a.init([0, 0, 0], [10, 5, 1], 1, -0.5, Infinity, { width: 0.7 });
+  ok(p !== a && rows(p) === rows(ata([0, 0, 0], [10, 5, 1], 1, -0.5, Infinity, { width: 0.7 })), "Ata.init with extra returns a Paint like ata()");
+  a.init([0, 0, 0], [10, 5, 1], 1, -0.5, Infinity);
+  ok([...a.arcs()].every((r) => !r[2] || r[2].width == null), "reuse after a painted init carries no paint");
+  const { siteGet } = await import("../../es6/site.js");
+  ok(siteGet("blocks").Ata === Ata, 'load("blocks").Ata exported');
 }
 console.log("v108: all " + n + " checks passed");
