@@ -2039,8 +2039,8 @@ Block.prototype.placeat = function (poses) { return placeat(poses, this); };
 Block.prototype.reverse = function () { return new Reverse(this); };
 Block.prototype.mirror = function (axisDeg = 0) { return new Mirror(this, axisDeg); };
 Block.prototype.repeat = function (n) { return new Repeat(this, n); };
-/** seq(b, reverse(mirror(b))): the mirrored copy walked back, so a half outline closes into a symmetric one. */
-Block.prototype.addmirror = function () { return new Seq([this, new Reverse(new Mirror(this, 0))]); };
+/** v108b: seq(b, reverse(b)): appends b mirrored across the plane perpendicular to its end heading, so a half outline closes into a symmetric one. */
+Block.prototype.addmirror = function () { return new Seq([this, new Reverse(this)]); };
 Block.prototype.pipe = function (f, ...args) { return f(this, ...args); };
 
 // ---- v108a: ata geometry, moved from connector.js; writes its 3 arcs straight into an Ata's pre-allocated Arcs ----

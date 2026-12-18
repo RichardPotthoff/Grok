@@ -65,8 +65,14 @@ export function centroid(block) {
 /** v106: block scaled uniformly so |area| = targetArea (mm² in, mm² out: scale k = √(target / |area|)). */
 export function scaleToArea(block, targetArea) {
   const b = asBlock(block);
+  // v108b: the outline must be closed (largest example gap: cam inner line 1.4e-5 mm) ...
+  const e = b.interface();
+  const gap = Math.hypot(e[0], e[1]);
+  if (gap > Math.max(1e-3, 1e-6 * b.length())) throw new RangeError("scaleToArea: outline is not closed (gap " + gap.toFixed(4) + " mm)");
   const a = Math.abs(b.area());
-  if (!(a > 0) || !(targetArea > 0)) return b;
+  // ... and have a non-zero area; otherwise it would scale by ~1e8 and exhaust memory
+  if (!(a > 1e-9)) throw new RangeError("scaleToArea: outline area is near zero");
+  if (!(targetArea > 0)) return b;
   return new Scale(b, Math.sqrt(targetArea / a));
 }
 

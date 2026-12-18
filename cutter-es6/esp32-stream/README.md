@@ -1508,6 +1508,13 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * Node CamPlate H=10 (median of 3): stream about 55.8 -> 52.7 ms, minor GCs 14 -> 12, sampled allocation about 3.64 -> 3.15 KB/line.
 * G-code byte-identical to v108: CamPlate 87514c08, buildPlate 4990e369, spokeCam 46b73e3d, roundedRectCutter d031e4a8, starCutter 6df3a793, duckCookieCutter a3f28c7a, hotendPrimer 5379bc14, helixDuck f39de378. test-v108.js 69 checks; es6-cb/run-node.sh, run-xs.sh (xst64 + xst_instr) and all host test-*.js pass. Firmware JS changed (blocks.js, connector.js, site.js, spoke-mesh.js): reflash needed. SW cutter-offline-v108a-20261217.
 
+## v108b: fix .addmirror(), guard scaleToArea
+* Block.prototype.addmirror() is now seq(b, reverse(b)) instead of seq(b, reverse(mirror(b))). reverse(b) is b mirrored across the plane perpendicular to its end heading, so b.addmirror() closes a half outline into a symmetric one (ata(...).addmirror().repeat(n) is a star). The old version flipped the angle signs, so the turns cancelled and the outline had zero area, which made cookieCutter scale it by ~1e8 and crash Safari.
+* scaleToArea (es6/place.js) now checks the outline first: it throws RangeError "scaleToArea: outline is not closed (gap X mm)" when the distance from the end point back to the start (hypot of interface() x, y) is more than max(1e-3, 1e-6 * length) mm. Largest gap among the example outlines: the cam inner line in spokeCam, 1.4e-5 mm; duck, star, rounded rectangle, star6, helixDuck and the cam outer line close to within 3e-14 mm.
+* scaleToArea also throws RangeError "scaleToArea: outline area is near zero" when |area| <= 1e-9, instead of scaling by a huge factor. Behaviour change: an exactly zero area used to return the block unscaled.
+* Examples/starCutter, Examples/buildPlate (starOutline) and Examples/roundedRectCutter now use .addmirror().repeat(n).
+* G-code byte-identical to v108a. Firmware JS changed (blocks.js, place.js, drawing-repl.js): reflash needed. SW cutter-offline-v108b-20261218.
+
 ## v107g: switchable sync modes (poll / lean / ws-json / ws-bin), one board link in the app
 
 Long UART jobs crashed the board only while the app polled it (instruments: sockets 1 -> 2-3, system heap shrinking). v107g keeps the

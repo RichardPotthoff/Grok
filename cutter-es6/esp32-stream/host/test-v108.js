@@ -125,14 +125,15 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   ok(mi instanceof Mirror && mi.of === b && b.mirror(90).axisDeg === 90, ".mirror(axisDeg)");
   ok(rp instanceof Repeat && rp.n === 3, ".repeat(n)");
   ok(pl instanceof PlaceAt && pl.of === b, ".placeat(pose)");
-  ok(am instanceof Seq && am.items[0] === b && am.items[1] instanceof Reverse && am.items[1].of instanceof Mirror, ".addmirror() = seq(b, reverse(mirror(b)))");
+  ok(am instanceof Seq && am.items[0] === b && am.items[1] instanceof Reverse && am.items[1].of === b, ".addmirror() = seq(b, reverse(b)) (v108b)");
   near(b.repeat(3).length(), 3 * b.length(), ".repeat(3) length");
   near(am.length(), 2 * b.length(), ".addmirror() length");
   ok(b.pipe((x, k) => x.repeat(k), 2) instanceof Repeat, ".pipe(f, ...args)");
   ok(JSON.stringify([...b.arcs()].map((r) => [r[0], r[1]])) === before && b.items.length === 2, "chain methods do not mutate the receiver");
-  // star: ray.addmirror() is not the star; seq(ray, ray.reverse()).repeat(n) is (like Examples/starCutter)
+  // v108b: star = ray.addmirror().repeat(n) (like Examples/starCutter)
   const ray = seq(seg(3, -Math.PI / 6), seg(15, 0), seg(4, Math.PI / 3));
-  const star = seq(ray, ray.reverse()).repeat(6);
+  const star = ray.addmirror().repeat(6);
+  ok(star.area() > 0, "star6 via addmirror has positive area " + star.area().toFixed(2));
   near(star.interface()[0], 0, "star6 chained closes x", 1e-9); near(star.interface()[1], 0, "star6 chained closes y", 1e-9);
 }
 
@@ -156,6 +157,23 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   ok(minX > 0 && maxX < 200 && minY > 0 && maxY < 200, "roundedRectCutter on the plate x " + minX.toFixed(1) + "…" + maxX.toFixed(1) + " y " + minY.toFixed(1) + "…" + maxY.toFixed(1));
   ok(maxX - minX > 100 && maxY - minY > 100, "roundedRectCutter: 2 x 2 grid spans both rows and columns");
 }
+// v108b: addmirror closes outlines; scaleToArea guards near-zero area
+{
+  const quarter = seq(seg(22), seg(8 * Math.PI / 2, Math.PI / 2), seg(12));
+  const rr = quarter.addmirror().repeat(2);
+  near(rr.interface()[0], 0, "rounded rect via addmirror closed x", 1e-9); near(rr.interface()[1], 0, "rounded rect via addmirror closed y", 1e-9);
+  near(rr.area(), 60 * 40 - (4 - Math.PI) * 64, "rounded rect via addmirror area", 1e-6);
+  const { scaleToArea } = await import("../../es6/place.js");
+  const throws = (f) => { try { f(); return false; } catch (e) { return e instanceof RangeError; } };
+  ok(throws(() => scaleToArea(seg(10), 2000)), "scaleToArea throws RangeError on an open path (single line)");
+  ok(throws(() => scaleToArea(seq(seg(10), seg(5, Math.PI / 2)), 2000)), "scaleToArea throws RangeError on an open seq");
+  { let msg = ""; try { scaleToArea(new Ata().init([0, 0, 0], [20, 10, Math.PI / 2], 5, 5, Infinity), 2000); } catch (err) { msg = err.message; } ok(/not closed \(gap \d/.test(msg), "scaleToArea open ata: message gives the gap: " + msg); }
+  const ray2 = seq(seg(3, -Math.PI / 6), seg(15, 0), seg(4, Math.PI / 3));
+  ok(throws(() => scaleToArea(seq(ray2, new Reverse(new Mirror(ray2, 0))).repeat(6), 2000)), "scaleToArea throws on the open, near-zero-area outline of the old addmirror");
+  { let msg = ""; try { scaleToArea(seq(seg(10), seg(0, Math.PI), seg(10), seg(0, Math.PI)), 2000); } catch (err) { msg = err.message; } ok(/area is near zero/.test(msg), "scaleToArea throws on a closed zero-area (there-and-back) path: " + msg); }
+  near(Math.abs(scaleToArea(rr, 2000).area()), 2000, "scaleToArea still scales a normal outline", 1e-3);
+}
+
 // v108a: reusable Ata (Seq of 3 pre-allocated Arcs) with init()
 {
   const { ata } = await import("../../es6/connector.js");
