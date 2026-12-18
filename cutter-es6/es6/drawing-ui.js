@@ -64,25 +64,36 @@ function fillPass(ctx, root, use, base, tol) {
   let hd = use.startAngle || 0;
   let open = false;
   let fill = null;
+  let moved = false; // v108c: a pen-up move happened inside the open fill path
   const close = () => {
     if (open && fill) ctx.fill();
     open = false;
   };
+  // v108c: pen-up moves do not end the fill path; the next pen-down arc starts a new subpath
+  // (moveTo), so opposite-wound loops (glyph holes) are punched out by the nonzero fill rule.
+  // The path is filled when a pen-down arc changes the fill colour, or at the end.
   for (const [s, da, extra] of root.arcs({ paint: base })) {
     const src = extra || {};
-    const next = src.fill != null ? src.fill : base.fill;
     const w = src.width != null ? src.width : base.width;
     const penUp = w === 0 && !src.dash;
-    if (open && (next !== fill || penUp)) close();
-    fill = next;
-    if (fill && !penUp) {
-      if (!open) {
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.fillStyle = INK[fill] || fill;
-        open = true;
+    if (penUp) {
+      moved = true;
+    } else {
+      const next = src.fill != null ? src.fill : base.fill;
+      if (open && next !== fill) close();
+      fill = next;
+      if (fill) {
+        if (!open) {
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.fillStyle = INK[fill] || fill;
+          open = true;
+        } else if (moved) {
+          ctx.moveTo(x, y);
+        }
+        traceArc(ctx, x, y, hd, s, da, tol);
       }
-      traceArc(ctx, x, y, hd, s, da, tol);
+      moved = false;
     }
     [x, y, hd] = stepTo(x, y, hd, s, da);
   }

@@ -191,4 +191,96 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   const { siteGet } = await import("../../es6/site.js");
   ok(siteGet("blocks").Ata === Ata, 'load("blocks").Ata exported');
 }
+// v108c: BulgePolyline / cxfGlyph, the CXF "b" glyph, brickwork of the scaled "b"
+{
+  const { BulgePolyline, cxfGlyph, reverseBulges, Scale, Offset, Slice } = await import("../../es6/blocks.js");
+  const { brickGenerator, spansAt } = await import("../../es6/brickwork.js");
+  const blocks = siteGet("blocks");
+  ok(blocks.BulgePolyline === BulgePolyline && blocks.cxfGlyph === cxfGlyph, 'load("blocks") exports BulgePolyline and cxfGlyph');
+  const glyphB = "[0062] b\nPLC 0,0,0,0,9,0,0.25,9,0,0.25,6,0,2.5,6,-0.4142,4,4.5,0,4,1.5,-0.4142,2.5,0,0\nPLC 3.75,1.5,0,3.75,4.5,0.4142,2.5,5.75,0,0.25,5.75,0,0.25,0.25,0,2.5,0.25,0.4142\n";
+  const outerV = [0, 0, 0, 0, 9, 0, 0.25, 9, 0, 0.25, 6, 0, 2.5, 6, -0.4142, 4, 4.5, 0, 4, 1.5, -0.4142, 2.5, 0, 0];
+  const holeV = [3.75, 1.5, 0, 3.75, 4.5, 0.4142, 2.5, 5.75, 0, 0.25, 5.75, 0, 0.25, 0.25, 0, 2.5, 0.25, 0.4142];
+  const equiv = (poly) => {
+    const m = poly.segments, items = [], corners = poly.closed ? m : m - 1;
+    for (let i = 0; i < m; i++) {
+      const g = poly.segment(i);
+      items.push(new Arc(g.s, g.turn));
+      if (i < corners) { const h = poly._hinge(i + 1); if (Math.abs(h) > 1e-12) items.push(new Arc(0, h)); }
+    }
+    return new Seq(items);
+  };
+  const same = (a, b) => {
+    const ra = [...a.arcs()].map((r) => [r[0], r[1]]), rb = [...b.arcs()].map((r) => [r[0], r[1]]);
+    return ra.length === rb.length && ra.every((r, i) => Math.abs(r[0] - rb[i][0]) < 1e-9 && Math.abs(r[1] - rb[i][1]) < 1e-9);
+  };
+  const polys = [
+    new BulgePolyline(outerV, { closed: true }),
+    new BulgePolyline(holeV, { closed: true }),
+    new BulgePolyline([0, 0, 0.5, 3, 1, -0.3, 5, -2, 0, 1, -3, 0.8]),
+    new BulgePolyline([[0, 0, 1], [2, 0], [2, 2], [0, 2]], { closed: true }),
+    new BulgePolyline(outerV.concat(outerV.slice(0, 3)), { closed: true }), // repeated closing vertex dropped
+  ];
+  ok(polys[4].vertexCount === 8, "closed BulgePolyline drops a repeated closing vertex");
+  const ctxs = [{}, { reverse: true }, { mirror: true }, { reverse: true, mirror: true }, { scale: 2.4 }, { offset: 0.3 },
+    { offset: -0.2, mirror: true, scale: 0.5 }, { reverse: true, offset: 0.25 }, { reverse: true, scale: 3, offset: -0.1 }];
+  for (const p of polys) {
+    const q = equiv(p);
+    let all = true;
+    for (const c of ctxs) {
+      const pc = { ...c };
+      all = all && same({ arcs: () => p.arcs(pc) }, { arcs: () => q.arcs(c) })
+        && Math.abs(p.length(c) - q.length(c)) < 1e-9 && Math.abs(p.area(c) - q.area(c)) < 1e-9
+        && p.interface(c).every((x, i) => Math.abs(x - q.interface(c)[i]) < 1e-9)
+        && Math.abs(p.bound(c).r - q.bound(c).r) < 1e-9 && p.arcCount(c) === q.arcCount(c);
+    }
+    all = all && same(new Slice(p, 1, 7), new Slice(q, 1, 7)) && same(new Reverse(new Mirror(p)), new Reverse(new Mirror(q)))
+      && same(new Offset(new Scale(p, 1.7), 0.1), new Offset(new Scale(q, 1.7), 0.1));
+    ok(all, "BulgePolyline == equivalent Seq of Arcs (rows, length, area, interface, bound, count; reverse/mirror/scale/offset/slice)");
+  }
+  const outer = polys[0], hole = polys[1];
+  ok(outer.area() < 0 && hole.area() > 0, "QCAD b: outer loop CW (negative area), hole CCW (positive area)");
+  const outerCCW = new BulgePolyline(reverseBulges(outer.v), { closed: true });
+  near(outerCCW.area(), -outer.area(), "reverseBulges flips the area sign", 1e-9);
+  const pts = (b) => { let x = 0, y = 0, th = 0; const o = []; for (const [s, d = 0] of b.arcs()) { const h = d / 2, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h; x += ch * Math.cos(th + h); y += ch * Math.sin(th + h); th += d; o.push([x, y]); } return o; };
+  const raw = cxfGlyph(glyphB, { ccw: false });
+  ok(raw.area() < 0, "cxfGlyph ccw:false keeps QCAD winding");
+  const g = cxfGlyph(glyphB);
+  ok(g instanceof Seq && g.items.length === 2, "cxfGlyph(b) is a seq of 2 placed loops");
+  // loops as drawn in glyph coordinates: absolute pen-down points
+  const abs = [];
+  { let x = 0, y = 0, th = 0; for (const [s, d = 0, ex] of g.arcs()) { const h = d / 2, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h; x += ch * Math.cos(th + h); y += ch * Math.sin(th + h); th += d; if (!(ex && ex.width === 0)) abs.push([x, y]); } }
+  const verts = [];
+  for (const v of [reverseBulges(outerV), reverseBulges(holeV)]) for (let i = 0; i < v.length; i += 3) verts.push([v[i], v[i + 1]]);
+  ok(verts.every(([vx, vy]) => abs.some(([x, y]) => Math.hypot(x - vx, y - vy) < 1e-9)), "cxfGlyph keeps every glyph vertex in place (only winding reversed)");
+  near(outerCCW.area(), 23.784247, "b outer area (CCW)", 1e-5);
+  near(g.area(), 31.780274752473204 / (2.4 * 2.4), "b net area = outer - hole", 1e-9);
+  ok(g.area() > 0 && g.area() < outerCCW.area(), "b net area positive and smaller than the outer loop");
+  const k = 2.4, b = new Scale(g, k);
+  near(b.area(), 31.780274752473204, "scaled b net area", 1e-9);
+  const layers = new Map();
+  const stats = {};
+  let count = 0, minW = Infinity;
+  for (const [, , w, layer, span] of brickGenerator(b, { stats })) { count++; minW = Math.min(minW, w); if (!layers.has(layer)) layers.set(layer, new Set()); layers.get(layer).add(span); }
+  const hist = {};
+  for (const s of layers.values()) hist[s.size] = (hist[s.size] || 0) + 1;
+  ok(count === 220 && layers.size === 108, "scaled b brickwork: 220 bricks in 108 layers (" + count + ", " + layers.size + ")");
+  ok(hist[1] === 42 && hist[2] === 66 && Object.keys(hist).length === 2, "scaled b: 1-span layers (stem, bowl bottom) and 2-span layers (hole) " + JSON.stringify(hist));
+  ok(!stats.unmatched && minW >= 0.5, "scaled b: no unmatched cuts, no brick narrower than wmin (min " + minW.toFixed(3) + ")");
+  const spans = [];
+  for (const q of spansAt(b, 7.3)) spans.push([q[0], q[1]]);
+  ok(spans.length === 2 && Math.abs(spans[0][1] - spans[0][0] - 0.6) < 1e-9 && Math.abs(spans[1][1] - spans[1][0] - 0.6) < 1e-9, "scaled b at y = 7.3: stem and bowl wall both 0.6 mm");
+  // L, A, AR, PL
+  const la = cxfGlyph("# c\nL 0,0,3,0\nA 3,1,1,270,0\nAR 0,0,2,0,90\nPL 0,0,0,1,1,0.5\n");
+  ok(la instanceof Seq && la.items.length === 4, "cxfGlyph parses L, A, AR and PL");
+  near(cxfGlyph("A 0,0,2,0,90").of.length(), Math.PI, "A quarter arc length = r * pi/2", 1e-12);
+  near(cxfGlyph("A 0,0,2,0,90").of.interface()[2], Math.PI / 2, "A is CCW", 1e-12);
+  near(cxfGlyph("AR 0,0,2,0,90").of.interface()[2], -3 * Math.PI / 2, "AR is CW (from 0 to 90 clockwise = 270 deg)", 1e-12);
+  const r = new DrawingRepl();
+  r.consumeResult = false;
+  await r.run(EXAMPLES["Examples/cxfBrickwork"], { scriptName: "Examples/cxfBrickwork" });
+  ok(r.result && typeof r.result.render2D === "function" && Math.abs(r.result.b.area() - 31.780274752473204) < 1e-9, "Examples/cxfBrickwork runs");
+  const shown = [];
+  await r.result.render2D({ show: (blk, o) => shown.push(o) });
+  ok(shown.length === 2 && shown[0].fill === "accent", "Examples/cxfBrickwork render2D shows the filled b and its brickwork");
+}
 console.log("v108: all " + n + " checks passed");

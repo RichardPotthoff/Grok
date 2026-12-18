@@ -462,6 +462,37 @@ return {
 };
 `;
 
+export const CXF_BRICKWORK_SCRIPT = `// CXF glyph "b" (QCAD font format) as a filled 2D shape and as a brickwork cross-section.
+// PLC = closed bulge polyline (x, y, bulge per vertex, bulge = tan(turn / 4)). QCAD draws the outer
+// loop CW and the hole CCW; cxfGlyph reverses the loops so the outer loop is CCW and the hole CW
+// (solid on the left). The loops are placed with placeat, joined by pen-up travels (no connector).
+const { cxfGlyph, scale, placeat } = await load("blocks");
+const { brickPreview, brickStats } = await load("brickwork");
+
+const glyphB = \`[0062] b
+PLC 0,0,0,0,9,0,0.25,9,0,0.25,6,0,2.5,6,-0.4142,4,4.5,0,4,1.5,-0.4142,2.5,0,0
+PLC 3.75,1.5,0,3.75,4.5,0.4142,2.5,5.75,0,0.25,5.75,0,0.25,0.25,0,2.5,0.25,0.4142\`;
+
+const glyph = cxfGlyph(glyphB);          // outer CCW, hole CW
+const k = 2.4;                          // wall 0.25 units -> 0.6 mm
+const b = scale(glyph, k);
+const opts = { hl: 0.2, wmin: 0.5, wmax: 1.0 };
+
+return {
+  name: "cxf b",
+  glyphB,
+  glyph,
+  b,
+  block: b,
+  render2D(ui) {
+    const st = brickStats(b, opts);
+    print("b wall", 0.25 * k, "mm, area", b.area().toFixed(3), "mm^2, bricks", st.count);
+    ui.show(b, { name: "b", fill: "accent", stroke: "ink", width: 0.05 });
+    ui.show(brickPreview(b, opts), { at: [6 * k, 0], name: "b brickwork", width: 0.05 });
+  },
+};
+`;
+
 export const EXAMPLES = {
   "Examples/spoke": DEFAULT_SCRIPT,
   "Examples/star6": STAR6_SCRIPT,
@@ -480,6 +511,7 @@ export const EXAMPLES = {
   "Examples/buildPlate": BUILD_PLATE_SCRIPT,
   // v108: chain methods (.reverse(), .repeat()) and placeat(grid(...), cutter)
   "Examples/roundedRectCutter": ROUNDED_RECT_SCRIPT,
+  "Examples/cxfBrickwork": CXF_BRICKWORK_SCRIPT,
 };
 
 export const API_HELP = [

@@ -2360,3 +2360,191 @@ function ataSolveCurve(a, rt, rx, ry, dh, r0, r1, c1x, c1y) {
   if (found) { ataSet(a, 0, b0, b1); ataSet(a, 1, b2, b3); ataSet(a, 2, b4, b5); }
   return found;
 }
+
+/* ------------------------------------------------------------------------- *
+ * v108c: bulge polylines (DXF / QCAD CXF convention) and CXF glyphs.
+ * ------------------------------------------------------------------------- */
+
+/**
+ * v108c: a polyline of vertices with bulges, b = tan(turn / 4) of the segment that starts at the vertex
+ * (positive = CCW, 0 = straight). One arc per segment plus a hinge at every corner, computed on the fly
+ * (no Arc objects). The block's own frame starts at the first vertex, heading along the first segment's
+ * start tangent, so placeat(startPose, poly) puts it back at its vertices.
+ * verts: flat [x0, y0, b0, x1, y1, b1, ...] or [[x, y, b?], ...]. closed joins the last vertex to the first.
+ */
+export class BulgePolyline extends Block {
+  constructor(verts = [], opts = {}, fields = {}) {
+    if (opts === true) opts = { closed: true };
+    super("bulgePolyline", fields);
+    const v = [];
+    if (verts.length && Array.isArray(verts[0])) {
+      for (const p of verts) v.push(Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 0);
+    } else {
+      for (let i = 0; i + 1 < verts.length; i += 3) v.push(Number(verts[i]) || 0, Number(verts[i + 1]) || 0, Number(verts[i + 2]) || 0);
+    }
+    this.closed = !!(opts && opts.closed);
+    // a closed polyline that repeats its first vertex at the end: drop the repeat
+    const n0 = v.length / 3;
+    if (this.closed && n0 > 1 && Math.hypot(v[3 * n0 - 3] - v[0], v[3 * n0 - 2] - v[1]) < 1e-12) v.length -= 3;
+    this.v = v;
+    this._ownPaint = ownPaint(fields);
+  }
+
+  get vertexCount() { return this.v.length / 3; }
+
+  /** Number of segments (closed: one more, back to the first vertex). */
+  get segments() {
+    const n = this.vertexCount;
+    return this.closed ? (n > 1 ? n : 0) : Math.max(0, n - 1);
+  }
+
+  /** Segment i: start point, turn, arc length, start and end tangent (radians, absolute). */
+  segment(i) {
+    const v = this.v, n = this.vertexCount, j = (i + 1) % n;
+    const x0 = v[3 * i], y0 = v[3 * i + 1], b = v[3 * i + 2];
+    const dx = v[3 * j] - x0, dy = v[3 * j + 1] - y0;
+    const chord = Math.hypot(dx, dy);
+    const turn = 4 * Math.atan(b);
+    const h = Math.abs(turn) / 2;
+    const s = h < 1e-12 ? chord : (chord * h) / Math.sin(h);
+    const ts = Math.atan2(dy, dx) - turn / 2;
+    return { x: x0, y: y0, turn, s, ts, te: ts + turn };
+  }
+
+  /** [x0, y0, th0]: first vertex and start tangent of the first segment (for placeat). */
+  get startPose() {
+    if (!this.segments) return [this.v[0] || 0, this.v[1] || 0, 0];
+    const g = this.segment(0);
+    return [g.x, g.y, g.ts];
+  }
+
+  /** Corner hinge before segment i (i = segments: the closing corner of a closed polyline). */
+  _hinge(i) {
+    const m = this.segments;
+    const prev = this.segment((i - 1 + m) % m), next = this.segment(i % m);
+    return wrapAngle(next.ts - prev.te);
+  }
+
+  computeInterface(ctx, out) {
+    out.init();
+    for (const [s, da] of this.arcs(ctx)) out.addArc(s, da);
+    const paint = this.paintObject(ctx.paint);
+    let dz = paint && paint.dz != null ? paint.dz : 0;
+    if (ctx.reverse) dz = -dz;
+    out.z += Number(dz) || 0;
+    return out;
+  }
+
+  *arcs(ctx = {}, row) {
+    const reuse = row && typeof row.length === "number";
+    const out = reuse ? row : [0, 0, undefined];
+    const emit = {};
+    let extra = this.paintObject(ctx.paint) || undefined;
+    if (extra && ctx.reverse) extra = flipGradients(extra);
+    const m = this.segments;
+    if (!m) return;
+    const corners = this.closed ? m : m - 1; // hinge k lies between segment k and segment k + 1
+    if (!ctx.reverse) {
+      for (let i = 0; i < m; i++) {
+        const g = this.segment(i);
+        const e = emitArc(g.s, g.turn, ctx, emit);
+        out[0] = e.s; out[1] = e.dtheta; out[2] = extra;
+        yield out;
+        if (i < corners) {
+          const h = this._hinge(i + 1);
+          if (Math.abs(h) > 1e-12) {
+            const f = emitArc(0, h, ctx, emit);
+            out[0] = f.s; out[1] = f.dtheta; out[2] = extra;
+            yield out;
+          }
+        }
+      }
+    } else {
+      // like Seq: rows last to first, each row unchanged (reverse does not negate turns)
+      for (let i = m - 1; i >= 0; i--) {
+        if (i < corners) {
+          const h = this._hinge(i + 1);
+          if (Math.abs(h) > 1e-12) {
+            const f = emitArc(0, h, ctx, emit);
+            out[0] = f.s; out[1] = f.dtheta; out[2] = extra;
+            yield out;
+          }
+        }
+        const g = this.segment(i);
+        const e = emitArc(g.s, g.turn, ctx, emit);
+        out[0] = e.s; out[1] = e.dtheta; out[2] = extra;
+        yield out;
+      }
+    }
+  }
+}
+
+/**
+ * v108c: reverse the winding of a closed bulge polyline in (x, y): vertices last to first, and the bulge of
+ * edge i -> i+1 moves (negated) to the reversed edge i+1 -> i. Every vertex stays where it was.
+ * Returns a flat [x, y, b, ...] list.
+ */
+export function reverseBulges(v) {
+  const n = v.length / 3, out = [];
+  for (let j = 0; j < n; j++) {
+    const i = n - 1 - j;            // reversed vertex j is original vertex i
+    const k = (i - 1 + n) % n;      // reversed edge j -> j+1 is original edge k -> i
+    out.push(v[3 * i], v[3 * i + 1], -v[3 * k + 2]);
+  }
+  return out;
+}
+
+/**
+ * v108c: parse QCAD CXF glyph text into a placed block of its lines, arcs and bulge polylines:
+ *   PLC x,y,b,...  closed bulge polyline      PL x,y,b,...  open bulge polyline
+ *   L x1,y1,x2,y2  line                       A / AR cx,cy,r,a1,a2  arc, CCW / CW, angles in degrees
+ * "[code] name" headers, "#" comments and blank lines are ignored.
+ * ccw (default true): if the closed loop with the largest |area| is CW, every closed loop is reversed in
+ * (x, y, bulge), so the outer loop is CCW and holes are CW (solid on the left, as brickwork expects).
+ * Returns seq(...placed parts), or the single placed part.
+ */
+export function cxfGlyph(text, { ccw = true } = {}) {
+  const parts = []; // {block, at, closed}
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line[0] === "#" || line[0] === "[") continue;
+    const sp = line.search(/\s/);
+    const code = sp < 0 ? line : line.slice(0, sp);
+    const nums = (sp < 0 ? "" : line.slice(sp)).split(",").map(Number);
+    if (code === "PLC" || code === "PL") {
+      const closed = code === "PLC";
+      const poly = new BulgePolyline(nums, { closed });
+      if (poly.segments) parts.push({ poly, closed, nums });
+    } else if (code === "L" && nums.length >= 4) {
+      const [x1, y1, x2, y2] = nums;
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      if (len > 1e-12) parts.push({ block: new Arc(len, 0), at: [x1, y1, Math.atan2(y2 - y1, x2 - x1)] });
+    } else if ((code === "A" || code === "AR") && nums.length >= 5) {
+      const [cx, cy, r, a1, a2] = nums;
+      const s1 = a1 * DEG;
+      let sweep = code === "A" ? (a2 - a1) * DEG : -(a1 - a2) * DEG;
+      sweep = ((sweep % TAU) + TAU) % TAU;
+      if (code === "AR") sweep -= TAU;
+      if (Math.abs(sweep) < 1e-12) sweep = code === "A" ? TAU : -TAU; // equal angles: full circle (QCAD)
+      const x = cx + r * Math.cos(s1), y = cy + r * Math.sin(s1);
+      parts.push({ block: new Arc(Math.abs(r * sweep), sweep), at: [x, y, s1 + (sweep > 0 ? Math.PI / 2 : -Math.PI / 2)] });
+    }
+  }
+  // winding of the closed loops
+  let flip = false;
+  if (ccw) {
+    let best = 0, bestArea = 0;
+    for (const p of parts) {
+      if (!p.closed) continue;
+      const a = p.poly.area();
+      if (Math.abs(a) > best) { best = Math.abs(a); bestArea = a; }
+    }
+    flip = bestArea < 0;
+  }
+  const placed = parts.map((p) => {
+    if (!p.poly) return placeat(p.at, p.block);
+    const poly = flip && p.closed ? new BulgePolyline(reverseBulges(p.poly.v), { closed: true }) : p.poly;
+    return placeat(poly.startPose, poly);
+  });
+  return placed.length === 1 ? placed[0] : new Seq(placed);
+}

@@ -1515,6 +1515,12 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * Examples/starCutter, Examples/buildPlate (starOutline) and Examples/roundedRectCutter now use .addmirror().repeat(n).
 * G-code byte-identical to v108a. Firmware JS changed (blocks.js, place.js, drawing-repl.js): reflash needed. SW cutter-offline-v108b-20261218.
 
+## v108c: BulgePolyline, CXF glyph "b", fill holes in 2D
+* es6/blocks.js: BulgePolyline (bulge = tan(turn / 4), segments + corner hinges on the fly, startPose for placeat) and cxfGlyph(text) for QCAD CXF (PLC, PL, L, A, AR); closed loops flipped so the outer loop is CCW and holes CW. Both exported from load("blocks"). reverseBulges(v) reverses a closed loop in place.
+* es6/drawing-ui.js fillPass keeps one fill path across pen-up moves (moveTo for the next subpath) and fills on fill-colour change or at the end, so holes show in 2D.
+* Examples/cxfBrickwork: CXF "b" scaled 2.4 (0.6 mm wall), filled + brickPreview. 220 bricks / 108 layers, 0 unmatched cuts.
+* Firmware JS changed (blocks.js, site.js, drawing-ui.js, drawing-repl.js): reflash needed. SW cutter-offline-v108c-20261218.
+
 ## v107g: switchable sync modes (poll / lean / ws-json / ws-bin), one board link in the app
 
 Long UART jobs crashed the board only while the app polled it (instruments: sockets 1 -> 2-3, system heap shrinking). v107g keeps the
