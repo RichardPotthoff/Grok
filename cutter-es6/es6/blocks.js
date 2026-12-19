@@ -2039,8 +2039,8 @@ Block.prototype.placeat = function (poses) { return placeat(poses, this); };
 Block.prototype.reverse = function () { return new Reverse(this); };
 Block.prototype.mirror = function (axisDeg = 0) { return new Mirror(this, axisDeg); };
 Block.prototype.repeat = function (n) { return new Repeat(this, n); };
-/** v108b: seq(b, reverse(b)): appends b mirrored across the plane perpendicular to its end heading, so a half outline closes into a symmetric one. */
-Block.prototype.addmirror = function () { return new Seq([this, new Reverse(this)]); };
+/** v108b, renamed in v108d: seq(b, reverse(b)): appends b reversed (mirrored across the plane perpendicular to its end heading, winding kept), so a half outline closes into a symmetric one. */
+Block.prototype.addreverse = function () { return new Seq([this, new Reverse(this)]); };
 Block.prototype.pipe = function (f, ...args) { return f(this, ...args); };
 
 // ---- v108a: ata geometry, moved from connector.js; writes its 3 arcs straight into an Ata's pre-allocated Arcs ----
@@ -2499,12 +2499,12 @@ export function reverseBulges(v) {
  *   PLC x,y,b,...  closed bulge polyline      PL x,y,b,...  open bulge polyline
  *   L x1,y1,x2,y2  line                       A / AR cx,cy,r,a1,a2  arc, CCW / CW, angles in degrees
  * "[code] name" headers, "#" comments and blank lines are ignored.
- * ccw (default true): if the closed loop with the largest |area| is CW, every closed loop is reversed in
- * (x, y, bulge), so the outer loop is CCW and holes are CW (solid on the left, as brickwork expects).
+ * v108d: loops keep the winding they have in the text (no auto-reverse); brickwork uses the nonzero
+ * winding rule, so a CW outer loop with CCW holes is fine.
  * Returns seq(...placed parts), or the single placed part.
  */
-export function cxfGlyph(text, { ccw = true } = {}) {
-  const parts = []; // {block, at, closed}
+export function cxfGlyph(text) {
+  const parts = []; // {block, at} or {poly}
   for (const raw of String(text).split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line[0] === "#" || line[0] === "[") continue;
@@ -2514,7 +2514,7 @@ export function cxfGlyph(text, { ccw = true } = {}) {
     if (code === "PLC" || code === "PL") {
       const closed = code === "PLC";
       const poly = new BulgePolyline(nums, { closed });
-      if (poly.segments) parts.push({ poly, closed, nums });
+      if (poly.segments) parts.push({ poly });
     } else if (code === "L" && nums.length >= 4) {
       const [x1, y1, x2, y2] = nums;
       const len = Math.hypot(x2 - x1, y2 - y1);
@@ -2530,21 +2530,6 @@ export function cxfGlyph(text, { ccw = true } = {}) {
       parts.push({ block: new Arc(Math.abs(r * sweep), sweep), at: [x, y, s1 + (sweep > 0 ? Math.PI / 2 : -Math.PI / 2)] });
     }
   }
-  // winding of the closed loops
-  let flip = false;
-  if (ccw) {
-    let best = 0, bestArea = 0;
-    for (const p of parts) {
-      if (!p.closed) continue;
-      const a = p.poly.area();
-      if (Math.abs(a) > best) { best = Math.abs(a); bestArea = a; }
-    }
-    flip = bestArea < 0;
-  }
-  const placed = parts.map((p) => {
-    if (!p.poly) return placeat(p.at, p.block);
-    const poly = flip && p.closed ? new BulgePolyline(reverseBulges(p.poly.v), { closed: true }) : p.poly;
-    return placeat(poly.startPose, poly);
-  });
+  const placed = parts.map((p) => (p.poly ? placeat(p.poly.startPose, p.poly) : placeat(p.at, p.block)));
   return placed.length === 1 ? placed[0] : new Seq(placed);
 }

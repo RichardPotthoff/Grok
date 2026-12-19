@@ -7,11 +7,13 @@
  * spans of that line are split into "bricks" (one extrusion line each):
  *   [x_center (offset), z_top (nozzle), width, layer, span, brick]
  *
- * Winding: solid lies to the LEFT of the walking direction (outer CCW,
- * voids CW, beams CCW). Scanning towards +x, an edge that points DOWN
- * (sin heading < 0) enters solid, an edge that points UP leaves it.
- * Enters and leaves go into two min-heaps; "leapfrog" pairing merges
- * them into spans (it also copes with an outline that winds twice).
+ * Winding (v108d): the nonzero winding rule, as Canvas ctx.fill() and CXF glyphs use it.
+ * Scanning towards +x, an edge that points DOWN (sin heading < 0) adds +1, an edge that
+ * points UP adds -1, whichever way the loops wind. The counts go into two min-heaps.
+ * Merging them from the left, the winding count starts at 0; a span starts where it
+ * leaves 0 and ends where it returns to 0. So an outer loop may be CW or CCW, as long
+ * as its holes wind the opposite way. Like Canvas fill, an open subpath is closed by a
+ * straight segment back to its start (a new subpath starts after a pen-up travel).
  *
  * Everything is a generator that yields one reused array. Copy the row
  * if you want to keep it.
@@ -209,14 +211,17 @@ export function cutsY(x, y, th, s, d, h, buf) {
 
 /**
  * Solid spans [x0, x1] of the line y = h, left to right (one reused array).
- * Cuts go into the enter heap (edge points down) or the leave heap (up).
- * Leapfrog pairing: take the smallest enter a, the smallest leave b, then,
- * while the next enter lies before b, that enter is inside the span
- * (nested, overlapping or a repeated winding): swallow it and take the
- * next leave as the new b. Then the span is [a, b].
+ * Cuts go into the enter heap (edge points down, +1) or the leave heap (edge points up, -1).
+ * Nonzero winding (v108d): pop the smallest x from either heap; all cuts within 1e-9 of
+ * that x are taken together. The winding count w changes by +1 / -1 per cut. A span
+ * starts where w leaves 0 and ends where w returns to 0 (spans shorter than 1e-9 are
+ * dropped, so touching edges give no degenerate span).
+ * Open subpaths are closed implicitly: a jump between two pen-down rows (a pen-up
+ * travel) ends a subpath; if its end is more than 1e-9 from its start, the straight
+ * closing segment is cut too.
  * @param {Block} block
  * @param {number} h
- * @param {{unmatched:number}} [stats] counts cuts that found no partner
+ * @param {{unmatched:number}} [stats] |winding count| left at the end of the scanline
  */
 export function* spansAt(block, h, stats) {
   // Scratch buffers must be created at call time. Module-level arrays and
@@ -228,38 +233,45 @@ export function* spansAt(block, h, stats) {
   const enter = new MinHeap();
   const leave = new MinHeap();
   const span = [0, 0];
-  for (const [x, y, th, s, d] of walkArrange(block)) {
+  const addCuts = (x, y, th, s, d) => {
     const n = cutsY(x, y, th, s, d, h, cut);
     for (let i = 0; i < n; i++) {
       const down = Math.sin(th + cut[i * 3 + 1]) < 0;
       (down ? enter : leave).push(cut[i * 3 + 2]);
     }
+  };
+  let sx = 0, sy = 0, ex = 0, ey = 0, open = false; // current subpath: start (sx, sy), end (ex, ey)
+  const closeSub = () => {
+    if (!open) return;
+    open = false;
+    const len = Math.hypot(sx - ex, sy - ey);
+    if (len > 1e-9) addCuts(ex, ey, Math.atan2(sy - ey, sx - ex), len, 0);
+  };
+  for (const [x, y, th, s, d] of walkArrange(block)) {
+    if (open && Math.hypot(x - ex, y - ey) > 1e-9) closeSub(); // pen-up travel before this row
+    if (!open) { sx = x; sy = y; open = true; }
+    addCuts(x, y, th, s, d);
+    const hh = 0.5 * d;
+    const chord = Math.abs(hh) < 1e-12 ? s : (s * Math.sin(hh)) / hh;
+    ex = x + chord * Math.cos(th + hh);
+    ey = y + chord * Math.sin(th + hh);
   }
+  closeSub();
   const eps = 1e-9;
-  while (enter.length) {
-    const a = enter.pop();
-    while (leave.length && leave.peek() < a - eps) {
-      leave.pop(); // a leave before any enter: broken outline
-      if (stats) stats.unmatched++;
+  let w = 0, x0 = 0;
+  while (enter.length || leave.length) {
+    const x = !leave.length || (enter.length && enter.peek() <= leave.peek()) ? enter.peek() : leave.peek();
+    const prev = w;
+    while (enter.length && enter.peek() <= x + eps) { enter.pop(); w++; }
+    while (leave.length && leave.peek() <= x + eps) { leave.pop(); w--; }
+    if (prev === 0 && w !== 0) x0 = x;
+    else if (prev !== 0 && w === 0 && x - x0 >= eps) {
+      span[0] = x0;
+      span[1] = x;
+      yield span;
     }
-    if (!leave.length) {
-      if (stats) stats.unmatched++;
-      return;
-    }
-    let b = leave.pop();
-    while (enter.length && enter.peek() <= b + eps) {
-      enter.pop();
-      if (!leave.length) {
-        if (stats) stats.unmatched++;
-        break;
-      }
-      b = Math.max(b, leave.pop());
-    }
-    span[0] = a;
-    span[1] = b;
-    yield span;
   }
-  if (leave.length && stats) stats.unmatched += leave.length;
+  if (w !== 0 && stats) stats.unmatched += Math.abs(w);
 }
 
 /** Highest y of the walked outline (endpoints and arc apexes). */

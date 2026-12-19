@@ -120,20 +120,20 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
 {
   const b = seq(seg(10), seg(5, Math.PI / 2));
   const before = JSON.stringify([...b.arcs()].map((r) => [r[0], r[1]]));
-  const rv = b.reverse(), mi = b.mirror(), rp = b.repeat(3), am = b.addmirror(), pl = b.placeat([1, 2, 0]);
+  const rv = b.reverse(), mi = b.mirror(), rp = b.repeat(3), am = b.addreverse(), pl = b.placeat([1, 2, 0]);
   ok(rv instanceof Reverse && rv.of === b, ".reverse()");
   ok(mi instanceof Mirror && mi.of === b && b.mirror(90).axisDeg === 90, ".mirror(axisDeg)");
   ok(rp instanceof Repeat && rp.n === 3, ".repeat(n)");
   ok(pl instanceof PlaceAt && pl.of === b, ".placeat(pose)");
-  ok(am instanceof Seq && am.items[0] === b && am.items[1] instanceof Reverse && am.items[1].of === b, ".addmirror() = seq(b, reverse(b)) (v108b)");
+  ok(am instanceof Seq && am.items[0] === b && am.items[1] instanceof Reverse && am.items[1].of === b, ".addreverse() = seq(b, reverse(b)) (v108b)");
   near(b.repeat(3).length(), 3 * b.length(), ".repeat(3) length");
-  near(am.length(), 2 * b.length(), ".addmirror() length");
+  near(am.length(), 2 * b.length(), ".addreverse() length");
   ok(b.pipe((x, k) => x.repeat(k), 2) instanceof Repeat, ".pipe(f, ...args)");
   ok(JSON.stringify([...b.arcs()].map((r) => [r[0], r[1]])) === before && b.items.length === 2, "chain methods do not mutate the receiver");
-  // v108b: star = ray.addmirror().repeat(n) (like Examples/starCutter)
+  // v108b: star = ray.addreverse().repeat(n) (like Examples/starCutter)
   const ray = seq(seg(3, -Math.PI / 6), seg(15, 0), seg(4, Math.PI / 3));
-  const star = ray.addmirror().repeat(6);
-  ok(star.area() > 0, "star6 via addmirror has positive area " + star.area().toFixed(2));
+  const star = ray.addreverse().repeat(6);
+  ok(star.area() > 0, "star6 via addreverse has positive area " + star.area().toFixed(2));
   near(star.interface()[0], 0, "star6 chained closes x", 1e-9); near(star.interface()[1], 0, "star6 chained closes y", 1e-9);
 }
 
@@ -157,19 +157,19 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   ok(minX > 0 && maxX < 200 && minY > 0 && maxY < 200, "roundedRectCutter on the plate x " + minX.toFixed(1) + "…" + maxX.toFixed(1) + " y " + minY.toFixed(1) + "…" + maxY.toFixed(1));
   ok(maxX - minX > 100 && maxY - minY > 100, "roundedRectCutter: 2 x 2 grid spans both rows and columns");
 }
-// v108b: addmirror closes outlines; scaleToArea guards near-zero area
+// v108b: addreverse closes outlines; scaleToArea guards near-zero area
 {
   const quarter = seq(seg(22), seg(8 * Math.PI / 2, Math.PI / 2), seg(12));
-  const rr = quarter.addmirror().repeat(2);
-  near(rr.interface()[0], 0, "rounded rect via addmirror closed x", 1e-9); near(rr.interface()[1], 0, "rounded rect via addmirror closed y", 1e-9);
-  near(rr.area(), 60 * 40 - (4 - Math.PI) * 64, "rounded rect via addmirror area", 1e-6);
+  const rr = quarter.addreverse().repeat(2);
+  near(rr.interface()[0], 0, "rounded rect via addreverse closed x", 1e-9); near(rr.interface()[1], 0, "rounded rect via addreverse closed y", 1e-9);
+  near(rr.area(), 60 * 40 - (4 - Math.PI) * 64, "rounded rect via addreverse area", 1e-6);
   const { scaleToArea } = await import("../../es6/place.js");
   const throws = (f) => { try { f(); return false; } catch (e) { return e instanceof RangeError; } };
   ok(throws(() => scaleToArea(seg(10), 2000)), "scaleToArea throws RangeError on an open path (single line)");
   ok(throws(() => scaleToArea(seq(seg(10), seg(5, Math.PI / 2)), 2000)), "scaleToArea throws RangeError on an open seq");
   { let msg = ""; try { scaleToArea(new Ata().init([0, 0, 0], [20, 10, Math.PI / 2], 5, 5, Infinity), 2000); } catch (err) { msg = err.message; } ok(/not closed \(gap \d/.test(msg), "scaleToArea open ata: message gives the gap: " + msg); }
   const ray2 = seq(seg(3, -Math.PI / 6), seg(15, 0), seg(4, Math.PI / 3));
-  ok(throws(() => scaleToArea(seq(ray2, new Reverse(new Mirror(ray2, 0))).repeat(6), 2000)), "scaleToArea throws on the open, near-zero-area outline of the old addmirror");
+  ok(throws(() => scaleToArea(seq(ray2, new Reverse(new Mirror(ray2, 0))).repeat(6), 2000)), "scaleToArea throws on the open, near-zero-area outline of the old addreverse");
   { let msg = ""; try { scaleToArea(seq(seg(10), seg(0, Math.PI), seg(10), seg(0, Math.PI)), 2000); } catch (err) { msg = err.message; } ok(/area is near zero/.test(msg), "scaleToArea throws on a closed zero-area (there-and-back) path: " + msg); }
   near(Math.abs(scaleToArea(rr, 2000).area()), 2000, "scaleToArea still scales a normal outline", 1e-3);
 }
@@ -242,21 +242,21 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   const outerCCW = new BulgePolyline(reverseBulges(outer.v), { closed: true });
   near(outerCCW.area(), -outer.area(), "reverseBulges flips the area sign", 1e-9);
   const pts = (b) => { let x = 0, y = 0, th = 0; const o = []; for (const [s, d = 0] of b.arcs()) { const h = d / 2, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h; x += ch * Math.cos(th + h); y += ch * Math.sin(th + h); th += d; o.push([x, y]); } return o; };
-  const raw = cxfGlyph(glyphB, { ccw: false });
-  ok(raw.area() < 0, "cxfGlyph ccw:false keeps QCAD winding");
+  // v108d: cxfGlyph keeps the loops as written (outer CW, hole CCW)
   const g = cxfGlyph(glyphB);
   ok(g instanceof Seq && g.items.length === 2, "cxfGlyph(b) is a seq of 2 placed loops");
+  near(outer.area(), -23.784247, "b outer loop area as written (CW)", 1e-5);
+  near(hole.area(), 18.579338, "b hole loop area as written (CCW)", 1e-5);
+  near(outer.area() + hole.area(), -5.204908811193292, "b signed loop areas sum to -5.205 (filled area 5.205 units^2)", 1e-9);
+  near(g.area(), -5.204908811193292, "cxfGlyph(b) area() as written", 1e-9);
   // loops as drawn in glyph coordinates: absolute pen-down points
   const abs = [];
   { let x = 0, y = 0, th = 0; for (const [s, d = 0, ex] of g.arcs()) { const h = d / 2, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h; x += ch * Math.cos(th + h); y += ch * Math.sin(th + h); th += d; if (!(ex && ex.width === 0)) abs.push([x, y]); } }
   const verts = [];
-  for (const v of [reverseBulges(outerV), reverseBulges(holeV)]) for (let i = 0; i < v.length; i += 3) verts.push([v[i], v[i + 1]]);
-  ok(verts.every(([vx, vy]) => abs.some(([x, y]) => Math.hypot(x - vx, y - vy) < 1e-9)), "cxfGlyph keeps every glyph vertex in place (only winding reversed)");
-  near(outerCCW.area(), 23.784247, "b outer area (CCW)", 1e-5);
-  near(g.area(), 31.780274752473204 / (2.4 * 2.4), "b net area = outer - hole", 1e-9);
-  ok(g.area() > 0 && g.area() < outerCCW.area(), "b net area positive and smaller than the outer loop");
+  for (const v of [outerV, holeV]) for (let i = 0; i < v.length; i += 3) verts.push([v[i], v[i + 1]]);
+  ok(verts.every(([vx, vy]) => abs.some(([x, y]) => Math.hypot(x - vx, y - vy) < 1e-9)), "cxfGlyph keeps every glyph vertex in place");
   const k = 2.4, b = new Scale(g, k);
-  near(b.area(), 31.780274752473204, "scaled b net area", 1e-9);
+  near(b.area(), -29.98027475247334, "scaled b area() (negative: outer CW)", 1e-9);
   const layers = new Map();
   const stats = {};
   let count = 0, minW = Infinity;
@@ -278,9 +278,37 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   const r = new DrawingRepl();
   r.consumeResult = false;
   await r.run(EXAMPLES["Examples/cxfBrickwork"], { scriptName: "Examples/cxfBrickwork" });
-  ok(r.result && typeof r.result.render2D === "function" && Math.abs(r.result.b.area() - 31.780274752473204) < 1e-9, "Examples/cxfBrickwork runs");
+  ok(r.result && typeof r.result.render2D === "function" && Math.abs(r.result.b.area() + 29.98027475247334) < 1e-9, "Examples/cxfBrickwork runs");
   const shown = [];
   await r.result.render2D({ show: (blk, o) => shown.push(o) });
   ok(shown.length === 2 && shown[0].fill === "accent", "Examples/cxfBrickwork render2D shows the filled b and its brickwork");
+}
+// v108d: nonzero winding in spansAt, implicit closing of open subpaths
+{
+  const { spansAt, brickGenerator } = await import("../../es6/brickwork.js");
+  const { cxfGlyph, Scale } = await import("../../es6/blocks.js");
+  const get = (blk, h) => { const o = []; for (const q of spansAt(blk, h)) o.push([q[0], q[1]]); return o; };
+  const eq = (a, b) => a.length === b.length && a.every((r, i) => Math.abs(r[0] - b[i][0]) < 1e-9 && Math.abs(r[1] - b[i][1]) < 1e-9);
+  const cwRect = (x0, y0, x1, y1) => "PLC " + [[x0, y0], [x0, y1], [x1, y1], [x1, y0]].map(([x, y]) => x + "," + y + ",0").join(",");
+  const ccwRect = (x0, y0, x1, y1) => "PLC " + [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => x + "," + y + ",0").join(",");
+  // mixed islands on one scanline: CW square x 0..2, CCW square x 4..6, both y 0..3
+  const mixed = cxfGlyph(cwRect(0, 0, 2, 3) + "\n" + ccwRect(4, 0, 6, 3));
+  ok(mixed.items[0].of.area() < 0 && mixed.items[1].of.area() > 0, "mixed islands: first CW, second CCW");
+  const sm = get(mixed, 1.5);
+  ok(eq(sm, [[0, 2], [4, 6]]), "spansAt: CW and CCW islands on the same scanline -> both filled " + JSON.stringify(sm));
+  // two touching squares sharing the edge x = 2 (enter and leave at the same x): one span, no degenerate span
+  const st = get(cxfGlyph(ccwRect(0, 0, 2, 3) + "\n" + ccwRect(2, 0, 4, 3)), 1.5);
+  ok(eq(st, [[0, 4]]), "spansAt: touching squares merge into one span " + JSON.stringify(st));
+  // open subpath: 3 sides of the rectangle (0,0) (0,3) (2,3) (2,0), implicitly closed
+  const openRect = cxfGlyph("PL 0,0,0,0,3,0,2,3,0,2,0");
+  const so = get(openRect, 1.5), stats = {};
+  [...spansAt(openRect, 1.5, stats)];
+  ok(eq(so, [[0, 2]]) && !stats.unmatched, "spansAt: open 3-sided rectangle closed implicitly -> [0, 2], 0 unmatched " + JSON.stringify(so) + " " + JSON.stringify(stats));
+  let nb = 0; for (const _ of brickGenerator(openRect, { z1: 3 })) nb++;
+  let nc = 0; for (const _ of brickGenerator(cxfGlyph(ccwRect(0, 0, 2, 3)), { z1: 3 })) nc++;
+  ok(nb === nc && nb > 0, "open 3-sided rectangle gives the same bricks as the closed rectangle (" + nb + ")");
+  const glyphB = "[0062] b\nPLC 0,0,0,0,9,0,0.25,9,0,0.25,6,0,2.5,6,-0.4142,4,4.5,0,4,1.5,-0.4142,2.5,0,0\nPLC 3.75,1.5,0,3.75,4.5,0.4142,2.5,5.75,0,0.25,5.75,0,0.25,0.25,0,2.5,0.25,0.4142\n";
+  const sb = get(new Scale(cxfGlyph(glyphB), 2.4), 7.3);
+  ok(sb.length === 2 && Math.abs(sb[0][1] - sb[0][0] - 0.6) < 1e-9 && Math.abs(sb[1][1] - sb[1][0] - 0.6) < 1e-9, "spansAt: verbatim b (outer CW) at y = 7.3: two 0.6 mm walls");
 }
 console.log("v108: all " + n + " checks passed");

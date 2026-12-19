@@ -349,7 +349,7 @@ function starOutline({ n = 5, R = 30, r = 14, rTip = 2, rValley = 4 } = {}) {
   const a = Math.PI / n;
   // from the valley middle (heading CCW) to the tip middle: right turn rValley, straight, left turn rTip
   const ray = ata([r, 0, 90 * deg], [R * Math.cos(a), R * Math.sin(a), a + 90 * deg], -rValley, rTip, oo);
-  return ray.addmirror().repeat(n);
+  return ray.addreverse().repeat(n);
 }
 
 // area: cookie area in mm² (2500 mm² = 25 cm²); null keeps R / r as given
@@ -393,7 +393,7 @@ const duckOutline = seq(open, biarc(open.interface(), [0, 0, 0]));
 function starOutline({ n = 5, R = 30, r = 14, rTip = 2, rValley = 4 } = {}) {
   const a = Math.PI / n;
   const ray = ata([r, 0, 90 * deg], [R * Math.cos(a), R * Math.sin(a), a + 90 * deg], -rValley, rTip, oo);
-  return ray.addmirror().repeat(n);
+  return ray.addreverse().repeat(n);
 }
 
 // parts (areas in mm²)
@@ -426,7 +426,7 @@ return {
 
 export const ROUNDED_RECT_SCRIPT = `// Rounded-rectangle cookie cutters built with the v108 chain methods.
 // A quarter of the outline (half bottom side, corner arc, half right side), closed with
-// .addmirror() into the right half, then .repeat(2) for the full outline.
+// .addreverse() into the right half, then .repeat(2) for the full outline.
 // Copies are placed on a serpentine grid: placeat(grid(...), cutter).
 const { seq, seg, placeat, grid } = await load("blocks");
 const { cookieCutter, brickPreview, printInfo } = await load("brickwork");
@@ -434,7 +434,7 @@ const { cookieCutter, brickPreview, printInfo } = await load("brickwork");
 // outer size w x h, corner radius r (before area scaling), mm
 function roundedRectOutline({ w = 60, h = 40, r = 8 } = {}) {
   const quarter = seq(seg(w / 2 - r), seg(r * Math.PI / 2, Math.PI / 2), seg(h / 2 - r));
-  return quarter.addmirror().repeat(2);
+  return quarter.addreverse().repeat(2);
 }
 
 // area: cookie area in mm² (2000 mm² = 20 cm²)
@@ -464,8 +464,8 @@ return {
 
 export const CXF_BRICKWORK_SCRIPT = `// CXF glyph "b" (QCAD font format) as a filled 2D shape and as a brickwork cross-section.
 // PLC = closed bulge polyline (x, y, bulge per vertex, bulge = tan(turn / 4)). QCAD draws the outer
-// loop CW and the hole CCW; cxfGlyph reverses the loops so the outer loop is CCW and the hole CW
-// (solid on the left). The loops are placed with placeat, joined by pen-up travels (no connector).
+// loop CW and the hole CCW; brickwork fills by the nonzero winding rule, so the loops are used as written.
+// The loops are placed with placeat, joined by pen-up travels (no connector).
 const { cxfGlyph, scale, placeat } = await load("blocks");
 const { brickPreview, brickStats } = await load("brickwork");
 
@@ -473,7 +473,7 @@ const glyphB = \`[0062] b
 PLC 0,0,0,0,9,0,0.25,9,0,0.25,6,0,2.5,6,-0.4142,4,4.5,0,4,1.5,-0.4142,2.5,0,0
 PLC 3.75,1.5,0,3.75,4.5,0.4142,2.5,5.75,0,0.25,5.75,0,0.25,0.25,0,2.5,0.25,0.4142\`;
 
-const glyph = cxfGlyph(glyphB);          // outer CCW, hole CW
+const glyph = cxfGlyph(glyphB);          // as written: outer CW, hole CCW
 const k = 2.4;                          // wall 0.25 units -> 0.6 mm
 const b = scale(glyph, k);
 const opts = { hl: 0.2, wmin: 0.5, wmax: 1.0 };

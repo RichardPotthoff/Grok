@@ -1521,6 +1521,13 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * Examples/cxfBrickwork: CXF "b" scaled 2.4 (0.6 mm wall), filled + brickPreview. 220 bricks / 108 layers, 0 unmatched cuts.
 * Firmware JS changed (blocks.js, site.js, drawing-ui.js, drawing-repl.js): reflash needed. SW cutter-offline-v108c-20261218.
 
+## v108d: nonzero winding in brickwork, cxfGlyph verbatim, .addreverse()
+* brickwork spansAt uses the nonzero winding count over the same two min-heaps (down edges +1, up edges -1): a span starts where the count leaves 0 and ends where it returns to 0. Loops may wind either way (CXF/TrueType style), holes opposite. Open subpaths are closed implicitly by a straight segment back to their start, as Canvas fill does.
+* cxfGlyph(text) keeps CXF loops as written (no auto-reverse, no { ccw } option).
+* .addmirror() is renamed .addreverse() = seq(b, reverse(b)); the star and rounded-rectangle examples use .addreverse().
+* CXF "b" as written: 220 bricks / 108 layers, 0 unmatched cuts, narrowest 0.537 mm.
+* G-code byte-identical to v108c. Firmware JS changed (brickwork.js, blocks.js, drawing-repl.js): reflash needed. SW cutter-offline-v108d-20261219.
+
 ## v107g: switchable sync modes (poll / lean / ws-json / ws-bin), one board link in the app
 
 Long UART jobs crashed the board only while the app polled it (instruments: sockets 1 -> 2-3, system heap shrinking). v107g keeps the
