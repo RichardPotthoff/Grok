@@ -1534,6 +1534,12 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * Download G-code asks for the printer settings first (same dialog as Send job); Cancel cancels the download.
 * Dialog buttons: anyui/anyui.css set a white button background without a text colour; in dark mode the text was light on white. drawing_anyui.css now sets color-scheme: light and a dark text colour for buttons and fields.
 * G-code byte-identical to v108d. No firmware JS changed: no reflash needed (only the /app/ bundle on the board stays old until a reflash). SW cutter-offline-v108e-20261220.
+## v108f: read-only Examples, printable buttons in the 3D toolbar, 3D camera from the south / straight down, two-finger zoom + pan
+* Built-in Examples are really read-only in the editor (textarea readOnly). The first edit attempt (typing, paste, cut, drop) offers "Save copy"; the copy opens editable, the Example stays unchanged. Switching away from an Example no longer asks about edits. Device/ scripts stay editable.
+* The 3D Preview toolbar has the Send job, Download G-code and Simulate buttons (same icons and actions as the editor bar) when the current script is printable.
+* 3D view starts from the south (-y, azim -80 deg). Elevation goes to +-90 deg (straight down / up) without gimbal lock.
+* Two-finger pinch zooms and pans the plate; it no longer also orbits. Pointer events only, tracked by id; lifting one finger does not jump the view.
+* G-code identical to v108e. No firmware JS changed: no reflash needed (only the /app/ bundle on the board stays old until a reflash). SW cutter-offline-v108f-20261220.
 
 ## v108e: new rail / editor icons, Examples/Icons, Download G-code settings dialog, dialog button colour
 * Side-rail and editor-bar icons are now multi-stroke blocks (seq + placeat) in es6/rail-icons.js; strokesOf() splits the strokes at the pen-up travels of placeat.

@@ -342,4 +342,48 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   await ri.result.render2D({ show: (blk) => shownIcons.push(blk) });
   ok(shownIcons.length === 13, "v108e: Examples/Icons/railIcons render2D shows the 13 icons");
 }
+// ---- v108f: 3D camera basis (south default, straight down / up), 3D toolbar buttons, read-only Examples ----
+{
+  const { readFileSync } = await import("node:fs");
+  const P3 = await import("../../es6/preview3d.js");
+  const M4 = await import("../../es6/m4.js");
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const len = (a) => Math.hypot(...a);
+  const D = Math.PI / 180;
+  // default view: eye south of the target (-y), slightly to the right (+x) and above
+  const b0 = P3.cameraBasis(P3.DEFAULT_AZIM, P3.DEFAULT_ELEV);
+  ok(b0.dir[1] < -0.8 && b0.dir[0] > 0 && b0.dir[0] < 0.3 && b0.dir[2] > 0.3, "v108f: default 3D view looks from the south (-y)");
+  ok(b0.right[0] > 0.9, "v108f: default view has +x to the right");
+  for (const el of [90 * D, -90 * D, 89.9 * D, -89.9 * D, 0, 28 * D]) {
+    for (const az of [-80 * D, -90 * D, 35 * D, 170 * D]) {
+      const b = P3.cameraBasis(az, el);
+      const all = [...b.dir, ...b.right, ...b.up];
+      ok(all.every(Number.isFinite), "v108f: basis finite at el " + el / D);
+      near(len(b.dir), 1, "dir unit"); near(len(b.right), 1, "right unit"); near(len(b.up), 1, "up unit");
+      near(dot(b.dir, b.right), 0, "dir _|_ right"); near(dot(b.dir, b.up), 0, "dir _|_ up"); near(dot(b.right, b.up), 0, "right _|_ up");
+      // same basis as the rows of M4.camMat (the matrix the viewer draws with)
+      const m = M4.camMat([0, 0, 0], az, el, 1);
+      for (let i = 0; i < 3; i++) { near(m[i * 4], b.right[i], "camMat right"); near(m[i * 4 + 1], b.up[i], "camMat up"); near(m[i * 4 + 2], b.dir[i], "camMat eye dir"); }
+    }
+  }
+  // straight down from +z at az = -90 deg: +x right, +y up on screen
+  const top = P3.cameraBasis(-90 * D, 90 * D);
+  ok(top.dir[2] > 0.999 && Math.abs(top.right[0] - 1) < 1e-9 && Math.abs(top.up[1] - 1) < 1e-9, "v108f: top view (+z, az -90): +x right, +y up");
+  // continuity through the poles
+  for (const pole of [90 * D, -90 * D]) {
+    const a = P3.cameraBasis(-80 * D, pole - 0.01 * D), b = P3.cameraBasis(-80 * D, pole + 0.01 * D);
+    ok(len(a.up.map((v, i) => v - b.up[i])) < 1e-3 && len(a.right.map((v, i) => v - b.right[i])) < 1e-3, "v108f: basis continuous at el " + pole / D);
+  }
+  const p3src = readFileSync(new URL("../../es6/preview3d.js", import.meta.url), "utf8");
+  const bind = p3src.slice(p3src.indexOf("  _bind() {"), p3src.indexOf("  /** v108f: two-finger pan"));
+  ok(!bind.includes('addEventListener("touch') && bind.includes('"pointercancel"'), "v108f: 3D view uses pointer events only (no touchmove pinch)");
+  ok(!/Math\.min\(1\.2/.test(p3src) && /Math\.PI \/ 2, this\.camera\.elev/.test(p3src), "v108f: elevation clamp is +-90 deg");
+  const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
+  ok(/btn3dSend\.onClick\(\(\) => sendJob\(\)\)/.test(main) && /btn3dDownload\.onClick\(\(\) => downloadScriptGcode\(\)\)/.test(main) && /btn3dSimulate\.onClick\(\(\) => simulateScript\(\)\)/.test(main), "v108f: 3D toolbar send / download / simulate wired to the editor actions");
+  ok(/if \(canPrint\) k3\.push\(btn3dSend, btn3dDownload, btn3dSimulate\)/.test(main), "v108f: 3D toolbar buttons follow the printable registry");
+  ok(/const ro = isExamplesPath\(examplePath\)/.test(main) && /event === "editAttempt"\) offerExampleCopy\(\)/.test(main), "v108f: Examples read-only, edit attempt offers Save copy");
+  const ui = readFileSync(new URL("../../es6/drawing-ui.js", import.meta.url), "utf8");
+  ok(/ta\.readOnly = model\.get\("readOnly"\) === true/.test(ui) && /"beforeinput"/.test(ui), "v108f: script textarea gets readOnly and reports edit attempts");
+}
+
 console.log("v108: all " + n + " checks passed");

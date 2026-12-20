@@ -400,6 +400,31 @@ export function renderScript({ model, el }) {
   ta.autocomplete = "off";
   ta.autocorrect = "off";
   ta.value = model.get("value") || "";
+  // v108f: read-only Examples. The textarea is genuinely readOnly (scroll / select / copy still work); an edit
+  // attempt (typing, paste, cut, drop) is reported to the app, which offers "Save copy". One report per attempt.
+  let lastAttempt = -Infinity;
+  const attempt = (ev) => {
+    if (!ta.readOnly) return;
+    if (ev && ev.cancelable) ev.preventDefault();
+    const now = Date.now();
+    if (now - lastAttempt < 800) return;
+    lastAttempt = now;
+    model.send({ event: "editAttempt" });
+  };
+  const NAV_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown",
+    "Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Escape", "Tab", "Dead", "Unidentified"]);
+  ta.addEventListener("beforeinput", attempt);
+  for (const t of ["paste", "cut", "drop"]) ta.addEventListener(t, attempt);
+  ta.addEventListener("keydown", (ev) => {
+    if (!ta.readOnly || ev.metaKey || ev.ctrlKey) return; // copy / select all / Cmd+Enter (Run) stay as they are
+    if (NAV_KEYS.has(ev.key)) return;
+    attempt(ev);
+  });
+  const applyReadOnly = () => {
+    ta.readOnly = model.get("readOnly") === true;
+  };
+  applyReadOnly();
+  model.on("change:readOnly", applyReadOnly);
   ta.addEventListener("input", () => {
     model.set("value", ta.value);
     model.save_changes();
@@ -418,6 +443,7 @@ export function renderScript({ model, el }) {
   el.appendChild(ta);
   return () => {
     model.off("change:value", onValue);
+    model.off("change:readOnly", applyReadOnly);
     ta.remove();
   };
 }

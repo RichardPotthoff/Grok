@@ -156,11 +156,23 @@ uniform float u_alpha;
 void main() { gl_FragColor = vec4(v_color, u_alpha); }
 `;
 
+
+// v108f: camera basis for azimuth / elevation. The eye is at target + dist * dir, dir = (cos el cos az, cos el sin az, sin el).
+// right / up are the analytic spherical basis (same as the rows of M4.camMat): unit length and orthogonal for every
+// elevation, also straight down / up (el = +-90 deg), so there is no gimbal lock. Default view: from the south (-y),
+// slightly from the right and above, as you look into a 3D printer (+x right, +y away).
+export const DEFAULT_AZIM = -80 * DEG;
+export const DEFAULT_ELEV = 28 * DEG;
+export function cameraBasis(azim, elev) {
+  const s = Math.sin(azim), c = Math.cos(azim), se = Math.sin(elev), ce = Math.cos(elev);
+  return { dir: [c * ce, s * ce, se], right: [-s, c, 0], up: [-c * se, -s * se, ce] };
+}
+
 export class PathView {
   constructor(canvas) {
     this.canvas = canvas;
     this.gl = canvas.getContext("webgl", { antialias: true, alpha: false });
-    this.camera = { fov: 30 * DEG, target: [0, 0, 0], azim: 35 * DEG, elev: 28 * DEG, dist: 80 };
+    this.camera = { fov: 30 * DEG, target: [0, 0, 0], azim: DEFAULT_AZIM, elev: DEFAULT_ELEV, dist: 80 }; // v108f: from the south
     this.mesh = null;
     this.shader = "phong";
     this.showPlate = true;
@@ -174,9 +186,6 @@ export class PathView {
     this.span = 10;
     this.drawCount = null; // v103 Print Sim: indices to draw (null = the whole mesh)
     this.nozzle = null;    // v103 Print Sim: { x, y, z } of the nozzle cone, null = none
-    this._dragging = false;
-    this._prev = [0, 0];
-    this._pinch = 0;
     this._progs = {};
     this._plate = null;
     if (!this.gl) return;
@@ -289,42 +298,69 @@ export class PathView {
   _bind() {
     const c = this.canvas;
     c.style.touchAction = "none";
+    // v108f: pointer events only (touch events fired as well and fought with the one-finger orbit).
+    // 1 pointer: orbit. 2 pointers: pinch-zoom + pan (never orbit). Pointers are tracked by id.
+    this._ptrs = new Map();
+    this._gesture = null;
+    const pinchState = () => {
+      const [a, b] = [...this._ptrs.values()];
+      return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
+    };
+    const resetGesture = () => {
+      // after a pointer is added or lifted: re-anchor, so the view never jumps
+      if (this._ptrs.size >= 2) this._gesture = { kind: "pinch", ...pinchState() };
+      else if (this._ptrs.size === 1) this._gesture = { kind: "orbit", prev: [...this._ptrs.values()][0] };
+      else this._gesture = null;
+    };
     c.addEventListener("pointerdown", (e) => {
-      c.setPointerCapture(e.pointerId);
-      this._dragging = true;
-      this._prev = [e.clientX, e.clientY];
+      try { c.setPointerCapture(e.pointerId); } catch {}
+      this._ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+      resetGesture();
     });
     c.addEventListener("pointermove", (e) => {
-      if (!this._dragging) return;
-      const dx = e.clientX - this._prev[0];
-      const dy = e.clientY - this._prev[1];
+      if (!this._ptrs.has(e.pointerId) || !this._gesture) return;
+      this._ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+      const g = this._gesture;
+      if (this._ptrs.size >= 2) {
+        if (g.kind !== "pinch") { resetGesture(); return; }
+        const now = pinchState();
+        if (g.d > 0 && now.d > 0) this.camera.dist *= g.d / now.d;
+        this.panBy(now.mid[0] - g.mid[0], now.mid[1] - g.mid[1]);
+        this._gesture = { kind: "pinch", ...now };
+        this.draw();
+        return;
+      }
+      if (g.kind !== "orbit") return; // 2 -> 1 pointer: orbit only after re-anchoring
+      const dx = e.clientX - g.prev[0];
+      const dy = e.clientY - g.prev[1];
       this.camera.azim = (this.camera.azim - dx * 0.008) % (Math.PI * 2);
-      this.camera.elev = Math.max(-1.2, Math.min(1.2, this.camera.elev + dy * 0.008));
-      this._prev = [e.clientX, e.clientY];
+      this.camera.elev = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, this.camera.elev + dy * 0.008)); // v108f: straight down / up
+      g.prev = [e.clientX, e.clientY];
       this.draw();
     });
-    c.addEventListener("pointerup", () => { this._dragging = false; });
+    const lift = (e) => {
+      if (!this._ptrs.delete(e.pointerId)) return;
+      resetGesture();
+    };
+    c.addEventListener("pointerup", lift);
+    c.addEventListener("pointercancel", lift);
     c.addEventListener("wheel", (e) => {
       e.preventDefault();
       this.camera.dist *= e.deltaY < 0 ? 0.92 : 1.08;
       this.draw();
     }, { passive: false });
-    c.addEventListener("touchmove", (e) => {
-      if (e.touches.length !== 2) return;
-      e.preventDefault();
-      const d = Math.hypot(
-        e.touches[0].clientX - e.touches[1].clientX,
-        e.touches[0].clientY - e.touches[1].clientY,
-      );
-      if (this._pinch) this.camera.dist *= this._pinch / d;
-      this._pinch = d;
-      this.draw();
-    }, { passive: false });
-    c.addEventListener("touchend", () => { this._pinch = 0; });
     if (typeof ResizeObserver !== "undefined") {
       this._ro = new ResizeObserver(() => this.draw());
       this._ro.observe(c);
     }
+  }
+
+  /** v108f: two-finger pan. Move the target so that the plate follows the fingers by (dx, dy) screen pixels. */
+  panBy(dx, dy) {
+    const rect = this.canvas.getBoundingClientRect();
+    const perPx = (2 * this.camera.dist * Math.tan(this.camera.fov / 2)) / Math.max(rect.height, 1);
+    const { right, up } = cameraBasis(this.camera.azim, this.camera.elev);
+    for (let i = 0; i < 3; i++) this.camera.target[i] += (-dx * right[i] + dy * up[i]) * perPx;
   }
 
   draw() {

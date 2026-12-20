@@ -209,6 +209,11 @@ const btnPreview = new Button({ description: "Preview", icon: RAIL.preview });
 const btn3d = new Button({ description: "3D", icon: RAIL.preview3d });
 const btn3dSettings = new Button({ description: "Settings" });
 const btn3dClear = new Button({ description: "Clear" });
+// v108f: the editor's printable buttons, also in the 3D Preview toolbar (separate widgets, same actions)
+const preview3dLabel = new Html({ value: `<span class="panel-label">3D</span>` });
+const btn3dSend = new Button({ description: "Send job (print on the ESP32)", icon: ED_ICON.send });
+const btn3dDownload = new Button({ description: "Download G-code", icon: ED_ICON.download });
+const btn3dSimulate = new Button({ description: "Simulate G-code (3D Print Sim)", icon: ED_ICON.simulate });
 const btn3dUpload = new Button({ description: "G-code" });
 const btnObjects = new Button({ description: "Objects", icon: RAIL.objects });
 const btnLog = new Button({ description: "Log", icon: RAIL.log });
@@ -273,13 +278,10 @@ const preview3d = new Preview3dWidget({
   layout: { ...fill, minHeight: "80px" },
 });
 
-const preview3dPanel = new VBox({
-  gap: "0px",
-  children: [
-    new HBox({
+const preview3dHead = new HBox({
       gap: "6px",
       children: [
-        new Html({ value: `<span class="panel-label">3D</span>` }),
+        preview3dLabel,
         btn3dSettings,
         btn3dUpload,
         btn3dClear,
@@ -292,7 +294,11 @@ const preview3dPanel = new VBox({
         flex: "0 0 auto",
         padding: "4px 6px",
       },
-    }),
+});
+const preview3dPanel = new VBox({
+  gap: "0px",
+  children: [
+    preview3dHead,
     preview3d,
   ],
   layout: { ...fill },
@@ -840,11 +846,44 @@ function updateEditorHead() {
   const kids = [btnRun, btnCopy];
   if (examplePath) kids.push(btnSaveCopy);
   kids.push(btnToDevice);
-  if (printable.has(currentPath())) kids.push(btnEdSend, btnEdDownload, btnEdSimulate); // v105
+  const canPrint = printable.has(currentPath());
+  if (canPrint) kids.push(btnEdSend, btnEdDownload, btnEdSimulate); // v105
   if (isDevicePath(examplePath)) kids.push(btnDevDelete);
   kids.push(scriptNameLabel);
   editorHead.set("children", kids);
   editorHead.save_changes();
+  // v108f: the same three buttons in the 3D Preview toolbar
+  const k3 = [preview3dLabel, btn3dSettings, btn3dUpload, btn3dClear];
+  if (canPrint) k3.push(btn3dSend, btn3dDownload, btn3dSimulate);
+  preview3dHead.set("children", k3);
+  preview3dHead.save_changes();
+  setExampleReadOnly();
+}
+
+// v108f: a built-in Example is genuinely read-only in the editor; an edit attempt offers Save copy.
+// Device/ scripts stay editable (they can be saved back with "To device").
+function setExampleReadOnly() {
+  const ro = isExamplesPath(examplePath);
+  if ((exampleEditor.get("readOnly") === true) !== ro) {
+    exampleEditor.set("readOnly", ro);
+    exampleEditor.save_changes();
+  }
+}
+
+let copyOfferOpen = false;
+async function offerExampleCopy() {
+  if (!isExamplesPath(examplePath) || copyOfferOpen) return;
+  copyOfferOpen = true;
+  try {
+    const ok = await openConfirm(
+      "Examples is read-only",
+      examplePath + " cannot be edited. Save a copy to edit it? The built-in example itself will not change.",
+      "Save copy",
+    );
+    if (ok) saveExampleCopy(); // asks for the name; Cancel there keeps the Example as it is
+  } finally {
+    copyOfferOpen = false;
+  }
 }
 
 function showEditor(idx) {
@@ -1749,6 +1788,9 @@ editors.forEach((ed, i) => {
 });
 
 bindScriptEditor(exampleEditor);
+exampleEditor.on("msg:custom", (msg) => {
+  if (msg && msg.event === "editAttempt") offerExampleCopy(); // v108f
+});
 exampleEditor.on("change:value", () => {
   if (!examplePath) return;
   exampleDirty = (exampleEditor.get("value") || "") !== exampleOriginal;
@@ -2112,6 +2154,9 @@ function jobSettings() {
 btnEdSend.onClick(() => sendJob());
 btnEdDownload.onClick(() => downloadScriptGcode());
 btnEdSimulate.onClick(() => simulateScript());
+btn3dSend.onClick(() => sendJob()); // v108f
+btn3dDownload.onClick(() => downloadScriptGcode());
+btn3dSimulate.onClick(() => simulateScript());
 /** Send job (also the Printer panel's ▶ Run for the ESP32 sources); v104: sink "app" / "both" start the loopback;
  * v105: script = {path, text} (the Printer panel's printable pick), default the Editor's script (live text) */
 async function sendJob(script = null) {
