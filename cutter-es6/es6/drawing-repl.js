@@ -22,132 +22,432 @@ export function isPrintable(r) {
   return !!r && typeof r === "object" && typeof r.print3D === "function";
 }
 
-export const DEFAULT_SCRIPT = `// Spoke × 4  (same moves as the Forth pan example)
-// v107l: a script's globals are only load and print. Library functions come from load("blocks") etc.;
-// the app's drawing functions arrive as ui in render2D(ui) / render3D(ui, p). The returned object is
-// what another script gets from load("Examples/spoke").
-const { seq, seg, ah, repeat } = await load("blocks");
-const spoke = seq(
-  seg(1, 0),
-  ah(1, -2),
-  seg(0, Math.PI),
-  seg(1, 0),
-  seg(0, Math.PI / 2),
-);
-return {
-  spoke,
-  render2D: (ui) => ui.show(repeat(spoke, 4)),
-};
-`;
+// ---- v108i: Modular Examples/CookieCutters (Outlines, CrossSections, ready-to-print plates) --------
 
-export const STAR6_SCRIPT = `// 1/12 of the outline, then reverse + repeat 6
-const { seq, seg, reverse, repeat } = await load("blocks");
-const star6_ray = seq(
-  seg(3, -Math.PI / 6),
-  seg(15, 0),
-  seg(4, Math.PI / 3),
-);
-const star6 = repeat(seq(star6_ray, reverse(star6_ray)), 6);
-return {
-  star6_ray,
-  star6,
-  render2D: (ui) => ui.show(star6),
-};
-`;
-
-export const PRINT_SCRIPT = `// Print another script's part: load its result, ask for the printer settings, download the G-code.
-// Change the path to the script you want (any printable script: its result has print3D(p)).
-// This one works at the top level, so it uses ui, the body's third parameter (app only).
-const { printer, gcodeStats } = await load("gcode");
-const lib = await load("Examples/hotendPrimer");
-const p = printer({
-  temp: 200,
-  bed: 60,
-  fan: 255,
-  nominalWidth: 0.75, // speed = min(maxSpeed, nominalSpeed * nominalWidth / width)
-  nominalSpeed: 20,   // mm/s at the nominal width
-  maxSpeed: 30,       // mm/s
-  layer: 0.2,
-  width: 0.45,
-  pitch: 0,
-  seg: 1,
-  ...(lib.printer || {}),
-});
-const asked = await ui.form("Print", [
-  { key: "temp", label: "Hotend C", value: p.temp },
-  { key: "bed", label: "Bed C", value: p.bed },
-  { key: "fan", label: "Fan 0-255", value: p.fan },
-  { key: "nominalSpeed", label: "Speed at nominal width mm/s", value: p.nominalSpeed },
-  { key: "maxSpeed", label: "Max speed mm/s", value: p.maxSpeed },
-  { key: "nominalWidth", label: "Nominal width mm", value: p.nominalWidth },
-  { key: "pitch", label: "Z per mm", value: p.pitch },
-  { key: "width", label: "Bead width", value: p.width },
-]);
-if (!asked) {
-  print("cancelled");
-} else {
-  Object.assign(p, asked);
-  const part = await lib.print3D(p);
-  const stats = gcodeStats(part, p);
-  print("length", stats.length.toFixed(1), "filament", stats.filament.toFixed(1), "min", stats.minutes.toFixed(1));
-  ui.show3D(part, p);
-  const how = await ui.downloadGcode("part.gcode", part, p);
-  print("gcode", how);
+export const OUTLINE_CIRCLE_SCRIPT = `// Circle cookie-cutter outline (from cookiecutter_marimo.py: PlainSegments).
+const { seg, deg } = await load("blocks");
+function circleOutline({ c = 50 } = {}) {
+  return seg(c, 360 * deg);
 }
-`;
-
-export const GEOM_SCRIPT = `// Built-in libraries are site paths: load("geom") returns the whole set,
-// load("geom/ataSigned") one function. Site paths cannot be shadowed by a script.
-const { ataSigned, ataBest, intersectCC } = await load("geom");
-print("same function", (await load("geom/ataSigned")) === ataSigned);
-print("help", ui.help("geom/ataSigned"));
-print("libraries", ui.help("blocks"));
-`;
-
-export const SLICE_SCRIPT = `// Rounded square, a slice of it, and a parallel offset.
-const { seq, seg, repeat, slice, offset, circle, nearest } = await load("blocks");
-const side = seq(seg(20, 0), seg(Math.PI / 2, Math.PI / 2));
-const roundSq = repeat(side, 4);
-print("roundSq", roundSq);
-
-const part = slice(roundSq, 10, 40);
-print("slice", part);
-
-const rim = offset(roundSq, 3);
-print("offset", rim);
-
-const c = circle(roundSq);
-print("bound", c.cx, c.cy, c.r);
-print("nearest", nearest(roundSq, 8, 6));
-
+const outline = circleOutline();
 return {
-  roundSq,
-  slice: part,
-  offset: rim,
-  render2D(ui) {
-    ui.show(roundSq, { name: "roundSq", stroke: "ink" });
-    ui.show(part, { at: [36, 0], name: "slice", stroke: "accent" });
-    ui.show(rim, { at: [0, -36], name: "offset", stroke: "danger" });
-    ui.show(c.path, { at: c.at, name: "bound", stroke: "muted" });
-  },
+  name: "circleOutline",
+  circleOutline,
+  outline,
+  block: outline,
+  render2D: (ui) => ui.show(outline, { name: "circle", stroke: "ink" }),
 };
 `;
 
-export const HELIX_DUCK_SCRIPT = `// Duck outline as a helix. Bottom ramps up, top tapers at H.
-const { seq, seg, biarc, helix, deg } = await load("blocks");
-const duckData = [
-  [94 / 6, 94 * deg], [5, -90 * deg], [5, 20 * deg], [3, 170 * deg],
-  [2, -20 * deg], [3, -90 * deg], [15, 220 * deg], [5.4, -135 * deg],
-  [13.297, 25 * deg], [3, -80 * deg], [4, 160 * deg],
-];
-const duck = seq(...duckData.map((s) => seg(...s)));
-duck.items.push(biarc(duck.interface(), [0, 0, 0]));
-const duck3D = helix(duck, { hl: 0.2, H: 10, ew_bottom: 1.0, ew_top: 0.5 });
+export const OUTLINE_SCALLOPED_SCRIPT = `// Scalloped cookie-cutter outline (from cookiecutter_marimo.py: ScallopedSegments).
+const { seq, seg, repeat, deg } = await load("blocks");
+function scallopedOutline({ n = 9, a = 150 } = {}) {
+  return repeat(seq(seg(1.0, (360 / n - a) * deg), seg(2, a * deg)), n);
+}
+const outline = scallopedOutline();
 return {
-  duck,
-  block: duck3D,
-  render2D: (ui) => ui.show(duck),
-  render3D: (ui) => ui.show3D(duck3D),
+  name: "scallopedOutline",
+  scallopedOutline,
+  outline,
+  block: outline,
+  render2D: (ui) => ui.show(outline, { name: "scalloped", stroke: "ink" }),
+};
+`;
+
+export const OUTLINE_HEART_SCRIPT = `// Heart cookie-cutter outline (from cookiecutter_marimo.py: HeartSegments, exact symmetric closure).
+const { seq, seg, deg } = await load("blocks");
+function heartOutline({ lobe = 10 } = {}) {
+  const half = (L) => seq(
+    seg(0.45, -45 * deg),
+    seg(lobe, 180 * deg),
+    seg(L, -10 * deg),
+    seg(0.55, 55 * deg),
+  );
+  const x0 = half(6.91).interface()[0], x1 = half(7.91).interface()[0];
+  return half(6.91 - x0 / (x1 - x0)).addreverse();
+}
+const outline = heartOutline();
+return {
+  name: "heartOutline",
+  heartOutline,
+  outline,
+  block: outline,
+  render2D: (ui) => ui.show(outline, { name: "heart", stroke: "ink" }),
+};
+`;
+
+export const OUTLINE_STAR_SCRIPT = `// Parametric star cookie-cutter outline (from cookiecutter_marimo.py: StarSegments).
+const { seq, seg, repeat, deg } = await load("blocks");
+function starOutline({ n = 5, a = 130, side = 8, rTip = 2, rValley = 3.2 } = {}) {
+  return repeat(seq(
+    seg(rTip, -(a - 360 / n) * deg),
+    seg(side, 0),
+    seg(rValley, a * deg),
+    seg(side, 0),
+  ), n);
+}
+const outline = starOutline();
+return {
+  name: "starOutline",
+  starOutline,
+  outline,
+  block: outline,
+  render2D: (ui) => ui.show(outline, { name: "star", stroke: "ink" }),
+};
+`;
+
+export const OUTLINE_DUCK_SCRIPT = `// Duck cookie-cutter outline (closed CCW with G1 biarc).
+const { seq, seg, biarc, deg } = await load("blocks");
+function duckOutline() {
+  const data = [
+    [94 / 6, 94 * deg], [5, -90 * deg], [5, 20 * deg], [3, 170 * deg],
+    [2, -20 * deg], [3, -90 * deg], [15, 220 * deg], [5.4, -135 * deg],
+    [13.297, 25 * deg], [3, -80 * deg], [4, 160 * deg],
+  ];
+  const open = seq(...data.map((s) => seg(...s)));
+  return seq(open, biarc(open.interface(), [0, 0, 0]));
+}
+const outline = duckOutline();
+return {
+  name: "duckOutline",
+  duckOutline,
+  outline,
+  block: outline,
+  render2D: (ui) => ui.show(outline, { name: "duck", stroke: "ink" }),
+};
+`;
+
+export const OUTLINE_TREE_SCRIPT = `// Tree cookie-cutter outline (from cookiecutter_marimo.py: TreeSegments, exact symmetric closure).
+const { seq, seg, deg } = await load("blocks");
+function treeOutline({ n = 4, a = 140 } = {}) {
+  const items = [seg(0.75, 40 * deg)];
+  for (let i = 0; i < n; i++) {
+    items.push(seg(3, 0));
+    if (i < n - 1) items.push(seg(1.5, a * deg), seg(0.6, 0), seg(1.0, -a * deg));
+  }
+  items.push(seg(1.5, a * deg));
+  const branch = seq(...items);
+  return seq(branch, seg(branch.interface()[0], 0)).addreverse();
+}
+const outline = treeOutline();
+return {
+  name: "treeOutline",
+  treeOutline,
+  outline,
+  block: outline,
+  render2D: (ui) => ui.show(outline, { name: "tree", stroke: "ink" }),
+};
+`;
+
+export const OUTLINE_ROUNDED_RECT_SCRIPT = `// Rounded-rectangle cookie-cutter outline (quarter + .addreverse().repeat(2)).
+const { seq, seg } = await load("blocks");
+function roundedRectOutline({ w = 60, h = 40, r = 8 } = {}) {
+  const quarter = seq(seg(w / 2 - r), seg(r * Math.PI / 2, Math.PI / 2), seg(h / 2 - r));
+  return quarter.addreverse().repeat(2);
+}
+const outline = roundedRectOutline();
+return {
+  name: "roundedRectOutline",
+  roundedRectOutline,
+  outline,
+  block: outline,
+  render2D: (ui) => ui.show(outline, { name: "roundedRect", stroke: "ink" }),
+};
+`;
+
+export const CROSS_STANDARD_SCRIPT = `// Standard cookie-cutter cross-section: brickwork spine (outer + void + centre beam) + tapered blade.
+// Reuse: const { standardCross, makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard")
+const { seq, seg, turn, ata, reverse, mirror, repeat, placeat, deg } = await load("blocks");
+const { cookieCutter, brickPreview } = await load("brickwork");
+const oo = Infinity;
+
+function standardCross({ hs = 5.0, wst = 1.2, w = 0.71 } = {}) {
+  const half1 = seq(ata([0, 0, 0], [2.5, 1.8, 90 * deg], oo, 3, 0.5));
+  const outerHalf = seq(half1, ata(half1.interface(), [0.5 * wst, hs, 180 * deg], 1.5, 0, oo), seg(0.5 * wst));
+  const outer = seq(outerHalf, reverse(outerHalf));
+  const voidHalf = seq(
+    ata([0, w, 0], [2.5 - w, 1.8, 90 * deg], oo, 3 - w, 0.5),
+    ata([2.5 - w, 1.8, 90 * deg], [0.25, hs - 1.2 * w, 180 * deg], 1.5 - w, 0, oo),
+    seg(0.25, 0),
+  );
+  const hole = mirror(seq(voidHalf, reverse(voidHalf)));
+  const beam = repeat(seq(seg(0.25), turn(90 * deg), seg(hs - 2.2 * w), turn(90 * deg), seg(0.25)), 2);
+  return seq(placeat([0, 0, 0], outer), placeat([0, w, 180 * deg], hole), placeat([0, w, 0], beam));
+}
+
+// Build a centred cookie cutter and attach .preview (centroid-aligned 2D outline for fast 2D / Gallery views)
+function makeCutter(outline, o = {}) {
+  const cross = o.cross || standardCross(o);
+  const cutter = cookieCutter(outline, { area: 2500, hs: 5.0, H: 10, hl: 0.2, ...o, cross });
+  const preview = seq(cutter.outline);
+  preview.start = cutter.start;
+  cutter.preview = preview;
+  return cutter;
+}
+
+const PRINTER = { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 };
+const cross = standardCross();
+const opts = { hl: 0.2, wmin: 0.5, wmax: 1.0, z0: 0, z1: 5.0 };
+
+return {
+  name: "standardCross",
+  standardCross,
+  makeCutter,
+  PRINTER,
+  cross,
+  opts,
+  render2D: (ui) => ui.show(brickPreview(cross, opts), { name: "standardCross", width: 0.05 }),
+};
+`;
+
+export const DUCK_PLATE_SCRIPT = `// Duck cookie-cutter plate (ready to print, with hotend primer centred inside).
+const { seq, placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { duckOutline } = await load("Examples/CookieCutters/Outlines/duck");
+const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
+const { HotendPrimer } = await load("Examples/hotendPrimer");
+
+const primer = new HotendPrimer(7, 1, 4);
+const cutter = makeCutter(duckOutline(), { area: 2500 });
+const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], cutter));
+
+return {
+  name: "duckPlate",
+  gallery: true,
+  cutter,
+  plate,
+  block: plate,
+  printer: PRINTER,
+  print3D: (p) => plate,
+  render3D: (ui, p) => ui.show3D(plate, p),
+  render2D: (ui) => {
+    ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
+    ui.show(placeat([100, 100, 0], cutter.preview), { name: "duck", stroke: "ink", width: 2.5 });
+  },
+  info: (p) => printInfo(plate, p),
+};
+`;
+
+export const STAR_PLATE_SCRIPT = `// Star cookie-cutter plate (ready to print, with hotend primer centred inside).
+const { seq, placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { starOutline } = await load("Examples/CookieCutters/Outlines/star");
+const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
+const { HotendPrimer } = await load("Examples/hotendPrimer");
+
+const primer = new HotendPrimer(7, 1, 4);
+const cutter = makeCutter(starOutline({ n: 5 }), { area: 2500 });
+const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], cutter));
+
+return {
+  name: "starPlate",
+  gallery: true,
+  cutter,
+  plate,
+  block: plate,
+  printer: PRINTER,
+  print3D: (p) => plate,
+  render3D: (ui, p) => ui.show3D(plate, p),
+  render2D: (ui) => {
+    ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
+    ui.show(placeat([100, 100, 0], cutter.preview), { name: "star", stroke: "ink", width: 2.5 });
+  },
+  info: (p) => printInfo(plate, p),
+};
+`;
+
+export const HEART_PLATE_SCRIPT = `// Heart cookie-cutter plate (ready to print, with hotend primer centred inside).
+const { seq, placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { heartOutline } = await load("Examples/CookieCutters/Outlines/heart");
+const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
+const { HotendPrimer } = await load("Examples/hotendPrimer");
+
+const primer = new HotendPrimer(7, 1, 4);
+const cutter = makeCutter(heartOutline(), { area: 2500 });
+const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], cutter));
+
+return {
+  name: "heartPlate",
+  gallery: true,
+  cutter,
+  plate,
+  block: plate,
+  printer: PRINTER,
+  print3D: (p) => plate,
+  render3D: (ui, p) => ui.show3D(plate, p),
+  render2D: (ui) => {
+    ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
+    ui.show(placeat([100, 100, 0], cutter.preview), { name: "heart", stroke: "ink", width: 2.5 });
+  },
+  info: (p) => printInfo(plate, p),
+};
+`;
+
+export const TREE_PLATE_SCRIPT = `// Tree cookie-cutter plate (ready to print, with hotend primer centred inside).
+const { seq, placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { treeOutline } = await load("Examples/CookieCutters/Outlines/tree");
+const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
+const { HotendPrimer } = await load("Examples/hotendPrimer");
+
+const primer = new HotendPrimer(6, 1, 4);
+const cutter = makeCutter(treeOutline(), { area: 2500 });
+const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], cutter));
+
+return {
+  name: "treePlate",
+  gallery: true,
+  cutter,
+  plate,
+  block: plate,
+  printer: PRINTER,
+  print3D: (p) => plate,
+  render3D: (ui, p) => ui.show3D(plate, p),
+  render2D: (ui) => {
+    ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
+    ui.show(placeat([100, 100, 0], cutter.preview), { name: "tree", stroke: "ink", width: 2.5 });
+  },
+  info: (p) => printInfo(plate, p),
+};
+`;
+
+export const SCALLOPED_PLATE_SCRIPT = `// Scalloped cookie-cutter plate (ready to print, with hotend primer centred inside).
+const { seq, placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { scallopedOutline } = await load("Examples/CookieCutters/Outlines/scalloped");
+const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
+const { HotendPrimer } = await load("Examples/hotendPrimer");
+
+const primer = new HotendPrimer(7, 1, 4);
+const cutter = makeCutter(scallopedOutline({ n: 9, a: 150 }), { area: 2500 });
+const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], cutter));
+
+return {
+  name: "scallopedPlate",
+  gallery: true,
+  cutter,
+  plate,
+  block: plate,
+  printer: PRINTER,
+  print3D: (p) => plate,
+  render3D: (ui, p) => ui.show3D(plate, p),
+  render2D: (ui) => {
+    ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
+    ui.show(placeat([100, 100, 0], cutter.preview), { name: "scalloped", stroke: "ink", width: 2.5 });
+  },
+  info: (p) => printInfo(plate, p),
+};
+`;
+
+export const ROUNDED_RECT_PLATE_SCRIPT = `// 2 x 2 rounded-rectangle cookie-cutter plate (serpentine grid + hotend primer).
+const { seq, placeat, grid } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { roundedRectOutline } = await load("Examples/CookieCutters/Outlines/roundedRect");
+const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
+const { HotendPrimer } = await load("Examples/hotendPrimer");
+
+const primer = new HotendPrimer(7, 1, 4);
+const cutter = makeCutter(roundedRectOutline({ w: 60, h: 40, r: 8 }), { area: 2000 });
+const copies = cutter.placeat(grid(2, 2, 80, 80)).placeat([60, 60, 0]);
+const plate = seq(placeat([60, 60, 0], primer), ...copies.items);
+
+return {
+  name: "roundedRectPlate",
+  gallery: true,
+  cutter,
+  plate,
+  block: plate,
+  printer: PRINTER,
+  print3D: (p) => plate,
+  render3D: (ui, p) => ui.show3D(plate, p),
+  render2D: (ui) => {
+    ui.show(placeat([60, 60, 0], primer), { stroke: "muted", width: 0.8 });
+    ui.show(cutter.preview.placeat(grid(2, 2, 80, 80)).placeat([60, 60, 0]), { name: "roundedRect x4", stroke: "ink", width: 2.5 });
+  },
+  info: (p) => printInfo(plate, p),
+};
+`;
+
+export const MIXED_PLATE_SCRIPT = `// Mixed build plate (200 x 200 mm): duck + hotend primer on the left, star on the right.
+// Loads outlines, cross-section, and primer from Examples; runs identically on the app and the ESP32.
+const { seq, placeat, deg } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { duckOutline } = await load("Examples/CookieCutters/Outlines/duck");
+const { starOutline } = await load("Examples/CookieCutters/Outlines/star");
+const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
+const { HotendPrimer } = await load("Examples/hotendPrimer");
+
+const primer = new HotendPrimer(7, 1, 4);
+const duck = makeCutter(duckOutline(), { area: 2500 });
+const star = makeCutter(starOutline({ n: 5 }), { area: 2500 });
+
+const duckWithPrimer = seq(placeat([0, 0, 0], primer), placeat([0, 0, 0], duck));
+const plate = seq(
+  placeat([52, 100, 0], duckWithPrimer),
+  placeat([150, 100, 90 * deg, 0.2], star),
+);
+
+return {
+  name: "mixedPlate",
+  gallery: true,
+  HotendPrimer,
+  duckWithPrimer,
+  plate,
+  block: plate,
+  printer: PRINTER,
+  print3D: (p) => plate,
+  render3D: (ui, p) => ui.show3D(plate, p),
+  render2D: (ui) => {
+    ui.show(placeat([52, 100, 0], primer), { stroke: "muted", width: 0.8 });
+    ui.show(placeat([52, 100, 0], duck.preview), { name: "duck", stroke: "ink", width: 2.5 });
+    ui.show(placeat([150, 100, 90 * deg], star.preview), { name: "star", stroke: "ink", width: 2.5 });
+  },
+  info: (p) => printInfo(plate, p),
+};
+`;
+
+export const DEFAULT_SCRIPT = MIXED_PLATE_SCRIPT;
+
+export const HOTEND_PRIMER_SCRIPT = `// Hotend primer: a flat spiral, n turns inward, one bead of width w (Richard's script).
+// v106: this.start puts the part's origin at the spiral centre, so
+// placeat([x, y, 0], new HotendPrimer()) centres it on (x, y), e.g. inside a cookie cutter.
+// Reuse: const { HotendPrimer } = await load("Examples/hotendPrimer")
+const { Block, placeat } = await load("blocks");
+class HotendPrimer extends Block {
+  constructor(r = 10, w = 1, n = 5, hl = 0.2) {
+    super("primer");
+    this.r = r;    // outer radius (bead centre), mm
+    this.w = w;    // bead width = pitch per turn, mm
+    this.n = n;    // turns
+    this.hl = hl;  // layer height = nozzle z, mm
+    this.start = [0, -r, 0, null]; // path start relative to the centre (first half turn is CCW)
+  }
+  *arcs(ctx = {}, result) {
+    if (result === undefined) result = [0.0, 0.0, undefined];
+    result[2] = { width: this.w, z: this.hl };
+    const ang = Math.PI; // half circle
+    const dl = 0.5 * this.w * ang; // the radius shrinks by w / 2 per half turn
+    let l = this.r * Math.PI;
+    result[1] = ang;
+    for (let i = 0; i < 2 * this.n; i++) {
+      result[0] = l;
+      l -= dl;
+      yield result;
+    }
+  }
+}
+
+const hp = new HotendPrimer();
+const job = placeat([100, 100, 0], hp);
+
+return {
+  name: "primer",
+  HotendPrimer,
+  block: hp,
+  print3D: (p) => job,
+  render2D: (ui) => ui.show(hp),
+  render3D: (ui, p) => ui.show3D(job, p),
 };
 `;
 
@@ -195,279 +495,11 @@ return {
 };
 `;
 
-export const SPINE_BRICKWORK_SCRIPT = `// Cookie-cutter spine: cross-section outline and its brickwork.
-// Frame: x = offset from the cutter outline, y = z. Solid lies to the left of
-// the walking direction: outer outline CCW, void CW (mirror), beam CCW.
-const { seq, seg, turn, ata, reverse, mirror, repeat, placeat, deg } = await load("blocks");
-const { brickGenerator, brickPreview } = await load("brickwork");
-const oo = Infinity;
-const hs = 5.0;   // spine height
-const wst = 1.2;  // width of the neck at the top
-const w = 0.71;   // wall thickness
-const hl = 0.2;   // layer height
-
-let outerHalf = seq(ata([0, 0, 0], [2.5, 1.8, 90 * deg], oo, 3, 0.5));
-outerHalf = seq(
-  outerHalf,
-  ata(outerHalf.interface(), [0.5 * wst, hs, 180 * deg], 1.5, 0, oo),
-  seg(0.5 * wst),
-);
-const spineOutline = seq(outerHalf, reverse(outerHalf));
-
-const voidHalf = seq(
-  ata([0, w, 0], [2.5 - w, 1.8, 90 * deg], oo, 3 - w, 0.5),
-  ata([2.5 - w, 1.8, 90 * deg], [0.25, hs - 1.2 * w, 180 * deg], 1.5 - w, 0, oo),
-  seg(0.25, 0),
-);
-const spineVoid = mirror(seq(voidHalf, reverse(voidHalf)));
-const spineBeam = repeat(
-  seq(seg(0.25), turn(90 * deg), seg(hs - 2.2 * w), turn(90 * deg), seg(0.25)),
-  2,
-);
-
-// the whole cross-section: outer outline + void + beam
-const spine = seq(
-  placeat([0, 0, 0], spineOutline),
-  placeat([0, w, 180 * deg], spineVoid),
-  placeat([0, w, 0], spineBeam),
-);
-
-// bricks: [x_center (offset), z_top (nozzle), width, layer, span, brick]
-const opts = { hl, wmin: 0.5, wmax: 1.0, z0: 0, z1: hs };
-
-// nothing above walks the bricks; the app calls render2D(ui) for the preview
-return {
-  spine,
-  opts,
-  render2D(ui) {
-    let count = 0;
-    for (const [x, z, bw, layer, span, i] of brickGenerator(spine, opts)) {
-      if (layer < 6) print(layer, span, i, x.toFixed(3), z.toFixed(2), bw.toFixed(3));
-      count++;
-    }
-    print("bricks", count);
-    ui.show(brickPreview(spine, opts), { width: 0.05 });
-  },
-};
-`;
-
-export const SPINE_PRINT_SCRIPT = `// Duck cookie cutter: the spine, then the blade on top of it (v107: placeat placement).
-// Every brick of every layer is one bead along the outline, offset by the brick's x
-// (ramp in, one lap, complementary ramp + wipe; the seam moves on per bead). After the
-// last bead the nozzle follows the outline at z = hs to its start, where the blade
-// (a helix on the outline) begins: cookieCutter = stack(spine, blade).
-// The script only DEFINES the job; the app / the board call print3D(p) etc.
-// Reuse: const { DuckCutter } = await load("Examples/duckCookieCutter") in your own script
-// (DuckCutter({area}) is a printable block whose start pose is the cookie centroid: placeat([x, y, θ], cutter)).
-const { seq, seg, biarc, scale, placeat, deg } = await load("blocks");
-const { cookieCutter, brickPreview, printInfo } = await load("brickwork");
-
-// the cutter outline: duck (closed, CCW)
-const duckData = [
-  [94 / 6, 94 * deg], [5, -90 * deg], [5, 20 * deg], [3, 170 * deg],
-  [2, -20 * deg], [3, -90 * deg], [15, 220 * deg], [5.4, -135 * deg],
-  [13.297, 25 * deg], [3, -80 * deg], [4, 160 * deg],
-];
-const open = seq(...duckData.map((s) => seg(...s)));
-const closed = seq(open, biarc(open.interface(), [0, 0, 0]));
-const duck = scale(closed, Math.sqrt(2000 / Math.abs(closed.area()))); // 2000 mm² = 20 cm²
-
-// parametric cutter: area = cookie area in mm² (2000 mm² = 20 cm²), hs = spine height,
-// H = blade height, hl = layer height; see help("brickwork/cookieCutter")
-const DuckCutter = (o = {}) => cookieCutter(duck, { area: 2000, ...o });
-const cutter = DuckCutter({ area: 2000, hs: 5, H: 10, hl: 0.2 });
-
-// plate placement: the cookie centroid at the centre of the 200 mm plate
-const job = placeat([100, 100, 0], cutter);
-
-return {
-  name: "cutter",
-  DuckCutter,
-  duckOutline: duck,
-  block: cutter,
-  printer: { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 },
-  print3D: (p) => job,
-  render3D: (ui, p) => ui.show3D(job, p),
-  render2D: (ui) => {
-    ui.show(cutter.outline, { name: "duck", stroke: "ink" });
-    ui.show(brickPreview(cutter.cross, cutter.opts), { width: 0.05 });
-  },
-  info: (p) => printInfo(job, p),
-};
-`;
-
-export const HOTEND_PRIMER_SCRIPT = `// Hotend primer: a flat spiral, n turns inward, one bead of width w (Richard's script).
-// v106: this.start puts the part's origin at the spiral centre, so
-// placeat([x, y, 0], new HotendPrimer()) centres it on (x, y), e.g. inside a cookie cutter.
-// Reuse: const { HotendPrimer } = await load("Examples/hotendPrimer")
-const { Block, placeat } = await load("blocks");
-class HotendPrimer extends Block {
-  constructor(r = 10, w = 1, n = 5, hl = 0.2) {
-    super("primer");
-    this.r = r;    // outer radius (bead centre), mm
-    this.w = w;    // bead width = pitch per turn, mm
-    this.n = n;    // turns
-    this.hl = hl;  // layer height = nozzle z, mm
-    this.start = [0, -r, 0, null]; // path start relative to the centre (first half turn is CCW)
-  }
-  *arcs(ctx = {}, result) {
-    if (result === undefined) result = [0.0, 0.0, undefined];
-    result[2] = { width: this.w, z: this.hl };
-    const ang = Math.PI; // half circle
-    const dl = 0.5 * this.w * ang; // the radius shrinks by w / 2 per half turn
-    let l = this.r * Math.PI;
-    result[1] = ang;
-    for (let i = 0; i < 2 * this.n; i++) {
-      result[0] = l;
-      l -= dl;
-      yield result;
-    }
-  }
-}
-
-const hp = new HotendPrimer();
-const job = placeat([100, 100, 0], hp);
-
-return {
-  name: "primer",
-  HotendPrimer,
-  block: hp,
-  print3D: (p) => job,
-  render2D: (ui) => ui.show(hp),
-  render3D: (ui, p) => ui.show3D(job, p),
-};
-`;
-
-export const STAR_CUTTER_SCRIPT = `// Parametric star cookie cutter: one 3-segment ata ray (valley arc, straight, tip arc),
-// mirrored (reverse) and repeated n times. All parameters adjustable; area scales it.
-const { seq, ata, reverse, repeat, placeat, deg } = await load("blocks");
-const { cookieCutter, brickPreview, printInfo } = await load("brickwork");
-const oo = Infinity;
-
-// n points; R = tip radius, r = valley radius (before area scaling), rTip / rValley fillets, mm
-function starOutline({ n = 5, R = 30, r = 14, rTip = 2, rValley = 4 } = {}) {
-  const a = Math.PI / n;
-  // from the valley middle (heading CCW) to the tip middle: right turn rValley, straight, left turn rTip
-  const ray = ata([r, 0, 90 * deg], [R * Math.cos(a), R * Math.sin(a), a + 90 * deg], -rValley, rTip, oo);
-  return ray.addreverse().repeat(n);
-}
-
-// area: cookie area in mm² (2500 mm² = 25 cm²); null keeps R / r as given
-const StarCutter = (o = {}) => cookieCutter(starOutline(o), { area: 2500, ...o });
-const cutter = StarCutter({ n: 5, R: 30, r: 14, rTip: 2, rValley: 4, area: 2500 });
-
-const job = placeat([100, 100, 0], cutter); // centroid at the plate centre
-
-return {
-  name: "star",
-  StarCutter,
-  starOutline,
-  block: cutter,
-  printer: { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 },
-  print3D: (p) => job,
-  render3D: (ui, p) => ui.show3D(job, p),
-  render2D: (ui) => {
-    ui.show(cutter.outline, { name: "star", stroke: "ink" });
-    ui.show(brickPreview(cutter.cross, cutter.opts), { width: 0.05 });
-  },
-  info: (p) => printInfo(job, p),
-};
-`;
-
-export const BUILD_PLATE_SCRIPT = `// Build plate (200 x 200 mm): a hotend primer spiral inside a duck cutter, and a star
-// cutter beside it, each placed with seq + placeat. The whole plate is one printable job;
-// this one script also runs on the board (Send job): the board has the Examples too.
-const { seq, seg, ata, biarc, reverse, repeat, placeat, deg } = await load("blocks");
-const { cookieCutter, printInfo } = await load("brickwork");
-const { HotendPrimer } = await load("Examples/hotendPrimer");
-const oo = Infinity;
-
-const duckData = [
-  [94 / 6, 94 * deg], [5, -90 * deg], [5, 20 * deg], [3, 170 * deg],
-  [2, -20 * deg], [3, -90 * deg], [15, 220 * deg], [5.4, -135 * deg],
-  [13.297, 25 * deg], [3, -80 * deg], [4, 160 * deg],
-];
-const open = seq(...duckData.map((s) => seg(...s)));
-const duckOutline = seq(open, biarc(open.interface(), [0, 0, 0]));
-
-function starOutline({ n = 5, R = 30, r = 14, rTip = 2, rValley = 4 } = {}) {
-  const a = Math.PI / n;
-  const ray = ata([r, 0, 90 * deg], [R * Math.cos(a), R * Math.sin(a), a + 90 * deg], -rValley, rTip, oo);
-  return ray.addreverse().repeat(n);
-}
-
-// parts (areas in mm²)
-const primer = new HotendPrimer(7, 1, 4);           // 7.5 mm outer radius: fits inside the duck
-const duck = cookieCutter(duckOutline, { area: 2500 });
-const star = cookieCutter(starOutline({ n: 5 }), { area: 2500 });
-
-// a rigid sub-assembly: primer centred on the duck's centroid; place it like one part
-const duckWithPrimer = seq(placeat([0, 0, 0], primer), placeat([0, 0, 0], duck));
-
-// the plate: travel at the blade top (z 15) to the star, then Z down to its first layer
-const plate = seq(
-  placeat([52, 100, 0], duckWithPrimer),       // duck x ≈ 8…100 mm
-  placeat([150, 100, 90 * deg, 0.2], star),   // star x ≈ 106…186 mm (6 mm gap)
-);
-
-return {
-  name: "plate",
-  gallery: true,   // v108g: ready-to-print plate, shown in the Gallery
-  HotendPrimer,      // re-exported: load("Examples/buildPlate") also gives the class
-  duckWithPrimer,
-  plate,
-  block: plate,
-  printer: { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 },
-  print3D: (p) => plate,
-  render3D: (ui, p) => ui.show3D(plate, p),
-  render2D: (ui) => ui.show(plate, { name: "plate", stroke: "ink" }),
-  info: (p) => printInfo(plate, p),
-};
-`;
-
-export const ROUNDED_RECT_SCRIPT = `// Rounded-rectangle cookie cutters built with the v108 chain methods.
-// A quarter of the outline (half bottom side, corner arc, half right side), closed with
-// .addreverse() into the right half, then .repeat(2) for the full outline.
-// Copies are placed on a serpentine grid: placeat(grid(...), cutter).
-const { seq, seg, placeat, grid } = await load("blocks");
-const { cookieCutter, brickPreview, printInfo } = await load("brickwork");
-
-// outer size w x h, corner radius r (before area scaling), mm
-function roundedRectOutline({ w = 60, h = 40, r = 8 } = {}) {
-  const quarter = seq(seg(w / 2 - r), seg(r * Math.PI / 2, Math.PI / 2), seg(h / 2 - r));
-  return quarter.addreverse().repeat(2);
-}
-
-// area: cookie area in mm² (2000 mm² = 20 cm²)
-// cookie options (area, hs, H, hl, …); w is the spine bead width there, so the size stays in the outline
-const RoundedRectCutter = ({ w = 60, h = 40, r = 8, ...o } = {}) =>
-  cookieCutter(roundedRectOutline({ w, h, r }), { area: 2000, ...o });
-const cutter = RoundedRectCutter({ w: 60, h: 40, r: 8, area: 2000 });
-
-// four copies, 2 x 2 serpentine grid with 80 mm spacing, the grid centred on the 200 mm plate
-const job = cutter.placeat(grid(2, 2, 80, 80)).placeat([60, 60, 0]);
-
-return {
-  name: "roundedRect",
-  RoundedRectCutter,
-  roundedRectOutline,
-  block: cutter,
-  printer: { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 },
-  print3D: (p) => job,
-  render3D: (ui, p) => ui.show3D(job, p),
-  render2D: (ui) => {
-    ui.show(cutter.outline, { name: "roundedRect", stroke: "ink" });
-    ui.show(brickPreview(cutter.cross, cutter.opts), { width: 0.05 });
-  },
-  info: (p) => printInfo(job, p),
-};
-`;
-
 export const CXF_BRICKWORK_SCRIPT = `// CXF glyph "b" (QCAD font format) as a filled 2D shape and as a brickwork cross-section.
 // PLC = closed bulge polyline (x, y, bulge per vertex, bulge = tan(turn / 4)). QCAD draws the outer
 // loop CW and the hole CCW; brickwork fills by the nonzero winding rule, so the loops are used as written.
 // The loops are placed with placeat, joined by pen-up travels (no connector).
-const { cxfGlyph, scale, placeat } = await load("blocks");
+const { cxfGlyph, scale } = await load("blocks");
 const { brickPreview, brickStats } = await load("brickwork");
 
 const glyphB = \`[0062] b
@@ -495,23 +527,24 @@ return {
 `;
 
 export const EXAMPLES = {
-  "Examples/spoke": DEFAULT_SCRIPT,
-  "Examples/star6": STAR6_SCRIPT,
-  "Examples/slice": SLICE_SCRIPT,
-  "Examples/print": PRINT_SCRIPT,
-  "Examples/geom": GEOM_SCRIPT,
-  "Examples/helixDuck": HELIX_DUCK_SCRIPT,
-  "Examples/spokeCam": SPOKE_CAM_SCRIPT,
-  "Examples/spineBrickwork": SPINE_BRICKWORK_SCRIPT,
-  "Examples/spinePrint": SPINE_PRINT_SCRIPT,
-  // Same script as spinePrint: the complete duck cookie cutter (spine + Helix blade).
-  "Examples/duckCookieCutter": SPINE_PRINT_SCRIPT,
-  // v107: parts and a whole plate placed with seq + placeat
+  // v108i: modular CookieCutters (Outlines, CrossSections, ready-to-print plates with gallery: true)
+  "Examples/CookieCutters/Outlines/circle": OUTLINE_CIRCLE_SCRIPT,
+  "Examples/CookieCutters/Outlines/scalloped": OUTLINE_SCALLOPED_SCRIPT,
+  "Examples/CookieCutters/Outlines/heart": OUTLINE_HEART_SCRIPT,
+  "Examples/CookieCutters/Outlines/star": OUTLINE_STAR_SCRIPT,
+  "Examples/CookieCutters/Outlines/duck": OUTLINE_DUCK_SCRIPT,
+  "Examples/CookieCutters/Outlines/tree": OUTLINE_TREE_SCRIPT,
+  "Examples/CookieCutters/Outlines/roundedRect": OUTLINE_ROUNDED_RECT_SCRIPT,
+  "Examples/CookieCutters/CrossSections/standard": CROSS_STANDARD_SCRIPT,
+  "Examples/CookieCutters/duckPlate": DUCK_PLATE_SCRIPT,
+  "Examples/CookieCutters/starPlate": STAR_PLATE_SCRIPT,
+  "Examples/CookieCutters/heartPlate": HEART_PLATE_SCRIPT,
+  "Examples/CookieCutters/treePlate": TREE_PLATE_SCRIPT,
+  "Examples/CookieCutters/scallopedPlate": SCALLOPED_PLATE_SCRIPT,
+  "Examples/CookieCutters/roundedRectPlate": ROUNDED_RECT_PLATE_SCRIPT,
+  "Examples/CookieCutters/mixedPlate": MIXED_PLATE_SCRIPT,
   "Examples/hotendPrimer": HOTEND_PRIMER_SCRIPT,
-  "Examples/starCutter": STAR_CUTTER_SCRIPT,
-  "Examples/buildPlate": BUILD_PLATE_SCRIPT,
-  // v108: chain methods (.reverse(), .repeat()) and placeat(grid(...), cutter)
-  "Examples/roundedRectCutter": ROUNDED_RECT_SCRIPT,
+  "Examples/spokeCam": SPOKE_CAM_SCRIPT,
   "Examples/cxfBrickwork": CXF_BRICKWORK_SCRIPT,
 };
 
@@ -1013,7 +1046,7 @@ export function loadSession() {
     const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("arc-drawing-repl-v1");
     if (!raw) {
       return {
-        scripts: [newScript("spoke", DEFAULT_SCRIPT)],
+        scripts: [newScript("mixedPlate", DEFAULT_SCRIPT)],
         active: 0,
         shader: "phong",
         showPlate: true,
@@ -1028,7 +1061,7 @@ export function loadSession() {
         ok: s.ok === true,
       }));
       const migration = migrateExampleScripts(incoming);
-      const scripts = migration.scripts.length ? migration.scripts : [newScript("spoke", DEFAULT_SCRIPT)];
+      const scripts = migration.scripts.length ? migration.scripts : [newScript("mixedPlate", DEFAULT_SCRIPT)];
       let active = 0;
       const prev = incoming[clampIndex(data.active, incoming.length)];
       if (prev) {
@@ -1051,7 +1084,7 @@ export function loadSession() {
   } catch {
     /* ignore */
   }
-  return { scripts: [newScript("spoke", DEFAULT_SCRIPT)], active: 0, shader: "phong", showPlate: true };
+  return { scripts: [newScript("mixedPlate", DEFAULT_SCRIPT)], active: 0, shader: "phong", showPlate: true };
 }
 
 export function saveSession(session) {

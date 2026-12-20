@@ -14,9 +14,6 @@ import Dropdown from "./anyui/dropdown-cls.js";
 import {
   API_HELP,
   DEFAULT_SCRIPT,
-  STAR6_SCRIPT,
-  SLICE_SCRIPT,
-  PRINT_SCRIPT,
   EXAMPLES,
   DrawingRepl,
   isExamplesPath,
@@ -70,7 +67,7 @@ const fill = {
 
 const repl = new DrawingRepl();
 const session = loadSession();
-const scripts = session.scripts.length ? session.scripts : [newScript("spoke", DEFAULT_SCRIPT)];
+const scripts = session.scripts.length ? session.scripts : [newScript("mixedPlate", DEFAULT_SCRIPT)];
 let active = Math.max(0, Math.min(scripts.length - 1, session.active || 0));
 
 // v101: symmetric side rails. Each view is on at most one side; a closed side remembers its views.
@@ -189,12 +186,9 @@ const btnAppDownload = new Button({ description: "Download app" });
 // "" on file:// and on GitHub Pages, so the button is not shown there.
 const appDownloadUrl = (typeof window !== "undefined" && window.CUTTER_APP_DOWNLOAD) || "";
 const btnClose = new Button({ description: "Close" });
-const btnSpoke = new Button({ description: "Spoke" });
-const btnStar = new Button({ description: "Star6" });
-const btnSlice = new Button({ description: "Slice" });
-const btnPrint = new Button({ description: "Print" });
 const btnClearCanvas = new Button({ description: "Clear" });
 const btnRename = new Button({ description: "Rename" });
+const btnFilesDelete = new Button({ description: "Delete" }); // v108i: Files toolbar delete (user -> trash, Device -> board)
 const btnEmptyTrash = new Button({ description: "Empty trash" });
 const btnSaveCopy = new Button({ description: "Save copy" });
 // v105: Done and Output on/off are gone (Editor and Files are separate views; Output hid a script's 2D drawing).
@@ -206,7 +200,6 @@ const btnEdSimulate = new Button({ description: "Simulate G-code (3D Print Sim)"
 const btnToDevice = new Button({ description: "To device" });
 const btnDevAddr = new Button({ description: "Address" });
 const btnDevStop = new Button({ description: "Stop" });
-const btnDevScripts = new Button({ description: "Refresh" });
 const btnDevDelete = new Button({ description: "Delete" });
 
 const btnFiles = new Button({ description: "Files", icon: RAIL.files });
@@ -430,7 +423,7 @@ const fileTree = new Tree({
 const filesHead = new HBox({
   wrap: true,
   gap: "4px",
-  children: [btnNew, btnPaste, btnRename, btnEmptyTrash, btnZipDown, btnZipUp, btnSpoke, btnStar, btnSlice, btnPrint, btnDevScripts, btnDevDelete, ...(appDownloadUrl ? [btnAppDownload] : [])],
+  children: [btnNew, btnPaste, btnRename, btnZipDown, btnZipUp, ...(appDownloadUrl ? [btnAppDownload] : [])],
   layout: {
     display: "flex",
     flexWrap: "wrap",
@@ -855,6 +848,33 @@ function refreshFilesList() {
   for (const n of treeNodes(deviceList, deviceState)) if (!seen.has(n.id)) nodes.push(n);
   fileTree.set("nodes", nodes);
   fileTree.save_changes();
+  updateFilesHead();
+}
+
+// v108i: Files toolbar adapts to the open folder and selection:
+// - Empty trash is shown only when the trash folder is open.
+// - Delete is shown only when a deletable user script/folder or Device/ script is selected (never on Examples/).
+function canDeleteSelection(sel) {
+  if (!sel) return false;
+  if (sel.startsWith("ex:")) return false;
+  if (sel.startsWith("dev:")) return sel !== "dev:!";
+  if (sel.startsWith("s:")) {
+    const idx = scripts.findIndex((s) => "s:" + s.id === sel);
+    return idx >= 0 && !isTrashPath(scriptName(idx));
+  }
+  return !isReadOnlyPath(sel) && !isTrashPath(sel);
+}
+
+function updateFilesHead() {
+  const cwd = fileTree.get("cwd") || "";
+  const sel = fileTree.get("selected") || "";
+  const kids = [btnNew, btnPaste, btnRename];
+  if (canDeleteSelection(sel)) kids.push(btnFilesDelete);
+  if (isTrashPath(cwd)) kids.push(btnEmptyTrash);
+  kids.push(btnZipDown, btnZipUp);
+  if (appDownloadUrl) kids.push(btnAppDownload);
+  filesHead.set("children", kids);
+  filesHead.save_changes();
 }
 
 function renameScript(idx) {
@@ -1547,21 +1567,7 @@ btnAppDownload.onClick(() => {
 });
 btnZipDown.onClick(() => downloadScripts());
 btnZipUp.onClick(() => uploadScripts());
-btnSpoke.onClick(() => {
-  openNamed("spoke", DEFAULT_SCRIPT);
-  runScript();
-});
-btnStar.onClick(() => {
-  openNamed("star6", STAR6_SCRIPT);
-  runScript();
-});
-btnSlice.onClick(() => {
-  openNamed("slice", SLICE_SCRIPT);
-  runScript();
-});
-btnPrint.onClick(() => {
-  openNamed("print", PRINT_SCRIPT);
-});
+
 btnClearCanvas.onClick(() => {
   repl.uses = [];
   repl.note("canvas cleared");
@@ -1662,6 +1668,78 @@ async function emptyTrash() {
 }
 
 btnEmptyTrash.onClick(() => emptyTrash());
+btnFilesDelete.onClick(async () => {
+  const sel = fileTree.get("selected") || "";
+  if (!canDeleteSelection(sel)) return;
+  if (sel.startsWith("dev:")) {
+    const name = sel.slice(4);
+    if (!(await openConfirm("Delete from device", "Delete " + name + ".js from the board's flash?", "Delete"))) return;
+    try {
+      await device.remove(name);
+      repl.note("device: deleted " + name);
+      if (examplePath === DEVICE_DIR + "/" + name) {
+        clearExampleState();
+        showFiles();
+      }
+    } catch (err) {
+      repl.note("err device " + err.message);
+    }
+    fileTree.set("selected", "");
+    fileTree.save_changes();
+    await refreshDevice();
+    publishLog();
+    return;
+  }
+  const taken = new Set(scripts.map((s, i) => scriptName(i)));
+  const trashDest = (path) => {
+    const base = "trash/" + path;
+    if (!taken.has(base)) { taken.add(base); return base; }
+    for (let k = 2; ; k++) {
+      const cand = base + "-" + k;
+      if (!taken.has(cand)) { taken.add(cand); return cand; }
+    }
+  };
+  if (sel.startsWith("s:")) {
+    const idx = scripts.findIndex((s) => "s:" + s.id === sel);
+    if (idx < 0) return;
+    const cur = scriptName(idx);
+    const dest = trashDest(cur);
+    editors[idx].set("name", dest);
+    editors[idx].save_changes();
+    scripts[idx].name = dest;
+    fileTree.set("selected", "");
+    fileTree.save_changes();
+    persist();
+    if (!examplePath && active === idx) showEditor(idx);
+    refreshFilesList();
+    publishGallery();
+    repl.note("moved " + cur + " → " + dest);
+    publishLog();
+    return;
+  }
+  // User folder: move all scripts inside it to trash/
+  let moved = 0;
+  scripts.forEach((s, i) => {
+    const cur = scriptName(i);
+    if (cur === sel || cur.startsWith(sel + "/")) {
+      const dest = trashDest(cur);
+      editors[i].set("name", dest);
+      editors[i].save_changes();
+      s.name = dest;
+      moved++;
+    }
+  });
+  if (moved) {
+    fileTree.set("selected", "");
+    fileTree.save_changes();
+    persist();
+    if (!examplePath && scripts[active]) showEditor(active);
+    refreshFilesList();
+    publishGallery();
+    repl.note("moved folder " + sel + " (" + moved + " script" + (moved === 1 ? "" : "s") + ") to trash");
+    publishLog();
+  }
+});
 btnSaveCopy.onClick(() => {
   if (!saveExampleCopy()) return;
 });
@@ -1671,11 +1749,13 @@ fileTree.on("msg:custom", (msg) => {
   if (msg.event === "select") {
     fileTree.set("selected", msg.id);
     fileTree.save_changes();
+    updateFilesHead();
   }
   if (msg.event === "navigate") {
     fileTree.set("cwd", msg.id || "");
     fileTree.set("selected", "");
     fileTree.save_changes();
+    updateFilesHead();
   }
   if (msg.event === "activate" && String(msg.id).startsWith("s:")) {
     const idx = scripts.findIndex((s) => "s:" + s.id === msg.id);
@@ -2218,7 +2298,6 @@ btnDevStop.onClick(async () => {
   renderPrinter("");
   publishLog();
 });
-btnDevScripts.onClick(() => refreshDevice(true));
 btnDevDelete.onClick(async () => {
   const sel = fileTree.get("selected") || "";
   const open = isDevicePath(examplePath) ? examplePath.slice(DEVICE_DIR.length + 1) : "";

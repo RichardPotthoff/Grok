@@ -551,6 +551,50 @@ function earClip2D(poly) {
   return tris;
 }
 
+/**
+ * v108i: Emit a vertical wall for a closed CCW 2D loop with smooth horizontal vertex normals (nx, ny, 0),
+ * creasing only at sharp 2D outline corners (dot < 0.85). Top/bottom caps keep separate (0, 0, ±1) vertices
+ * so the 90° edges stay crisp.
+ */
+function addSmoothVerticalWall(tri, loop, z0, z1, inward = false) {
+  const n = loop.length;
+  if (n < 3) return;
+  const edgeN = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = loop[i], b = loop[(i + 1) % n];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const l = Math.hypot(dx, dy) || 1;
+    // CCW loop: outward = right normal (dy, -dx); inward (hole) = left normal (-dy, dx)
+    edgeN[i] = inward ? [-dy / l, dx / l] : [dy / l, -dx / l];
+  }
+  const smoothCos = 0.85;
+  for (let i = 0; i < n; i++) {
+    const a = loop[i], b = loop[(i + 1) % n];
+    const prevN = edgeN[(i + n - 1) % n];
+    const curN = edgeN[i];
+    const nextN = edgeN[(i + 1) % n];
+    let n0x = curN[0], n0y = curN[1];
+    if (prevN[0] * curN[0] + prevN[1] * curN[1] >= smoothCos) {
+      const sx = prevN[0] + curN[0], sy = prevN[1] + curN[1], sl = Math.hypot(sx, sy) || 1;
+      n0x = sx / sl; n0y = sy / sl;
+    }
+    let n1x = curN[0], n1y = curN[1];
+    if (curN[0] * nextN[0] + curN[1] * nextN[1] >= smoothCos) {
+      const sx = curN[0] + nextN[0], sy = curN[1] + nextN[1], sl = Math.hypot(sx, sy) || 1;
+      n1x = sx / sl; n1y = sy / sl;
+    }
+    const v00 = tri.addVert(a.x, a.y, z0, n0x, n0y, 0);
+    const v10 = tri.addVert(b.x, b.y, z0, n1x, n1y, 0);
+    const v11 = tri.addVert(b.x, b.y, z1, n1x, n1y, 0);
+    const v01 = tri.addVert(a.x, a.y, z1, n0x, n0y, 0);
+    if (inward) {
+      tri.indices.push(v00, v01, v11, v00, v11, v10);
+    } else {
+      tri.indices.push(v00, v10, v11, v00, v11, v01);
+    }
+  }
+}
+
 /** Add an extruded ring (outer wall, inner wall, top cap, bottom cap) for SpokeMesh. */
 function addSpokeMeshSurface(tri, block, pose, tol) {
   const oPose = composePose2D(pose, block.ostart || [0, 0, 0, 0]);
@@ -567,16 +611,10 @@ function addSpokeMeshSurface(tri, block, pose, tol) {
   const z0 = pose[3] || 0;
   const z1 = z0 + (block.H || 10);
 
-  // Outer vertical wall (outward normals pointing away from CCW outer loop)
-  for (let i = 0, n = outer.length; i < n; i++) {
-    const a = outer[i], b = outer[(i + 1) % n];
-    tri.addFlatQuad([a.x, a.y, z0], [b.x, b.y, z0], [b.x, b.y, z1], [a.x, a.y, z1]);
-  }
-  // Inner vertical wall (outward normals pointing INTO the hole)
-  for (let i = 0, n = inner.length; i < n; i++) {
-    const a = inner[i], b = inner[(i + 1) % n];
-    tri.addFlatQuad([a.x, a.y, z0], [a.x, a.y, z1], [b.x, b.y, z1], [b.x, b.y, z0]);
-  }
+  // Outer vertical wall (smooth horizontal normals pointing away from CCW outer loop)
+  addSmoothVerticalWall(tri, outer, z0, z1, false);
+  // Inner vertical wall (smooth horizontal normals pointing INTO the hole)
+  addSmoothVerticalWall(tri, inner, z0, z1, true);
   // Top (+z) and bottom (-z) ring caps
   const holeCW = inner.slice().reverse();
   const ringPoly = bridgeHole(outer, holeCW);
@@ -611,7 +649,7 @@ function hasStructuredChild(block) {
 export function surfaceMesh(block, printer = {}) {
   const b = asBlock(block);
   const p = printerDefaults(printer || {});
-  const tol = Math.max(0.12, p.tol || 0.05);
+  const tol = p.tol > 0 ? p.tol : 0.05; // v108i: use printed-part tolerance
   const tri = new TriBuilder();
   const fallbackLineVerts = [];
   const counts = { spine: 0, helix: 0, spoke: 0, fallback: 0 };

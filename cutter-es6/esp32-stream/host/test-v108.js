@@ -138,14 +138,15 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   near(star.interface()[0], 0, "star6 chained closes x", 1e-9); near(star.interface()[1], 0, "star6 chained closes y", 1e-9);
 }
 
-// Examples/roundedRectCutter
+// Examples/CookieCutters/roundedRectPlate + Outlines/roundedRect
 {
-  ok(typeof EXAMPLES["Examples/roundedRectCutter"] === "string", "Examples/roundedRectCutter registered");
+  ok(typeof EXAMPLES["Examples/CookieCutters/roundedRectPlate"] === "string", "Examples/CookieCutters/roundedRectPlate registered");
   const r = new DrawingRepl();
   r.consumeResult = false;
-  await r.run(EXAMPLES["Examples/roundedRectCutter"], { scriptName: "Examples/roundedRectCutter" });
+  await r.run(EXAMPLES["Examples/CookieCutters/Outlines/roundedRect"], { scriptName: "Examples/CookieCutters/Outlines/roundedRect" });
+  const o = r.result.roundedRectOutline();
+  await r.run(EXAMPLES["Examples/CookieCutters/roundedRectPlate"], { scriptName: "Examples/CookieCutters/roundedRectPlate" });
   const res = r.result;
-  const o = res.roundedRectOutline();
   near(o.interface()[0], 0, "rounded rect outline closed x", 1e-9); near(o.interface()[1], 0, "rounded rect outline closed y", 1e-9);
   near(o.area(), 60 * 40 - (4 - Math.PI) * 64, "rounded rect area = w·h − (4 − π)·r²", 1e-6);
   const p = printerDefaults(res.printer || {});
@@ -418,14 +419,14 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   ok(Object.keys(pr).sort().join() === "a,b", "v108g: prune drops deleted and trashed entries");
   const rt = JSON.parse(JSON.stringify({ a: { thumb: "data:x", updatedAt: 1 } }));
   ok(rt.a.thumb === "data:x", "v108g: entries survive JSON persistence");
-  // buildPlate opts in; running it registers it, a loaded opted-in script too
-  ok(/gallery: true/.test(EXAMPLES["Examples/buildPlate"]), "v108g: Examples/buildPlate has gallery: true");
+  // mixedPlate opts in; running it registers it, loaded non-opted-in scripts stay out
+  ok(/gallery: true/.test(EXAMPLES["Examples/CookieCutters/mixedPlate"]), "v108g: Examples/CookieCutters/mixedPlate has gallery: true");
   const rp = new DrawingRepl();
   rp.source = async () => undefined;
   const seen = [];
   rp.onResult = () => { for (const [k, e] of rp.modules) if (G.galleryOptIn(e.value)) seen.push(k); };
-  await rp.run(EXAMPLES["Examples/buildPlate"], { scriptName: "Examples/buildPlate" });
-  ok(seen.includes("Examples/buildPlate") && seen.includes("Examples/hotendPrimer") === false, "v108g: running buildPlate registers it (hotendPrimer loaded, not opted in)");
+  await rp.run(EXAMPLES["Examples/CookieCutters/mixedPlate"], { scriptName: "Examples/CookieCutters/mixedPlate" });
+  ok(seen.includes("Examples/CookieCutters/mixedPlate") && seen.includes("Examples/hotendPrimer") === false, "v108g: running mixedPlate registers it (hotendPrimer loaded, not opted in)");
   const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
   ok(!/objectsPanel|ObjectsWidget|btnObjects/.test(main) && /gallery: galleryPanel/.test(main), "v108g: Objects panel removed, Gallery panel in its rail slot");
   const pick = main.slice(main.indexOf("async function openFromGallery"), main.indexOf("function publishObjects"));
@@ -479,7 +480,7 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   const rp2 = new DrawingRepl();
   rp2.source = async () => undefined;
   rp2.consumeResult = false;
-  await rp2.run(EXAMPLES["Examples/buildPlate"], { scriptName: "Examples/buildPlate" });
+  await rp2.run(EXAMPLES["Examples/CookieCutters/mixedPlate"], { scriptName: "Examples/CookieCutters/mixedPlate" });
   const plateBlock = rp2.result.print3D(rp2.result.printer);
   const tFull0 = performance.now();
   const plateFull = tubeMesh(plateBlock, rp2.result.printer);
@@ -513,6 +514,78 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
   ok(/lodSelect/.test(main) && main.includes("meshForLod(asBlock(b), printer, lod)"), "v108h: 3D toolbar LOD selector and Gallery surface thumbnails wired");
   console.log(`  v108h bench: buildPlate full=${plateFull.indices.length/3|0} tris (${dtFull.toFixed(1)}ms) vs surface=${plateSurf.indices.length/3|0} tris (${dtSurf.toFixed(1)}ms); spokeCam full=${camFull.indices.length/3|0} tris (${dtCamFull.toFixed(1)}ms) vs surface=${camSurf.indices.length/3|0} tris (${dtCamSurf.toFixed(1)}ms)`);
+}
+
+
+// ---- v108i: SpokeMesh smooth normals/tol, modular Examples/CookieCutters, Files toolbar cleanup ----
+{
+  const L = await import("../../es6/lod-mesh.js");
+  const { scaleToArea } = await import("../../es6/place.js");
+
+  // 1. All 7 CookieCutters/Outlines pass scaleToArea closure check with positive CCW area
+  const outlineNames = ["circle", "scalloped", "heart", "star", "duck", "tree", "roundedRect"];
+  for (const name of outlineNames) {
+    const key = "Examples/CookieCutters/Outlines/" + name;
+    ok(typeof EXAMPLES[key] === "string", "v108i: " + key + " exists");
+    const r = new DrawingRepl();
+    r.consumeResult = false;
+    await r.run(EXAMPLES[key], { scriptName: key });
+    const o = r.result && r.result.outline;
+    ok(o && typeof o.area === "function" && o.area() > 0, "v108i: " + name + " outline has positive CCW area (" + (o ? o.area().toFixed(1) : "?") + ")");
+    const scaled = scaleToArea(o, 2000);
+    near(Math.abs(scaled.area()), 2000, "v108i: " + name + " scaleToArea closes cleanly", 1e-2);
+  }
+
+  // 2. All 7 CookieCutters/*Plate scripts return gallery: true, print3D, render3D, render2D and valid G-code
+  const plateNames = ["duckPlate", "starPlate", "heartPlate", "treePlate", "scallopedPlate", "roundedRectPlate", "mixedPlate"];
+  for (const name of plateNames) {
+    const key = "Examples/CookieCutters/" + name;
+    ok(typeof EXAMPLES[key] === "string", "v108i: " + key + " exists");
+    const r = new DrawingRepl();
+    r.consumeResult = false;
+    await r.run(EXAMPLES[key], { scriptName: key });
+    const res = r.result;
+    ok(res && res.gallery === true && typeof res.print3D === "function" && typeof res.render3D === "function" && typeof res.render2D === "function", "v108i: " + name + " exports gallery, print3D, render3D, render2D");
+    const p = printerDefaults(res.printer || {});
+    const job = await res.print3D(p);
+    let lines = 0, bad = 0;
+    for (const chunk of gcodeLines(job, p)) for (const l of chunk.split("\n")) { lines++; if (/NaN|undefined|Infinity/.test(l)) bad++; }
+    ok(lines > 500 && bad === 0, "v108i: " + name + " valid G-code (" + lines + " lines, no NaN)");
+    // Fast 2D outline preview
+    r.uses = [];
+    res.render2D(r.ui());
+    ok(r.uses.length >= 2, "v108i: " + name + " render2D shows primer + placed outline(s)");
+  }
+
+  // 3. Old redundant examples removed
+  for (const gone of ["Examples/spoke", "Examples/star6", "Examples/slice", "Examples/print", "Examples/geom", "Examples/helixDuck", "Examples/spineBrickwork", "Examples/spinePrint", "Examples/duckCookieCutter", "Examples/starCutter", "Examples/roundedRectCutter", "Examples/buildPlate"]) {
+    ok(EXAMPLES[gone] == null, "v108i: removed " + gone);
+  }
+
+  // 4. SpokeMesh surface normals: caps have (0,0,+-1), walls have unit horizontal normals with nz === 0
+  const rc = new DrawingRepl();
+  rc.consumeResult = false;
+  await rc.run(EXAMPLES["Examples/spokeCam"], { scriptName: "Examples/spokeCam" });
+  const camSurf = L.surfaceMesh(rc.result.block, rc.result.printer);
+  let capVerts = 0, wallVerts = 0, badNormals = 0;
+  for (let i = 0; i < camSurf.vertices.length; i += 6) {
+    const nx = camSurf.vertices[i + 3], ny = camSurf.vertices[i + 4], nz = camSurf.vertices[i + 5];
+    if (Math.abs(Math.abs(nz) - 1) < 1e-6 && Math.hypot(nx, ny) < 1e-6) {
+      capVerts++;
+    } else if (Math.abs(nz) < 1e-6 && Math.abs(Math.hypot(nx, ny) - 1) < 1e-5) {
+      wallVerts++;
+    } else {
+      badNormals++;
+    }
+  }
+  ok(capVerts > 0 && wallVerts > 0 && badNormals === 0, `v108i: spokeCam surface normals crisp (caps=${capVerts}, walls=${wallVerts}, bad=${badNormals})`);
+  ok(wallVerts >= 200, `v108i: spokeCam surface uses printed-part tol (wallVerts=${wallVerts})`);
+
+  // 5. Files toolbar cleanup in drawing_anyui_main.js
+  const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
+  ok(!/\b(btnSpoke|btnStar|btnSlice|btnPrint|btnDevScripts)\b/.test(main), "v108i: removed Spoke, Star6, Slice, Print, Refresh buttons from Files toolbar");
+  ok(main.includes("if (isTrashPath(cwd)) kids.push(btnEmptyTrash);"), "v108i: Empty trash shown only when trash folder is open");
+  ok(main.includes("if (canDeleteSelection(sel)) kids.push(btnFilesDelete);"), "v108i: Files Delete shown only when a deletable item is selected");
 }
 
 console.log("v108: all " + n + " checks passed");

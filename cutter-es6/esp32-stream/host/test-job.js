@@ -8,7 +8,29 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DrawingRepl, SPINE_PRINT_SCRIPT } from "../../es6/drawing-repl.js";
+import { DrawingRepl } from "../../es6/drawing-repl.js";
+// Standalone duck fixture (preserves exact V8 checksum a3f28c7a regression test after v108i Examples reorg)
+const SPINE_PRINT_SCRIPT = `const { seq, seg, biarc, scale, placeat, deg } = await load("blocks");
+const { cookieCutter, brickPreview, printInfo } = await load("brickwork");
+// the cutter outline: duck (closed, CCW)
+const duckData = [
+  [94 / 6, 94 * deg], [5, -90 * deg], [5, 20 * deg], [3, 170 * deg],
+  [2, -20 * deg], [3, -90 * deg], [15, 220 * deg], [5.4, -135 * deg],
+  [13.297, 25 * deg], [3, -80 * deg], [4, 160 * deg],
+];
+const open = seq(...duckData.map((s) => seg(...s)));
+const closed = seq(open, biarc(open.interface(), [0, 0, 0]));
+const duck = scale(closed, Math.sqrt(2000 / Math.abs(closed.area())));
+const DuckCutter = (o = {}) => cookieCutter(duck, { area: 2000, ...o });
+const cutter = DuckCutter({ area: 2000, hs: 5, H: 10, hl: 0.2 });
+const job = placeat([100, 100, 0], cutter);
+return {
+  name: "cutter", DuckCutter, duckOutline: duck, block: cutter,
+  printer: { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 },
+  print3D: (p) => job, render3D: (ui, p) => ui.show3D(job, p),
+  render2D: (ui) => { ui.show(cutter.outline, { name: "duck", stroke: "ink" }); ui.show(brickPreview(cutter.cross, cutter.opts), { width: 0.05 }); },
+  info: (p) => printInfo(job, p),
+};`;
 import { printerDefaults } from "../../es6/gcode.js";
 import { gcodeRing, DONE } from "../../es6-cb/gcode-ring.js";
 import { makeJobRunner, errorInfo, compileNeed, memoryError } from "../job-runner.js";
@@ -129,10 +151,10 @@ await t("job: device library script (v107l load = import), print goes to the con
 await t("job: load() runs a script once per job; Examples from flash; only load and print are globals", async () => {
   const s = makeScriptStore(memFs(1 << 20));
   put(s, "lib/n", 'print("lib ran");\nreturn { k: 7 };\n');
-  let r = await runner(s).run({ script: 'const a = await load("lib/n"), b = await load("lib/n");\nprint(a === b, a.k, typeof ui, typeof seq, typeof store, typeof show3D);\nconst { HotendPrimer } = await load("Examples/buildPlate");\nconst { placeat } = await load("blocks");\nreturn { print3D: () => placeat([100, 100, 0], new HotendPrimer(7, 1, 4)) };' });
+  let r = await runner(s).run({ script: 'const a = await load("lib/n"), b = await load("lib/n");\nprint(a === b, a.k, typeof ui, typeof seq, typeof store, typeof show3D);\nconst { HotendPrimer } = await load("Examples/CookieCutters/mixedPlate");\nconst { placeat } = await load("blocks");\nreturn { print3D: () => placeat([100, 100, 0], new HotendPrimer(7, 1, 4)) };' });
   assert.equal(r.ok, true, JSON.stringify(r.error));
   assert.deepEqual(r.log.filter((l) => !l.startsWith("ok")), ["lib ran", "true 7 undefined undefined undefined undefined"]);
-  assert.deepEqual(r.devScripts, ["lib/n", "Examples/hotendPrimer", "Examples/buildPlate"]);
+  assert.deepEqual(r.devScripts, ["lib/n", "Examples/CookieCutters/Outlines/duck", "Examples/CookieCutters/Outlines/star", "Examples/CookieCutters/CrossSections/standard", "Examples/hotendPrimer", "Examples/CookieCutters/mixedPlate"]);
   put(s, "cyc/a", 'return await load("cyc/b");');
   put(s, "cyc/b", 'return await load("cyc/a");');
   r = await runner(s).run({ script: 'await load("cyc/a");' });
