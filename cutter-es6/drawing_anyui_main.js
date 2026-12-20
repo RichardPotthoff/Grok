@@ -10,6 +10,7 @@ import HBox from "./anyui/h-box-cls.js";
 import Button from "./anyui/button-cls.js";
 import Html from "./anyui/html-cls.js";
 import Tree from "./anyui/tree-cls.js";
+import Dropdown from "./anyui/dropdown-cls.js";
 import {
   API_HELP,
   DEFAULT_SCRIPT,
@@ -32,6 +33,7 @@ import { ICON_EXAMPLES } from "./es6/icon-examples.js"; // v108e: app-only Examp
 import { galleryOptIn, galleryPreviewKind, pruneGallery, usesToSvgStrokes } from "./es6/gallery.js"; // v108g
 import { drawingToSvg } from "./es6/tool-icons.js"; // v108g: 2D gallery thumbnails
 import { PathView } from "./es6/preview3d.js"; // v108g: 3D gallery thumbnails
+import { LOD_MODES, meshForLod, normalizeLod } from "./es6/lod-mesh.js"; // v108h: render3D LOD
 import { asBlock } from "./es6/blocks.js";
 import { Zip } from "./es6/ZipEngine.js";
 import { copyText, pasteText } from "./es6/clipboard.js";
@@ -160,6 +162,7 @@ function persist() {
   saveSession({
     scripts: stored,
     active: storedActive,
+    lod: preview3d.get("lod") || "full", // v108h
     shader: preview3d.get("shader") || "phong",
     showPlate: preview3d.get("showPlate") !== false,
     clipOn: preview3d.get("clipOn") === true, // v102
@@ -214,6 +217,14 @@ const btn3dSettings = new Button({ description: "Settings" });
 const btn3dClear = new Button({ description: "Clear" });
 // v108f: the editor's printable buttons, also in the 3D Preview toolbar (separate widgets, same actions)
 const preview3dLabel = new Html({ value: `<span class="panel-label">3D</span>` });
+const LOD_LABELS = ["Full", "Lines", "Surface"]; // v108h
+const initialLod = normalizeLod(session.lod);
+const lodSelect = new Dropdown({
+  options: LOD_LABELS,
+  index: LOD_MODES.indexOf(initialLod),
+  _dom_classes: ["lod-select"],
+  layout: { width: "auto", flex: "0 0 auto" },
+});
 const btn3dSend = new Button({ description: "Send job (print on the ESP32)", icon: ED_ICON.send });
 const btn3dDownload = new Button({ description: "Download G-code", icon: ED_ICON.download });
 const btn3dSimulate = new Button({ description: "Simulate G-code (3D Print Sim)", icon: ED_ICON.simulate });
@@ -275,6 +286,7 @@ const previewPanel = new VBox({
 const preview3d = new Preview3dWidget({
   id: "drawing-3d",
   mesh: null,
+  lod: initialLod, // v108h
   shader: session.shader === "flat" ? "flat" : "phong",
   showPlate: session.showPlate !== false,
   ...clipSettings(session), // v102 (also migrates v100/v101 clipMode)
@@ -285,6 +297,7 @@ const preview3dHead = new HBox({
       gap: "6px",
       children: [
         preview3dLabel,
+        lodSelect,
         btn3dSettings,
         btn3dUpload,
         btn3dClear,
@@ -583,9 +596,36 @@ function publishGallery() {
   gallery.save_changes();
 }
 
+/** v108h: last 3D source block so switching the toolbar LOD selector re-renders immediately */
+let last3d = null;
+function show3dBlock(block, opts, lodArg) {
+  const b = asBlock(block);
+  const lod = normalizeLod(lodArg ?? (opts && typeof opts === "object" ? opts.lod : undefined) ?? preview3d.get("lod"));
+  last3d = { block: b, printer: opts };
+  const mesh = meshForLod(b, opts, lod);
+  preview3d.setMesh(mesh);
+  return mesh;
+}
+// v108h: wrap repl.ui() in the app so ui.show3D respects the active LOD without touching ESP32 firmware
+const baseReplUi = repl.ui.bind(repl);
+repl.ui = () => {
+  const ui = baseReplUi();
+  return {
+    ...ui,
+    show3D(b, opts, lodArg) {
+      return show3dBlock(b, opts, lodArg);
+    },
+    async showGcode(source, printer) {
+      last3d = null;
+      return ui.showGcode(source, printer);
+    },
+  };
+};
+
 /** small 3D thumbnail: an offscreen PathView (own WebGL context), default south view, returns a PNG data URL */
 function meshThumb(mesh) {
-  if (!mesh || !mesh.indices || !mesh.indices.length) return null;
+  const ok = !!(mesh && ((mesh.indices && mesh.indices.length) || (mesh.kind === "lines" && mesh.count > 0) || (mesh.lines && mesh.lineCount > 0)));
+  if (!ok) return null;
   const c = document.createElement("canvas");
   c.style.cssText = "position:fixed;left:-10000px;top:0;width:180px;height:135px;pointer-events:none;";
   document.body.appendChild(c);
@@ -624,8 +664,10 @@ async function galleryThumb(r) {
       cap.uses.push({ root: b, startPoint: Array.isArray(opts.at) ? opts.at : Array.isArray(opts.startPoint) ? opts.startPoint : [0, 0], startAngle: opts.heading ?? opts.startAngle ?? 0, stroke: opts.stroke || "ink", width: opts.width == null ? null : Number(opts.width), fill: opts.fill || null });
       return cap.uses[cap.uses.length - 1];
     },
-    show3D(b, printer) {
-      cap.mesh = tubeMesh(asBlock(b), printer);
+    show3D(b, printer, lodArg) {
+      // v108h: 3D gallery thumbnails default to fast "surface" LOD
+      const lod = lodArg ?? (printer && typeof printer === "object" ? printer.lod : undefined) ?? "surface";
+      cap.mesh = meshForLod(asBlock(b), printer, lod);
       return cap.mesh;
     },
     async showGcode(source, printer) {
@@ -644,7 +686,7 @@ async function galleryThumb(r) {
     if (kind === "gallery") await r.renderGalleryPreview(ui);
     else if (kind === "2d") await r.render2D(ui);
     else if (typeof r.render3D === "function") await r.render3D(ui, p);
-    if (kind === "3d" && !cap.mesh && !cap.uses.length && typeof r.print3D === "function") cap.mesh = tubeMesh(asBlock(await r.print3D(p)), p);
+    if (kind === "3d" && !cap.mesh && !cap.uses.length && typeof r.print3D === "function") cap.mesh = meshForLod(asBlock(await r.print3D(p)), p, "surface");
     if (cap.uses.length) {
       const svg = drawingToSvg({ paths: usesToSvgStrokes(cap.uses) }, { size: 180, theme: "light", pad: 6 });
       return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
@@ -723,7 +765,7 @@ async function openFromGallery(path) {
     if (isPrintable(r)) {
       try {
         const p = printerDefaults(r.printer || {});
-        preview3d.setMesh(tubeMesh(asBlock(await r.print3D(p)), p));
+        show3dBlock(await r.print3D(p), p);
       } catch (err) {
         repl.note("err 3D " + (err && err.message ? err.message : String(err)));
       }
@@ -1036,8 +1078,8 @@ function updateEditorHead() {
   kids.push(scriptNameLabel);
   editorHead.set("children", kids);
   editorHead.save_changes();
-  // v108f: the same three buttons in the 3D Preview toolbar
-  const k3 = [preview3dLabel, btn3dSettings, btn3dUpload, btn3dClear];
+  // v108f: the same three buttons in the 3D Preview toolbar (v108h: + LOD selector)
+  const k3 = [preview3dLabel, lodSelect, btn3dSettings, btn3dUpload, btn3dClear];
   if (canPrint) k3.push(btn3dSend, btn3dDownload, btn3dSimulate);
   preview3dHead.set("children", k3);
   preview3dHead.save_changes();
@@ -1236,6 +1278,7 @@ async function runOne(idx) {
 /** v107e: a run starts with empty 2D and 3D views: a failed or empty run must not leave an earlier result standing */
 function clearViews() {
   repl.uses = [];
+  last3d = null;
   preview3d.setMesh(null);
   publishStrokes();
 }
@@ -1944,7 +1987,24 @@ btn3dUpload.onClick(() => {
   input.click();
 });
 btn3dClear.onClick(() => {
+  last3d = null;
   preview3d.setMesh(null);
+});
+
+lodSelect.on("change:index", () => {
+  const idx = lodSelect.get("index") ?? 0;
+  const mode = LOD_MODES[idx] || "full";
+  if (preview3d.get("lod") === mode) return;
+  preview3d.setLod(mode);
+  persist();
+  if (last3d) {
+    try {
+      preview3d.setMesh(meshForLod(last3d.block, last3d.printer, mode));
+    } catch (err) {
+      repl.note("err 3D " + (err && err.message ? err.message : String(err)));
+      publishLog();
+    }
+  }
 });
 
 gallery.on("msg:custom", (msg) => {
@@ -2707,6 +2767,7 @@ async function boot() {
     runScript,
     applyLayout,
     preview3d, // v105: the 3D widget (its _view: PathView + printSim), for tests and the console
+    lodSelect, // v108h: 3D toolbar LOD selector
     show3d(mesh) {
       preview3d.setMesh(mesh);
     },

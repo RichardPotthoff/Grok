@@ -137,23 +137,35 @@ void main() {
 }
 `;
 
-// Simple colored lines for the build plate (no lighting).
+// Simple colored lines for the build plate, nozzle, and v108h "lines" LOD (with optional Z clip).
 const VS_LINE = `
 attribute vec3 a_position;
 attribute vec3 a_color;
 uniform mat4 u_matrix;
 varying vec3 v_color;
+varying float v_z;
 void main() {
   gl_Position = u_matrix * vec4(a_position, 1.0);
   v_color = a_color;
+  v_z = a_position.z;
 }
 `;
 
 const FS_LINE = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
 varying vec3 v_color;
+varying highp float v_z;
 uniform float u_alpha;
-void main() { gl_FragColor = vec4(v_color, u_alpha); }
+uniform int u_clipOn;
+uniform float u_clipZ;
+void main() {
+  if (u_clipOn != 0 && v_z > u_clipZ) discard;
+  gl_FragColor = vec4(v_color, u_alpha);
+}
 `;
 
 
@@ -196,16 +208,25 @@ export class PathView {
 
   setMesh(mesh) {
     const same = !!mesh && mesh === this.mesh;
-    this.mesh = mesh && mesh.indices && mesh.indices.length ? mesh : null;
+    const hasTris = !!(mesh && mesh.indices && mesh.indices.length);
+    const hasLines = !!(mesh && ((mesh.kind === "lines" && mesh.count > 0) || (mesh.lines && mesh.lineCount > 0)));
+    this.mesh = hasTris || hasLines ? mesh : null;
     if (!same) { this.drawCount = null; this.nozzle = null; this.clipZ = null; } // v107e: a new mesh puts the Z clip back on top
     if (!this.mesh) { this.zMin = 0; this.zMax = 0; }
     if (!this.gl) return;
     const gl = this.gl;
     if (this.mesh) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-      gl.bufferData(gl.ARRAY_BUFFER, this.mesh.vertices, gl.STATIC_DRAW);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, this.mesh.indices, gl.STATIC_DRAW);
+      if (hasTris) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, this.mesh.vertices, gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, this.mesh.indices, gl.STATIC_DRAW);
+      }
+      if (hasLines) {
+        const lv = this.mesh.kind === "lines" ? this.mesh.vertices : this.mesh.lines;
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.lineVbo);
+        gl.bufferData(gl.ARRAY_BUFFER, lv, gl.STATIC_DRAW);
+      }
       this._fit();
     }
     if (this.clipOn && this.mesh && (this.clipZ == null || this.clipZ > this.zMax)) this.clipZ = this.zMax;
@@ -250,18 +271,23 @@ export class PathView {
 
   _fit() {
     // Fit to the path mesh only — the build plate is ignored.
-    const v = this.mesh.vertices;
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    for (let i = 0; i < v.length; i += 6) {
-      const x = v[i], y = v[i + 1], z = v[i + 2];
-      if (x < minX) minX = x;
-      if (y < minY) minY = y;
-      if (z < minZ) minZ = z;
-      if (x > maxX) maxX = x;
-      if (y > maxY) maxY = y;
-      if (z > maxZ) maxZ = z;
-    }
+    const scan = (v) => {
+      if (!v) return;
+      for (let i = 0; i < v.length; i += 6) {
+        const x = v[i], y = v[i + 1], z = v[i + 2];
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (z < minZ) minZ = z;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+        if (z > maxZ) maxZ = z;
+      }
+    };
+    scan(this.mesh.vertices);
+    if (this.mesh.lines) scan(this.mesh.lines);
+    if (!Number.isFinite(minX)) { minX = minY = minZ = 0; maxX = maxY = maxZ = 10; }
     this.camera.target = [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2];
     this.zMin = minZ;
     this.zMax = maxZ;
@@ -277,6 +303,7 @@ export class PathView {
     this._progs.line = this._makeProg(VS_LINE, FS_LINE);
     this.vbo = gl.createBuffer();
     this.ibo = gl.createBuffer();
+    this.lineVbo = gl.createBuffer();
     this.nozVbo = gl.createBuffer();
     this._plate = buildPlate();
     this.plateVbo = gl.createBuffer();
@@ -385,8 +412,9 @@ export class PathView {
     const view = M4.camMat(this.camera.target, this.camera.azim, this.camera.elev, this.camera.dist);
     const mvp = M4.mMul(proj, view);
 
-    // Path mesh
-    if (this.mesh) {
+    const clipOn = this.clipOn && this.clipZ != null;
+    // Path mesh (triangles)
+    if (this.mesh && this.mesh.indices && this.mesh.indices.length) {
       const prog = this._progs[this.shader] || this._progs.phong;
       gl.useProgram(prog);
       const pos = gl.getAttribLocation(prog, "a_position");
@@ -401,7 +429,6 @@ export class PathView {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
       gl.uniformMatrix4fv(mat, false, new Float32Array(mvp));
 
-      const clipOn = this.clipOn && this.clipZ != null;
       gl.uniform1i(gl.getUniformLocation(prog, "u_clipOn"), clipOn ? 1 : 0);
       gl.uniform1f(gl.getUniformLocation(prog, "u_clipZ"), clipOn ? this.clipZ : 0);
       gl.uniform1f(gl.getUniformLocation(prog, "u_clipDz"), this.clipDz);
@@ -459,6 +486,27 @@ export class PathView {
       }
     }
 
+    // v108h: "lines" LOD (or fallback centerline strokes on a "surface" mesh)
+    if (this.mesh && ((this.mesh.kind === "lines" && this.mesh.count > 0) || (this.mesh.lines && this.mesh.lineCount > 0))) {
+      const prog = this._progs.line;
+      gl.useProgram(prog);
+      const pos = gl.getAttribLocation(prog, "a_position");
+      const col = gl.getAttribLocation(prog, "a_color");
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.lineVbo);
+      gl.enableVertexAttribArray(pos);
+      gl.vertexAttribPointer(pos, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(col);
+      gl.vertexAttribPointer(col, 3, gl.FLOAT, false, 24, 12);
+      gl.uniformMatrix4fv(gl.getUniformLocation(prog, "u_matrix"), false, new Float32Array(mvp));
+      gl.uniform1f(gl.getUniformLocation(prog, "u_alpha"), 1.0);
+      gl.uniform1i(gl.getUniformLocation(prog, "u_clipOn"), clipOn ? 1 : 0);
+      gl.uniform1f(gl.getUniformLocation(prog, "u_clipZ"), clipOn ? this.clipZ : 0);
+      const total = this.mesh.kind === "lines" ? this.mesh.count : this.mesh.lineCount;
+      const nDraw = this.mesh.kind === "lines" && this.drawCount != null ? Math.max(0, Math.min(total, this.drawCount)) : total;
+      gl.lineWidth(1);
+      if (nDraw > 0) gl.drawArrays(gl.LINES, 0, nDraw);
+    }
+
     // v103: nozzle cone of the Print Sim (opaque, depth tested, not cut by the Z clip)
     if (this.nozzle) this._drawNozzle(mvp);
 
@@ -480,6 +528,7 @@ export class PathView {
       gl.vertexAttribPointer(col, 3, gl.FLOAT, false, 24, 12);
       gl.uniformMatrix4fv(mat, false, new Float32Array(mvp));
       gl.uniform1f(alpha, 0.85);
+      gl.uniform1i(gl.getUniformLocation(prog, "u_clipOn"), 0);
 
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -507,6 +556,7 @@ export class PathView {
     gl.vertexAttribPointer(col, 3, gl.FLOAT, false, 24, 12);
     gl.uniformMatrix4fv(gl.getUniformLocation(prog, "u_matrix"), false, new Float32Array(mvp));
     gl.uniform1f(gl.getUniformLocation(prog, "u_alpha"), 1);
+    gl.uniform1i(gl.getUniformLocation(prog, "u_clipOn"), 0);
     gl.disable(gl.CULL_FACE);
     gl.drawArrays(gl.TRIANGLES, 0, verts.length / 6);
   }

@@ -434,4 +434,85 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   ok(!/syncGallery|repl\.run/.test(main.slice(main.indexOf("function publishGallery"), main.indexOf("function meshThumb"))), "v108g: publishing the Gallery runs no script");
 }
 
+
+// ---- v108h: render3D LOD modes (full / lines / surface) -----------------------------------------
+{
+  const L = await import("../../es6/lod-mesh.js");
+  const { tubeMesh } = await import("../../es6/gcode.js");
+  const { Seq, Arc } = await import("../../es6/blocks.js");
+
+  ok(L.LOD_MODES.join() === "full,lines,surface", "v108h: LOD_MODES are full,lines,surface");
+  ok(L.normalizeLod("lines") === "lines" && L.normalizeLod("surface") === "surface" && L.normalizeLod("bogus") === "full", "v108h: normalizeLod");
+
+  // 1. lines mode: travel (width === 0), wipe (hl === 0), extrude brightness scales with width * hl
+  const synth = new Seq([
+    new Arc(10, 0, { width: 0, z: 0.2 }),                 // travel
+    new Arc(10, 0, { width: 0.5, hl: 0, z: 0.2 }),        // wipe
+    new Arc(10, 0, { width: 0.5, hl: 0.1, z: 0.2 }),      // thin extrude (area 0.05)
+    new Arc(10, 0, { width: 1.0, hl: 0.25, z: 0.2 }),     // heavy extrude (area 0.25)
+  ]);
+  const lm = L.centerlineMesh(synth);
+  ok(lm.kind === "lines" && lm.count === 8, "v108h: synth lines count = 8 vertices (4 segments)");
+  ok(lm.stats.travel === 1 && lm.stats.wipe === 1 && lm.stats.extrude === 2, "v108h: classifies travel, wipe, extrude");
+  const colorAt = (segIdx) => [lm.vertices[segIdx * 12 + 3], lm.vertices[segIdx * 12 + 4], lm.vertices[segIdx * 12 + 5]];
+  const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  const cTrav = colorAt(0), cWipe = colorAt(1), cThin = colorAt(2), cHeavy = colorAt(3);
+  ok(cTrav[2] > cTrav[0], "v108h: travel move is blue-tinted");
+  ok(cWipe[0] > cWipe[2] && cWipe[0] > 0.9, "v108h: wipe move is warm orange/amber");
+  ok(lum(cHeavy) > lum(cThin) + 0.15, "v108h: heavy extrusion is noticeably brighter than thin extrusion");
+
+  // 2. surface mode on buildPlate (SpineBrickwork + Helix + HotendPrimer fallback) & spokeCam (SpokeMesh)
+  const checkMeshFinite = (m, label) => {
+    ok(m.vertices instanceof Float32Array && m.vertices.length > 0 && m.vertices.length % 6 === 0, label + " vertices stride 6");
+    ok(m.indices instanceof Uint32Array && m.indices.length > 0 && m.indices.length % 3 === 0, label + " indices triangles");
+    const nV = m.vertices.length / 6;
+    let bad = 0;
+    for (let i = 0; i < m.vertices.length; i += 6) {
+      if (!Number.isFinite(m.vertices[i]) || !Number.isFinite(m.vertices[i + 1]) || !Number.isFinite(m.vertices[i + 2])) bad++;
+      const nl = Math.hypot(m.vertices[i + 3], m.vertices[i + 4], m.vertices[i + 5]);
+      if (!Number.isFinite(nl) || Math.abs(nl - 1) > 1e-3) bad++;
+    }
+    for (let i = 0; i < m.indices.length; i++) if (m.indices[i] >= nV) bad++;
+    ok(bad === 0, label + " all vertices, unit normals, and indices valid");
+  };
+
+  const rp2 = new DrawingRepl();
+  rp2.source = async () => undefined;
+  rp2.consumeResult = false;
+  await rp2.run(EXAMPLES["Examples/buildPlate"], { scriptName: "Examples/buildPlate" });
+  const plateBlock = rp2.result.print3D(rp2.result.printer);
+  const tFull0 = performance.now();
+  const plateFull = tubeMesh(plateBlock, rp2.result.printer);
+  const dtFull = performance.now() - tFull0;
+  const tSurf0 = performance.now();
+  const plateSurf = L.surfaceMesh(plateBlock, rp2.result.printer);
+  const dtSurf = performance.now() - tSurf0;
+  const plateLines = L.centerlineMesh(plateBlock, rp2.result.printer);
+  checkMeshFinite(plateSurf, "v108h: buildPlate surface");
+  ok(plateSurf.counts.spine === 2 && plateSurf.counts.helix === 2 && plateSurf.counts.fallback === 1, "v108h: buildPlate surface sweeps 2 spines + 2 blades + 1 primer fallback");
+  ok(plateSurf.lineCount > 0, "v108h: buildPlate surface retains primer fallback lines");
+  ok(plateSurf.indices.length < plateFull.indices.length * 0.25, "v108h: buildPlate surface has < 25% of full triangles");
+  ok(plateLines.stats.travel > 0 && plateLines.stats.wipe > 0 && plateLines.stats.extrude > 0, "v108h: buildPlate lines has travels, wipes, extrusions");
+
+  // SpokeMesh (Examples/spokeCam)
+  await rp2.run(EXAMPLES["Examples/spokeCam"], { scriptName: "Examples/spokeCam" });
+  const camBlock = typeof rp2.result.print3D === "function" ? rp2.result.print3D(rp2.result.printer) : rp2.result.block;
+  const tCamFull0 = performance.now();
+  const camFull = tubeMesh(camBlock, rp2.result.printer);
+  const dtCamFull = performance.now() - tCamFull0;
+  const tCamSurf0 = performance.now();
+  const camSurf = L.surfaceMesh(camBlock, rp2.result.printer);
+  const dtCamSurf = performance.now() - tCamSurf0;
+  checkMeshFinite(camSurf, "v108h: spokeCam surface");
+  ok(camSurf.counts.spoke === 1, "v108h: spokeCam recognized as SpokeMesh");
+  ok(camSurf.indices.length < camFull.indices.length * 0.05, "v108h: spokeCam surface skips spokes (< 5% of full triangles)");
+
+  // 3. meshForLod dispatcher & app wiring
+  ok(L.meshForLod(plateBlock, { ...rp2.result.printer, lod: "surface" }).lod === "surface", "v108h: meshForLod reads opts.lod");
+  ok(L.meshForLod(plateBlock, rp2.result.printer, "lines").lod === "lines", "v108h: meshForLod lodArg overrides");
+  const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
+  ok(/lodSelect/.test(main) && main.includes("meshForLod(asBlock(b), printer, lod)"), "v108h: 3D toolbar LOD selector and Gallery surface thumbnails wired");
+  console.log(`  v108h bench: buildPlate full=${plateFull.indices.length/3|0} tris (${dtFull.toFixed(1)}ms) vs surface=${plateSurf.indices.length/3|0} tris (${dtSurf.toFixed(1)}ms); spokeCam full=${camFull.indices.length/3|0} tris (${dtCamFull.toFixed(1)}ms) vs surface=${camSurf.indices.length/3|0} tris (${dtCamSurf.toFixed(1)}ms)`);
+}
+
 console.log("v108: all " + n + " checks passed");

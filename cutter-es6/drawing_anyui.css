@@ -252,6 +252,20 @@ html.drawing-anyui textarea {
   color: #2a241c;
 }
 
+/* v108h: compact LOD selector in the 3D Preview toolbar */
+.lod-select {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.lod-select select {
+  font-size: 12px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(42, 36, 28, 0.25);
+  height: 26px;
+}
+
 /* v108e: form controls keep the app's light theme.
    anyui/anyui.css (loaded after this file) paints every button / input / select / textarea white
    (background-color: white) but sets no text colour, so the text colour is the browser's. On a device in

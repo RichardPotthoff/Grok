@@ -1547,6 +1547,16 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * Clicking a card makes the script current without opening a closed Editor, opens 3D Preview and renders it there; the 3D toolbar send / download / simulate buttons follow it.
 * Examples/buildPlate returns gallery: true. G-code identical to v108f. SW cutter-offline-v108g-20261220.
 
+## v108h: render3D LOD modes (Full / Lines / Surface)
+* New app-only es6/lod-mesh.js (not in ESP32 flash): meshForLod(block, opts, lodArg) with three modes:
+  * "full": existing bead-by-bead tubeMesh (unchanged).
+  * "lines": color-coded GL_LINES centerline — travel moves (width === 0) in sky blue, wipe moves (width > 0, hl === 0) in warm orange, and normal extrusions in warm ivory with brightness scaled by bead cross-sectional area (width * hl).
+  * "surface": fast simplified outer-surface 3D shell walking Seq / PlaceAt / Stack trees — sweeps the cross-section outer envelope around the outline for SpineBrickwork and tapered walls for Helix blades, extrudes inner/outer walls + ear-clipped top/bottom ring caps for SpokeMesh (skipping internal spokes), and falls back to centerline strokes for non-solid blocks (e.g. HotendPrimer).
+  * Benchmarks: Examples/buildPlate drops from 425,608 tris (170.9 ms) to 11,908 tris (10.6 ms); Examples/spokeCam drops from 138,752 tris (107.4 ms) to 212 tris (2.6 ms).
+* es6/preview3d.js: PathView supports GL_LINES meshes (with Z-clip and Print Sim drawCount) and hybrid surface + fallback-line meshes.
+* drawing_anyui_main.js & es6/drawing-ui-cls.js: compact LOD selector (Full / Lines / Surface) in the 3D Preview toolbar (persisted in session, re-renders the active 3D block immediately); repl.ui() wrapped in the app so ui.show3D(b, opts, lodArg) respects opts.lod or the toolbar LOD without modifying ESP32 firmware files; Gallery 3D thumbnails default to "surface" LOD.
+* test-v108.js: 583 checks passed. G-code identical to v108g. No firmware JS changed: no reflash needed. SW cutter-offline-v108h-20261220.
+
 ## v108e: new rail / editor icons, Examples/Icons, Download G-code settings dialog, dialog button colour
 * Side-rail and editor-bar icons are now multi-stroke blocks (seq + placeat) in es6/rail-icons.js; strokesOf() splits the strokes at the pen-up travels of placeat.
 * New app-only Examples/Icons/railIcons (es6/icon-examples.js) with the icon source, shown in the 2D preview. drawing-repl.js unchanged.
