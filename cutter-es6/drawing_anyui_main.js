@@ -27,9 +27,12 @@ import {
   isPrintable,
 } from "./es6/drawing-repl.js";
 import { LogWidget, ObjectsWidget, ScriptWidget, StageWidget, Preview3dWidget } from "./es6/drawing-ui-cls.js";
-import { RAIL } from "./es6/rail-icons.js";
+import { RAIL, ED_ICON } from "./es6/rail-icons.js";
+import { ICON_EXAMPLES } from "./es6/icon-examples.js"; // v108e: app-only Examples/Icons
 import { Zip } from "./es6/ZipEngine.js";
 import { copyText, pasteText } from "./es6/clipboard.js";
+// v108e: Examples/Icons lives in the app only (drawing-repl.js is in the ESP32 flash)
+Object.assign(EXAMPLES, ICON_EXAMPLES);
 import {
   DEVICE_KEY,
   JOB_KEY,
@@ -190,12 +193,7 @@ const btnEmptyTrash = new Button({ description: "Empty trash" });
 const btnSaveCopy = new Button({ description: "Save copy" });
 // v105: Done and Output on/off are gone (Editor and Files are separate views; Output hid a script's 2D drawing).
 // Printable scripts (return {print3D}) get three icon buttons in the Editor bar.
-const svgI = (d) => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + d + "</svg>";
-const ED_ICON = {
-  send: svgI('<path d="M3 11l18-8-8 18-2-8z"/><path d="M11 13l10-10"/>'),
-  download: svgI('<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/>'),
-  simulate: svgI('<path d="M4 20h16"/><path d="M6 16h12"/><path d="M9 4l7 5-7 5z"/>'),
-};
+// v108e: editor bar icons are blocks (seq + placeat) in es6/rail-icons.js, like the rail icons
 const btnEdSend = new Button({ description: "Send job (print on the ESP32)", icon: ED_ICON.send });
 const btnEdDownload = new Button({ description: "Download G-code", icon: ED_ICON.download });
 const btnEdSimulate = new Button({ description: "Simulate G-code (3D Print Sim)", icon: ED_ICON.simulate });
@@ -602,17 +600,22 @@ function refreshFilesList() {
       kind: "leaf",
     });
   });
-  // read-only Examples/
-  if (!seen.has("Examples")) {
-    seen.add("Examples");
-    nodes.push({ id: "Examples", parent: "", label: "Examples", kind: "branch" });
-  }
+  // read-only Examples/ (v108e: subfolders such as Examples/Icons become branches)
   for (const path of Object.keys(EXAMPLES)) {
-    const parts = path.split("/");
+    const parts = path.split("/").filter(Boolean);
+    let parent = "";
+    for (let k = 0; k < parts.length - 1; k++) {
+      const id = parts.slice(0, k + 1).join("/");
+      if (!seen.has(id)) {
+        seen.add(id);
+        nodes.push({ id, parent, label: parts[k], kind: "branch" });
+      }
+      parent = id;
+    }
     nodes.push({
       id: "ex:" + path,
-      parent: "Examples",
-      label: parts[parts.length - 1],
+      parent,
+      label: parts[parts.length - 1] || path,
       kind: "leaf",
     });
   }
@@ -2017,7 +2020,7 @@ async function scriptResult({ path, text }) {
   return repl.result;
 }
 /** the G-code source of a printable script: {name, block, p} or null (noted in the log) */
-async function scriptGcode(script) {
+async function scriptGcode(script, confirmed = null) {
   const r = await scriptResult(script);
   if (!isPrintable(r)) {
     repl.note("err " + script.path + ": not printable (return {print3D: (p) => block, …})");
@@ -2028,12 +2031,15 @@ async function scriptGcode(script) {
   const { gstart, gend, mode: _mode, baud: _baud, ...dialog } = jobSettings();
   if (gstart) dialog.start = gstart;
   if (gend) dialog.end = gend;
-  const p = printerDefaults({ ...dialog, ...(r.printer || {}) });
+  const p = printerDefaults({ ...dialog, ...(confirmed || {}), ...(r.printer || {}) });
   const block = await r.print3D(p);
   return { name: (r.name || String(script.path).split("/").pop() || "part") + ".gcode", block, p };
 }
 async function downloadScriptGcode() {
-  const g = await scriptGcode(currentScript());
+  // v108e: printer settings dialog first, as for Send job; Cancel cancels the download
+  const asked = await askPrint("Download G-code: printer settings");
+  if (!asked) return;
+  const g = await scriptGcode(currentScript(), asked.printer);
   if (!g) return;
   try {
     repl.note("gcode " + (await repl.ui().downloadGcode(g.name, g.block, g.p)));

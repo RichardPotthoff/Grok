@@ -311,4 +311,35 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   const sb = get(new Scale(cxfGlyph(glyphB), 2.4), 7.3);
   ok(sb.length === 2 && Math.abs(sb[0][1] - sb[0][0] - 0.6) < 1e-9 && Math.abs(sb[1][1] - sb[1][0] - 0.6) < 1e-9, "spansAt: verbatim b (outer CW) at y = 7.3: two 0.6 mm walls");
 }
+// v108e: multi-stroke icons (seq + placeat) for the side rails and the editor bar; Examples/Icons (app only)
+{
+  const { strokesOf, ICON_BLOCKS, RAIL, ED_ICON } = await import("../../es6/rail-icons.js");
+  const { ICON_EXAMPLES } = await import("../../es6/icon-examples.js");
+  const { Seq, placeat } = await import("../../es6/blocks.js");
+  const rail = ["files", "filesOpen", "editor", "log", "objects", "preview", "preview3d", "printer", "hideLeft", "hideRight"];
+  ok(rail.every((k) => typeof RAIL[k] === "string" && RAIL[k].startsWith("<svg")), "v108e: RAIL has the 10 side-rail icons");
+  ok(["send", "download", "simulate"].every((k) => typeof ED_ICON[k] === "string" && ED_ICON[k].includes('width="18"')), "v108e: ED_ICON has send / download / simulate");
+  const paths = (svg) => (svg.match(/<path /g) || []).length;
+  const want = { files: 1, filesOpen: 2, editor: 5, log: 3, objects: 6, preview: 2, preview3d: 4, printer: 6, hideLeft: 1, hideRight: 1, send: 2, download: 3, simulate: 3 };
+  for (const [k, nWant] of Object.entries(want)) {
+    const st = strokesOf(ICON_BLOCKS[k]);
+    ok(st.length === nWant, "v108e: " + k + " has " + nWant + " separate strokes (" + st.length + ")");
+    ok(paths(RAIL[k] || ED_ICON[k]) === nWant, "v108e: " + k + " SVG draws " + nWant + " paths");
+  }
+  // placeat jumps split strokes; angles: block radians -> stroke degrees
+  const two = new Seq([new Seq([seg(4)]), placeat([0, 3, Math.PI / 2], seg(2))]);
+  const st = strokesOf(two);
+  ok(st.length === 2, "v108e: strokesOf splits at the pen-up travel of placeat");
+  ok(Math.abs(st[1].startPoint[0]) < 1e-9 && Math.abs(st[1].startPoint[1] - 3) < 1e-9 && Math.abs(st[1].startAngle - 90) < 1e-9, "v108e: strokesOf starts the 2nd stroke at the placed pose (heading in degrees)");
+  ok(Object.keys(ICON_EXAMPLES).join() === "Examples/Icons/railIcons", "v108e: Examples/Icons/railIcons registered (app)");
+  ok(EXAMPLES["Examples/Icons/railIcons"] == null, "v108e: drawing-repl.js EXAMPLES (ESP32 flash) unchanged");
+  const app = { ...EXAMPLES, ...ICON_EXAMPLES };
+  const ri = new DrawingRepl();
+  ri.source = async (k) => app[k];
+  await ri.run(app["Examples/Icons/railIcons"], { scriptName: "Examples/Icons/railIcons" });
+  ok(ri.result && ri.result.icons && Object.keys(ri.result.icons).length === 13, "v108e: Examples/Icons/railIcons runs and returns the 13 icons");
+  const shownIcons = [];
+  await ri.result.render2D({ show: (blk) => shownIcons.push(blk) });
+  ok(shownIcons.length === 13, "v108e: Examples/Icons/railIcons render2D shows the 13 icons");
+}
 console.log("v108: all " + n + " checks passed");

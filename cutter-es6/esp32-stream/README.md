@@ -1528,6 +1528,20 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * CXF "b" as written: 220 bricks / 108 layers, 0 unmatched cuts, narrowest 0.537 mm.
 * G-code byte-identical to v108c. Firmware JS changed (brickwork.js, blocks.js, drawing-repl.js): reflash needed. SW cutter-offline-v108d-20261219.
 
+## v108e: new rail / editor icons, Examples/Icons, Download G-code settings dialog, dialog button colour
+* Side-rail and editor-bar icons are now multi-stroke blocks (seq + placeat) in es6/rail-icons.js; strokesOf() splits the strokes at the pen-up travels of placeat.
+* New app-only Examples/Icons/railIcons (es6/icon-examples.js) with the icon source, shown in the 2D preview. drawing-repl.js unchanged.
+* Download G-code asks for the printer settings first (same dialog as Send job); Cancel cancels the download.
+* Dialog buttons: anyui/anyui.css set a white button background without a text colour; in dark mode the text was light on white. drawing_anyui.css now sets color-scheme: light and a dark text colour for buttons and fields.
+* G-code byte-identical to v108d. No firmware JS changed: no reflash needed (only the /app/ bundle on the board stays old until a reflash). SW cutter-offline-v108e-20261220.
+
+## v108e: new rail / editor icons, Examples/Icons, Download G-code settings dialog, dialog button colour
+* Side-rail and editor-bar icons are now multi-stroke blocks (seq + placeat) in es6/rail-icons.js; strokesOf() splits the strokes at the pen-up travels of placeat.
+* New app-only Examples/Icons/railIcons (es6/icon-examples.js) with the icon source, shown in the 2D preview. drawing-repl.js unchanged.
+* Download G-code asks for the printer settings first (same dialog as Send job); Cancel cancels the download.
+* Dialog buttons: anyui/anyui.css set a white button background without a text colour; in dark mode the text was light on white. drawing_anyui.css now sets color-scheme: light and a dark text colour for buttons and fields.
+* G-code byte-identical to v108d. No firmware JS changed: no reflash needed (only the /app/ bundle on the board stays old until a reflash). SW cutter-offline-v108e-20261220.
+
 ## v107g: switchable sync modes (poll / lean / ws-json / ws-bin), one board link in the app
 
 Long UART jobs crashed the board only while the app polled it (instruments: sockets 1 -> 2-3, system heap shrinking). v107g keeps the
