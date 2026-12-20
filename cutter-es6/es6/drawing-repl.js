@@ -412,6 +412,7 @@ const plate = seq(
 
 return {
   name: "plate",
+  gallery: true,   // v108g: ready-to-print plate, shown in the Gallery
   HotendPrimer,      // re-exported: load("Examples/buildPlate") also gives the class
   duckWithPrimer,
   plate,

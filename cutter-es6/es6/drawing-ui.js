@@ -1,3 +1,4 @@
+import { galleryListing } from "./gallery.js"; // v108g
 /**
  * anyui views for the drawing REPL.
  * State lives on the model so Tab remount does not drop it.
@@ -478,7 +479,9 @@ export function renderLog({ model, el }) {
   };
 }
 
-export function renderObjects({ model, el }) {
+// v108g: Gallery (replaces the Objects panel). Folder mode like Files: subfolders that hold registered
+// items, and thumbnail cards of the items in the current folder. Model: items [{path, thumb}], cwd.
+export function renderGallery({ model, el }) {
   el.style.display = "flex";
   el.style.flexDirection = "column";
   el.style.flex = "1 1 auto";
@@ -487,38 +490,77 @@ export function renderObjects({ model, el }) {
   el.style.width = "100%";
   el.style.height = "100%";
   el.style.overflow = "auto";
-  const list = document.createElement("div");
-  list.className = "object-list";
+  const box = document.createElement("div");
+  box.className = "gallery-view";
   const paint = () => {
-    const rows = model.get("items") || [];
-    list.innerHTML = "";
-    if (!rows.length) {
+    const items = model.get("items") || [];
+    const cwd = model.get("cwd") || "";
+    const byPath = new Map(items.map((it) => [it.path, it]));
+    box.innerHTML = "";
+    if (!items.length) {
       const empty = document.createElement("div");
-      empty.className = "obj";
-      empty.innerHTML = `<div class="nm">(none)</div><div class="meta">scripts you load("path") appear here</div>`;
-      list.appendChild(empty);
+      empty.className = "gallery-empty";
+      empty.textContent = "No gallery objects yet. Run a script whose result has gallery: true (or renderGalleryPreview) and it appears here.";
+      box.appendChild(empty);
       return;
     }
-    for (const row of rows) {
+    const { folders, files } = galleryListing([...byPath.keys()], cwd);
+    if (cwd) {
+      const up = document.createElement("button");
+      up.type = "button";
+      up.className = "gallery-folder gallery-up";
+      up.textContent = "↑ .. (" + cwd + ")";
+      up.addEventListener("click", () => model.send({ event: "navigate", id: cwd.includes("/") ? cwd.slice(0, cwd.lastIndexOf("/")) : "" }));
+      box.appendChild(up);
+    }
+    for (const f of folders) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "obj";
-      const I = Array.isArray(row.interface) ? row.interface : null;
-      const meta = I
-        ? `${escapeHtml(row.type)} · ${row.arcs} arcs<br>Δ (${fmt(I[0])}, ${fmt(I[1])})  Δθ ${fmt(I[2])}`
-        : escapeHtml(row.type || "");
-      btn.innerHTML = `<div class="nm">${escapeHtml(row.name)}</div>
-        <div class="meta">${meta}</div>`;
-      btn.addEventListener("click", () => model.send({ event: "pick", name: row.name }));
-      list.appendChild(btn);
+      btn.className = "gallery-folder";
+      btn.textContent = "▸ " + f.slice(f.lastIndexOf("/") + 1);
+      btn.title = f;
+      btn.addEventListener("click", () => model.send({ event: "navigate", id: f }));
+      box.appendChild(btn);
+    }
+    if (files.length) {
+      const grid = document.createElement("div");
+      grid.className = "gallery-grid";
+      for (const p of files) {
+        const it = byPath.get(p);
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "gallery-card";
+        card.title = p;
+        card.dataset.path = p;
+        if (it.thumb) {
+          const img = document.createElement("img");
+          img.src = it.thumb;
+          img.alt = p;
+          card.appendChild(img);
+        } else {
+          const ph = document.createElement("div");
+          ph.className = "gallery-nothumb";
+          ph.textContent = p.slice(p.lastIndexOf("/") + 1);
+          card.appendChild(ph);
+        }
+        const cap = document.createElement("div");
+        cap.className = "gallery-caption";
+        cap.textContent = p.slice(p.lastIndexOf("/") + 1);
+        card.appendChild(cap);
+        card.addEventListener("click", () => model.send({ event: "pick", path: p }));
+        grid.appendChild(card);
+      }
+      box.appendChild(grid);
     }
   };
   model.on("change:items", paint);
+  model.on("change:cwd", paint);
   paint();
-  el.appendChild(list);
+  el.appendChild(box);
   return () => {
     model.off("change:items", paint);
-    list.remove();
+    model.off("change:cwd", paint);
+    box.remove();
   };
 }
 

@@ -146,14 +146,12 @@ export const ICON_BLOCKS = {
     poly([[-5.4, 3], [-2.2, 0.4], [-5.4, -2.2]]),
     line(0, -2.4, 5.2, -2.4),
   ),
-  // Objects panel = list of loaded (named) blocks: 3 rows, small shape marker + name line
-  objects: seq(
-    rect(-7.6, 3.4, -4.4, 6.6),
-    line(-2.2, 5, 7.6, 5),
-    circle(-6, 0, 1.7),
-    line(-2.2, 0, 7.6, 0),
-    poly([[-7.8, -6.6], [-4.2, -6.6], [-6, -3.4]], true),
-    line(-2.2, -5, 7.6, -5),
+  // Gallery panel (v108g, replaces Objects): 2 x 2 grid of preview tiles
+  gallery: seq(
+    rect(-7.6, 0.9, -0.9, 7.2, 1.2),
+    rect(0.9, 0.9, 7.6, 7.2, 1.2),
+    rect(-7.6, -7.2, -0.9, -0.9, 1.2),
+    rect(0.9, -7.2, 7.6, -0.9, 1.2),
   ),
   // 2D preview: frame with a smooth S-curve path inside, not touching the frame
   preview: seq(
@@ -206,7 +204,7 @@ function iconSvg(block, opts) {
   });
 }
 
-const RAIL_KEYS = ["files", "filesOpen", "editor", "log", "objects", "preview", "preview3d", "printer", "hideLeft", "hideRight"];
+const RAIL_KEYS = ["files", "filesOpen", "editor", "log", "gallery", "preview", "preview3d", "printer", "hideLeft", "hideRight"];
 const ED_KEYS = ["send", "download", "simulate"];
 
 /** Side-rail icons, 20 px (drawing_anyui_main.js RAIL.*). */

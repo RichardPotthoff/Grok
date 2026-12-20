@@ -1,5 +1,5 @@
 import { AnyuiWidget, widgetManager } from "../anyui/anyui-model.js";
-import { renderStage, renderScript, renderLog, renderObjects } from "./drawing-ui.js";
+import { renderStage, renderScript, renderLog, renderGallery } from "./drawing-ui.js";
 import { renderPreview3d } from "./preview3d.js";
 
 export class StageWidget extends AnyuiWidget {
@@ -88,10 +88,10 @@ export class Preview3dWidget extends AnyuiWidget {
     widgetManager.register_class(this);
   }
 }
-export class ObjectsWidget extends AnyuiWidget {
+export class GalleryWidget extends AnyuiWidget {
   constructor(initialState = {}) {
-    super({ items: [], ...initialState });
-    this._esm = { render: renderObjects };
+    super({ items: [], cwd: "", ...initialState });
+    this._esm = { render: renderGallery };
   }
   static {
     widgetManager.register_class(this);

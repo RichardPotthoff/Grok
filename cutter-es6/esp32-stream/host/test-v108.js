@@ -8,6 +8,7 @@ import { Arc, Seq, Ata, Pose, PlaceAt, Reverse, Mirror, Repeat, placeat, grid, h
 import { siteGet } from "../../es6/site.js";
 import { DrawingRepl, EXAMPLES } from "../../es6/drawing-repl.js";
 import { gcodeLines, printerDefaults } from "../../es6/gcode.js";
+import { readFileSync } from "node:fs";
 
 let n = 0;
 const ok = (c, m) => { assert.ok(c, m); n++; };
@@ -316,11 +317,11 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   const { strokesOf, ICON_BLOCKS, RAIL, ED_ICON } = await import("../../es6/rail-icons.js");
   const { ICON_EXAMPLES } = await import("../../es6/icon-examples.js");
   const { Seq, placeat } = await import("../../es6/blocks.js");
-  const rail = ["files", "filesOpen", "editor", "log", "objects", "preview", "preview3d", "printer", "hideLeft", "hideRight"];
+  const rail = ["files", "filesOpen", "editor", "log", "gallery", "preview", "preview3d", "printer", "hideLeft", "hideRight"];
   ok(rail.every((k) => typeof RAIL[k] === "string" && RAIL[k].startsWith("<svg")), "v108e: RAIL has the 10 side-rail icons");
   ok(["send", "download", "simulate"].every((k) => typeof ED_ICON[k] === "string" && ED_ICON[k].includes('width="18"')), "v108e: ED_ICON has send / download / simulate");
   const paths = (svg) => (svg.match(/<path /g) || []).length;
-  const want = { files: 1, filesOpen: 2, editor: 5, log: 3, objects: 6, preview: 2, preview3d: 4, printer: 6, hideLeft: 1, hideRight: 1, send: 2, download: 3, simulate: 3 };
+  const want = { files: 1, filesOpen: 2, editor: 5, log: 3, gallery: 4, preview: 2, preview3d: 4, printer: 6, hideLeft: 1, hideRight: 1, send: 2, download: 3, simulate: 3 };
   for (const [k, nWant] of Object.entries(want)) {
     const st = strokesOf(ICON_BLOCKS[k]);
     ok(st.length === nWant, "v108e: " + k + " has " + nWant + " separate strokes (" + st.length + ")");
@@ -384,6 +385,53 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   ok(/const ro = isExamplesPath\(examplePath\)/.test(main) && /event === "editAttempt"\) offerExampleCopy\(\)/.test(main), "v108f: Examples read-only, edit attempt offers Save copy");
   const ui = readFileSync(new URL("../../es6/drawing-ui.js", import.meta.url), "utf8");
   ok(/ta\.readOnly = model\.get\("readOnly"\) === true/.test(ui) && /"beforeinput"/.test(ui), "v108f: script textarea gets readOnly and reports edit attempts");
+}
+
+// ---- v108g: Gallery replaces Objects ------------------------------------------------------------
+{
+  const G = await import("../../es6/gallery.js");
+  const { RAIL } = await import("../../es6/rail-icons.js");
+  const { ICON_EXAMPLES } = await import("../../es6/icon-examples.js");
+  ok(typeof RAIL.gallery === "string" && RAIL.gallery.startsWith("<svg") && RAIL.objects == null, "v108g: RAIL.gallery replaces RAIL.objects");
+  ok((RAIL.gallery.match(/<path /g) || []).length === 4, "v108g: gallery icon is a 2 x 2 grid (4 tiles)");
+  ok(ICON_EXAMPLES["Examples/Icons/railIcons"].includes("gallery: seq("), "v108g: Examples/Icons/railIcons shows the gallery icon");
+  // opt-in
+  ok(!G.galleryOptIn(null) && !G.galleryOptIn({}) && !G.galleryOptIn({ render2D() {} }), "v108g: no opt-in without gallery / renderGalleryPreview");
+  ok(G.galleryOptIn({ gallery: true }) && G.galleryOptIn({ renderGalleryPreview() {} }), "v108g: gallery: true or renderGalleryPreview opts in");
+  ok(!G.galleryOptIn({ gallery: false, renderGalleryPreview() {} }), "v108g: gallery: false wins over renderGalleryPreview");
+  // fallback order
+  const f = { gallery() {}, renderGalleryPreview() {}, render2D() {}, render3D() {}, print3D() {} };
+  ok(G.galleryPreviewKind({ ...f, gallery: true }) === "gallery", "v108g: renderGalleryPreview first");
+  ok(G.galleryPreviewKind({ gallery: true, render2D() {}, render3D() {} }) === "2d", "v108g: then render2D");
+  ok(G.galleryPreviewKind({ gallery: true, render3D() {} }) === "3d" && G.galleryPreviewKind({ gallery: true, print3D() {} }) === "3d", "v108g: then render3D / print3D");
+  ok(G.galleryPreviewKind({ render2D() {} }) === null, "v108g: no thumbnail without opt-in");
+  // folder listing: mirrors Files, hides folders without registered items
+  const paths = ["Examples/buildPlate", "Examples/Icons/railIcons", "plates/a", "top"];
+  const root = G.galleryListing(paths, "");
+  ok(root.folders.join() === "Examples,plates" && root.files.join() === "top", "v108g: root lists folders with items and root items");
+  const ex = G.galleryListing(paths, "Examples");
+  ok(ex.folders.join() === "Examples/Icons" && ex.files.join() === "Examples/buildPlate", "v108g: Examples lists its subfolder and items");
+  ok(G.galleryListing(["Examples/buildPlate"], "").folders.join() === "Examples", "v108g: folders without registered items are hidden");
+  // pruning / persistence shape
+  const ex2 = new Set(["a", "b", "trash/c"]);
+  const pr = G.pruneGallery({ a: { thumb: "x" }, b: { thumb: null }, "trash/c": {}, gone: {} }, (p) => ex2.has(p), (p) => p.startsWith("trash/"));
+  ok(Object.keys(pr).sort().join() === "a,b", "v108g: prune drops deleted and trashed entries");
+  const rt = JSON.parse(JSON.stringify({ a: { thumb: "data:x", updatedAt: 1 } }));
+  ok(rt.a.thumb === "data:x", "v108g: entries survive JSON persistence");
+  // buildPlate opts in; running it registers it, a loaded opted-in script too
+  ok(/gallery: true/.test(EXAMPLES["Examples/buildPlate"]), "v108g: Examples/buildPlate has gallery: true");
+  const rp = new DrawingRepl();
+  rp.source = async () => undefined;
+  const seen = [];
+  rp.onResult = () => { for (const [k, e] of rp.modules) if (G.galleryOptIn(e.value)) seen.push(k); };
+  await rp.run(EXAMPLES["Examples/buildPlate"], { scriptName: "Examples/buildPlate" });
+  ok(seen.includes("Examples/buildPlate") && seen.includes("Examples/hotendPrimer") === false, "v108g: running buildPlate registers it (hotendPrimer loaded, not opted in)");
+  const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
+  ok(!/objectsPanel|ObjectsWidget|btnObjects/.test(main) && /gallery: galleryPanel/.test(main), "v108g: Objects panel removed, Gallery panel in its rail slot");
+  const pick = main.slice(main.indexOf("async function openFromGallery"), main.indexOf("function publishObjects"));
+  ok(pick.includes("openExample(path, EXAMPLES[path], false)") && pick.includes("openEditor(idx, false)") && pick.includes('showView("3d")'), "v108g: Gallery pick keeps a closed Editor closed and opens 3D Preview");
+  ok(/repl\.onResult = \(name, result\) => \{\s*notePrintable\(name, result\);\s*syncGallery\(\);/.test(main), "v108g: registration happens after a run (and its load()s)");
+  ok(!/syncGallery|repl\.run/.test(main.slice(main.indexOf("function publishGallery"), main.indexOf("function meshThumb"))), "v108g: publishing the Gallery runs no script");
 }
 
 console.log("v108: all " + n + " checks passed");

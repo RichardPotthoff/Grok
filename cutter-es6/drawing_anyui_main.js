@@ -26,9 +26,13 @@ import {
   saveSession,
   isPrintable,
 } from "./es6/drawing-repl.js";
-import { LogWidget, ObjectsWidget, ScriptWidget, StageWidget, Preview3dWidget } from "./es6/drawing-ui-cls.js";
+import { LogWidget, GalleryWidget, ScriptWidget, StageWidget, Preview3dWidget } from "./es6/drawing-ui-cls.js";
 import { RAIL, ED_ICON } from "./es6/rail-icons.js";
 import { ICON_EXAMPLES } from "./es6/icon-examples.js"; // v108e: app-only Examples/Icons
+import { galleryOptIn, galleryPreviewKind, pruneGallery, usesToSvgStrokes } from "./es6/gallery.js"; // v108g
+import { drawingToSvg } from "./es6/tool-icons.js"; // v108g: 2D gallery thumbnails
+import { PathView } from "./es6/preview3d.js"; // v108g: 3D gallery thumbnails
+import { asBlock } from "./es6/blocks.js";
 import { Zip } from "./es6/ZipEngine.js";
 import { copyText, pasteText } from "./es6/clipboard.js";
 // v108e: Examples/Icons lives in the app only (drawing-repl.js is in the ESP32 flash)
@@ -51,7 +55,7 @@ import {
   runLoopback,
 } from "./es6/device-client.js";
 import { PrinterSim, fnv1a, FNV_INIT } from "./es6/printer-sim.js";
-import { printerDefaults, gcodeToMesh, gcodeLines, startText, endText } from "./es6/gcode.js";
+import { printerDefaults, tubeMesh, gcodeToMesh, gcodeLines, startText, endText } from "./es6/gcode.js";
 
 const fill = {
   display: "flex",
@@ -68,9 +72,9 @@ const scripts = session.scripts.length ? session.scripts : [newScript("spoke", D
 let active = Math.max(0, Math.min(scripts.length - 1, session.active || 0));
 
 // v101: symmetric side rails. Each view is on at most one side; a closed side remembers its views.
-const VIEW_ORDER = ["files", "editor", "preview", "3d", "objects", "log", "printer"];
+const VIEW_ORDER = ["files", "editor", "preview", "3d", "gallery", "log", "printer"];
 const savedLayout = session.layout && typeof session.layout === "object" ? session.layout : {};
-const cleanViews = (a, fb) => (Array.isArray(a) ? VIEW_ORDER.filter((v) => a.includes(v)) : fb.slice());
+const cleanViews = (a, fb) => (Array.isArray(a) ? VIEW_ORDER.filter((v) => a.includes(v === "objects" ? "gallery" : v)) : fb.slice()); // v108g: saved "objects" -> gallery
 let leftOpen = savedLayout.leftOpen !== false;
 let rightOpen = savedLayout.rightOpen === true;
 const leftViews = new Set(cleanViews(savedLayout.leftViews, ["files"]));
@@ -186,7 +190,6 @@ const btnSpoke = new Button({ description: "Spoke" });
 const btnStar = new Button({ description: "Star6" });
 const btnSlice = new Button({ description: "Slice" });
 const btnPrint = new Button({ description: "Print" });
-const btnClearStore = new Button({ description: "Clear loaded" }); // v107l: drops the load() cache
 const btnClearCanvas = new Button({ description: "Clear" });
 const btnRename = new Button({ description: "Rename" });
 const btnEmptyTrash = new Button({ description: "Empty trash" });
@@ -215,14 +218,14 @@ const btn3dSend = new Button({ description: "Send job (print on the ESP32)", ico
 const btn3dDownload = new Button({ description: "Download G-code", icon: ED_ICON.download });
 const btn3dSimulate = new Button({ description: "Simulate G-code (3D Print Sim)", icon: ED_ICON.simulate });
 const btn3dUpload = new Button({ description: "G-code" });
-const btnObjects = new Button({ description: "Objects", icon: RAIL.objects });
+const btnGallery = new Button({ description: "Gallery", icon: RAIL.gallery });
 const btnLog = new Button({ description: "Log", icon: RAIL.log });
 const btnPrinter = new Button({ description: "Printer", icon: RAIL.printer });
 const btnHideRight = new Button({ description: "Hide right", icon: RAIL.hideRight });
 // v101: the other rail gets its own copy of every view button
 const mkRailBtn = (description, icon) => new Button({ description, icon });
-const L = { files: btnFiles, editor: mkRailBtn("Editor", RAIL.editor), preview: mkRailBtn("Preview", RAIL.preview), "3d": mkRailBtn("3D", RAIL.preview3d), objects: mkRailBtn("Objects", RAIL.objects), log: mkRailBtn("Log", RAIL.log), printer: mkRailBtn("Printer", RAIL.printer) };
-const R = { files: mkRailBtn("Files", RAIL.files), editor: mkRailBtn("Editor", RAIL.editor), preview: btnPreview, "3d": btn3d, objects: btnObjects, log: btnLog, printer: btnPrinter };
+const L = { files: btnFiles, editor: mkRailBtn("Editor", RAIL.editor), preview: mkRailBtn("Preview", RAIL.preview), "3d": mkRailBtn("3D", RAIL.preview3d), gallery: mkRailBtn("Gallery", RAIL.gallery), log: mkRailBtn("Log", RAIL.log), printer: mkRailBtn("Printer", RAIL.printer) };
+const R = { files: mkRailBtn("Files", RAIL.files), editor: mkRailBtn("Editor", RAIL.editor), preview: btnPreview, "3d": btn3d, gallery: btnGallery, log: btnLog, printer: btnPrinter };
 
 const scriptNameLabel = new Html({ value: `<span class="panel-label">script</span>` });
 
@@ -304,31 +307,24 @@ const preview3dPanel = new VBox({
   layout: { ...fill },
 });
 
-const objects = new ObjectsWidget({
-  id: "drawing-objects",
+// v108g: Gallery replaces the Objects panel
+const gallery = new GalleryWidget({
+  id: "drawing-gallery",
   items: [],
+  cwd: "",
   layout: { ...fill, overflow: "auto" },
 });
 
-const objectsHead = new HBox({
-  gap: "6px",
-  children: [
-    new Html({ value: `<span class="panel-label">Objects</span>` }),
-    btnClearStore,
-  ],
-  layout: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    width: "100%",
-    flex: "0 0 auto",
-    padding: "4px 6px",
-  },
-});
-
-const objectsPanel = new VBox({
+const galleryPanel = new VBox({
   gap: "0px",
-  children: [objectsHead, objects],
+  children: [
+    new HBox({
+      gap: "6px",
+      children: [new Html({ value: `<span class="panel-label">Gallery</span>` })],
+      layout: { display: "flex", alignItems: "center", width: "100%", flex: "0 0 auto", padding: "4px 6px" },
+    }),
+    gallery,
+  ],
   layout: { ...fill },
 });
 
@@ -548,9 +544,197 @@ const root = new VBox({
   },
 });
 
+
+// ---- v108g: Gallery (replaces Objects) ------------------------------------------------------------
+// Registered only when a script is run or load()ed (its result lands in repl.modules) and opts in
+// (gallery: true or renderGalleryPreview). Thumbnails are stored per path in localStorage, so the
+// Gallery survives reloads without running any script. Opening the Gallery never runs a script.
+const GALLERY_KEY = "cutter.gallery";
+let galleryEntries = {}; // path -> { thumb, updatedAt }
+try {
+  const g = JSON.parse(lsGet(GALLERY_KEY) || "{}");
+  if (g && typeof g === "object") galleryEntries = g;
+} catch {
+  galleryEntries = {};
+}
+function saveGallery() {
+  const paths = Object.keys(galleryEntries);
+  for (let drop = 0; drop <= paths.length; drop++) {
+    try {
+      localStorage.setItem(GALLERY_KEY, JSON.stringify(galleryEntries));
+      return;
+    } catch {
+      // quota: drop the oldest thumbnail (keep the entry), then give up quietly
+      const withThumb = paths.filter((p) => galleryEntries[p] && galleryEntries[p].thumb).sort((a, b) => (galleryEntries[a].updatedAt || 0) - (galleryEntries[b].updatedAt || 0));
+      if (!withThumb.length) return;
+      galleryEntries[withThumb[0]].thumb = null;
+    }
+  }
+}
+function publishGallery() {
+  const before = Object.keys(galleryEntries).length;
+  galleryEntries = pruneGallery(galleryEntries, pathExists, isTrashPath);
+  if (Object.keys(galleryEntries).length !== before) saveGallery();
+  let cwd = gallery.get("cwd") || "";
+  const paths = Object.keys(galleryEntries);
+  if (cwd && !paths.some((p) => p.startsWith(cwd + "/"))) cwd = "";
+  gallery.set("cwd", cwd);
+  gallery.set("items", paths.map((p) => ({ path: p, thumb: galleryEntries[p].thumb || null })));
+  gallery.save_changes();
+}
+
+/** small 3D thumbnail: an offscreen PathView (own WebGL context), default south view, returns a PNG data URL */
+function meshThumb(mesh) {
+  if (!mesh || !mesh.indices || !mesh.indices.length) return null;
+  const c = document.createElement("canvas");
+  c.style.cssText = "position:fixed;left:-10000px;top:0;width:180px;height:135px;pointer-events:none;";
+  document.body.appendChild(c);
+  let view = null;
+  try {
+    view = new PathView(c);
+    if (!view.gl) return null;
+    view.setMesh(mesh);
+    view.draw();
+    return c.toDataURL("image/png"); // same task as draw(): the buffer is still there without preserveDrawingBuffer
+  } catch {
+    return null;
+  } finally {
+    try {
+      const gl = view && view.gl;
+      if (view && view.destroy) view.destroy();
+      const lose = gl && gl.getExtension("WEBGL_lose_context");
+      if (lose) lose.loseContext();
+    } catch {
+      /* ignore */
+    }
+    c.remove();
+  }
+}
+
+/** render a registered result's thumbnail offscreen: never touches the visible 2D / 3D views or repl state */
+async function galleryThumb(r) {
+  const kind = galleryPreviewKind(r);
+  if (!kind) return null;
+  const savedUses = repl.uses;
+  const savedSize = repl.viewSize;
+  const cap = { uses: [], mesh: null };
+  const ui = {
+    ...repl.ui(),
+    show(b, opts = {}) {
+      cap.uses.push({ root: b, startPoint: Array.isArray(opts.at) ? opts.at : Array.isArray(opts.startPoint) ? opts.startPoint : [0, 0], startAngle: opts.heading ?? opts.startAngle ?? 0, stroke: opts.stroke || "ink", width: opts.width == null ? null : Number(opts.width), fill: opts.fill || null });
+      return cap.uses[cap.uses.length - 1];
+    },
+    show3D(b, printer) {
+      cap.mesh = tubeMesh(asBlock(b), printer);
+      return cap.mesh;
+    },
+    async showGcode(source, printer) {
+      cap.mesh = await gcodeToMesh(source, printer);
+      return cap.mesh;
+    },
+    clear() {
+      cap.uses = [];
+    },
+    shown() {
+      return cap.uses.map((u) => u.root);
+    },
+  };
+  const p = printerDefaults(r.printer || {});
+  try {
+    if (kind === "gallery") await r.renderGalleryPreview(ui);
+    else if (kind === "2d") await r.render2D(ui);
+    else if (typeof r.render3D === "function") await r.render3D(ui, p);
+    if (kind === "3d" && !cap.mesh && !cap.uses.length && typeof r.print3D === "function") cap.mesh = tubeMesh(asBlock(await r.print3D(p)), p);
+    if (cap.uses.length) {
+      const svg = drawingToSvg({ paths: usesToSvgStrokes(cap.uses) }, { size: 180, theme: "light", pad: 6 });
+      return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    }
+    if (cap.mesh) return meshThumb(cap.mesh);
+    return null;
+  } catch (err) {
+    repl.note("gallery thumbnail: " + (err && err.message ? err.message : String(err)));
+    return null;
+  } finally {
+    repl.uses = savedUses;
+    repl.viewSize = savedSize;
+  }
+}
+
+/** after a run: register / update every loaded result that opts in, drop those re-run without opt-in */
+let galleryBusy = Promise.resolve();
+function syncGallery() {
+  galleryBusy = galleryBusy.then(async () => {
+    let changed = false;
+    for (const [path, e] of repl.modules) {
+      if (!path || !pathExists(path) || isTrashPath(path)) continue;
+      if (galleryOptIn(e.value)) {
+        const thumb = await galleryThumb(e.value);
+        galleryEntries[path] = { thumb, updatedAt: Date.now(), hash: e.hash };
+        changed = true;
+      } else if (galleryEntries[path]) {
+        delete galleryEntries[path];
+        changed = true;
+      }
+    }
+    for (const path of Object.keys(galleryEntries)) {
+      if (!pathExists(path) || isTrashPath(path)) {
+        delete galleryEntries[path];
+        changed = true;
+      }
+    }
+    if (changed) saveGallery();
+    publishGallery();
+  }).catch(() => {});
+  return galleryBusy;
+}
+
+/** Gallery pick: make it the current script (Editor not forced open), open 3D Preview, render it there */
+async function openFromGallery(path) {
+  if (!pathExists(path)) {
+    publishGallery();
+    return;
+  }
+  if (path !== currentPath()) {
+    if (!(await confirmLeaveExample())) return;
+    if (EXAMPLES[path] != null) openExample(path, EXAMPLES[path], false);
+    else if (isDevicePath(path)) {
+      try {
+        openExample(path, String(await device.read(path.slice(DEVICE_DIR.length + 1))), false);
+      } catch (err) {
+        repl.note("err device " + err.message);
+        publishLog();
+        return;
+      }
+    } else {
+      const idx = scripts.findIndex((s, i) => scriptName(i) === path);
+      if (idx < 0) return;
+      await openEditor(idx, false);
+    }
+  }
+  updateEditorHead(); // 3D toolbar send / download / simulate follow the new current script
+  showView("3d");
+  persist();
+  clearViews();
+  const script = await scriptText(path);
+  await scriptResult(script);
+  if (!preview3d.get("mesh")) {
+    // no render3D: fall back to print3D
+    const r = repl.result;
+    if (isPrintable(r)) {
+      try {
+        const p = printerDefaults(r.printer || {});
+        preview3d.setMesh(tubeMesh(asBlock(await r.print3D(p)), p));
+      } catch (err) {
+        repl.note("err 3D " + (err && err.message ? err.message : String(err)));
+      }
+    }
+  }
+  publishLog();
+  if (stage.fit) stage.fit();
+}
+
 function publishObjects() {
-  objects.set("items", repl.namedList());
-  objects.save_changes();
+  publishGallery();
 }
 
 function publishLog() {
@@ -822,7 +1006,7 @@ async function confirmLeaveExample() {
   return true;
 }
 
-function openExample(path, text = EXAMPLES[path]) {
+function openExample(path, text = EXAMPLES[path], reveal = true) {
   if (typeof text !== "string") return;
   examplePath = path;
   exampleDirty = false;
@@ -835,7 +1019,7 @@ function openExample(path, text = EXAMPLES[path]) {
   scriptNameLabel.set("value", `<span class="panel-label">${path} (${isDevicePath(path) ? "on the device" : "example"})</span>`);
   scriptNameLabel.save_changes();
   updateEditorHead();
-  revealEditor();
+  if (reveal) revealEditor(); // v108g: a Gallery pick keeps a closed Editor closed
   applyLayout();
   refreshFilesList();
   repl.note("opened " + path + " (read-only folder — Save copy to keep edits" + (isDevicePath(path) ? ", To device to replace it" : "") + ")");
@@ -898,9 +1082,9 @@ function showEditor(idx) {
   updateEditorHead();
 }
 
-async function openEditor(idx) {
+async function openEditor(idx, reveal = true) {
   if (!(await confirmLeaveExample())) return;
-  revealEditor();
+  if (reveal) revealEditor();
   showEditor(idx);
   applyLayout();
   refreshFilesList();
@@ -969,7 +1153,7 @@ async function showFiles() {
   refreshFilesList();
 }
 
-const VIEW_PANELS = () => ({ files: filesView, editor: editorView, preview: previewPanel, "3d": preview3dPanel, objects: objectsPanel, log: logPanel, printer: printerPanel });
+const VIEW_PANELS = () => ({ files: filesView, editor: editorView, preview: previewPanel, "3d": preview3dPanel, gallery: galleryPanel, log: logPanel, printer: printerPanel });
 
 function applyLayout() {
   // Collapsed side is icons only and must not take a flex share.
@@ -1335,12 +1519,6 @@ btnSlice.onClick(() => {
 btnPrint.onClick(() => {
   openNamed("print", PRINT_SCRIPT);
 });
-btnClearStore.onClick(() => {
-  repl.modules.clear();
-  repl.note("loaded scripts cleared");
-  publishObjects();
-  publishLog();
-});
 btnClearCanvas.onClick(() => {
   repl.uses = [];
   repl.note("canvas cleared");
@@ -1498,7 +1676,7 @@ fileTree.on("msg:custom", (msg) => {
 // The open rail gets rail-fullscreen while the other side is closed.
 // Pane content boxes get pane-stack; their panel elements get view-panel (+ view-stacked below the first,
 // view-printer, view-alone). Stacked panels share the height evenly (CSS).
-const RAIL_LABELS = ["Files", "Editor", "Preview", "3D", "Objects", "Log", "Printer"];
+const RAIL_LABELS = ["Files", "Editor", "Preview", "3D", "Gallery", "Log", "Printer"];
 const railLabel = (b) => b.getAttribute("aria-label") || b.textContent.trim();
 function decorateLayout() {
   const buttons = [...document.querySelectorAll("button.anyui-btn")];
@@ -1769,11 +1947,13 @@ btn3dClear.onClick(() => {
   preview3d.setMesh(null);
 });
 
-objects.on("msg:custom", (msg) => {
-  if (!msg || msg.event !== "pick") return;
-  const row = repl.namedList().find((r) => r.name === msg.name);
-  if (row) repl.note(row.text);
-  publishLog();
+gallery.on("msg:custom", (msg) => {
+  if (!msg) return;
+  if (msg.event === "navigate") {
+    gallery.set("cwd", msg.id || "");
+    gallery.save_changes();
+  }
+  if (msg.event === "pick" && msg.path) openFromGallery(msg.path);
 });
 
 editors.forEach((ed, i) => {
@@ -2512,7 +2692,11 @@ const mount = document.getElementById("app");
 
 async function boot() {
   loadPrintable(); // v105
-  repl.onResult = (name, result) => notePrintable(name, result);
+  repl.onResult = (name, result) => {
+    notePrintable(name, result);
+    syncGallery(); // v108g: register run / load()ed results that opt in
+  };
+  publishGallery(); // v108g: stored thumbnails (no script is run)
   await root.create_view({ el: mount });
   refreshFilesList();
   applyLayout();

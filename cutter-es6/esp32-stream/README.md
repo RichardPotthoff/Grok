@@ -1541,6 +1541,12 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * Two-finger pinch zooms and pans the plate; it no longer also orbits. Pointer events only, tracked by id; lifting one finger does not jump the view.
 * G-code identical to v108e. No firmware JS changed: no reflash needed (only the /app/ bundle on the board stays old until a reflash). SW cutter-offline-v108f-20261220.
 
+## v108g: Gallery replaces Objects
+* The Objects rail button / panel became Gallery (2 x 2 grid icon). Folder mode like Files, thumbnail cards, folders without registered items hidden.
+* A script is registered when it is run or load()ed and its result has gallery: true or renderGalleryPreview (unless gallery === false). Thumbnails: renderGalleryPreview -> render2D -> render3D, rendered offscreen and stored in localStorage cutter.gallery. Opening the Gallery runs no script.
+* Clicking a card makes the script current without opening a closed Editor, opens 3D Preview and renders it there; the 3D toolbar send / download / simulate buttons follow it.
+* Examples/buildPlate returns gallery: true. G-code identical to v108f. SW cutter-offline-v108g-20261220.
+
 ## v108e: new rail / editor icons, Examples/Icons, Download G-code settings dialog, dialog button colour
 * Side-rail and editor-bar icons are now multi-stroke blocks (seq + placeat) in es6/rail-icons.js; strokesOf() splits the strokes at the pen-up travels of placeat.
 * New app-only Examples/Icons/railIcons (es6/icon-examples.js) with the icon source, shown in the 2D preview. drawing-repl.js unchanged.
