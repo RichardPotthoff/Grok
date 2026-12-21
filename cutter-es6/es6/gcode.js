@@ -409,7 +409,10 @@ function loft(rings, moveRings) {
       const a = rings[i][k];
       const b = rings[i + 1][k];
       const c = rings[i][k1];
-      const [nx, ny, nz] = faceNormal(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+      // v108j: the emitted triangles are (i0, i2, i1) = (a, c, b), so take the normal in that order:
+      // it then points outward, like the CCW winding (top +z, bottom -z). Before, it was computed as
+      // (a, b, c) and pointed inward, which swapped the top / bottom colours and the specular side.
+      const [nx, ny, nz] = faceNormal(a[0], a[1], a[2], c[0], c[1], c[2], b[0], b[1], b[2]);
 
       addNormal(i0, nx, ny, nz);
       addNormal(i1, nx, ny, nz);

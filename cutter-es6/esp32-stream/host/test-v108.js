@@ -588,4 +588,117 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   ok(main.includes("if (canDeleteSelection(sel)) kids.push(btnFilesDelete);"), "v108i: Files Delete shown only when a deletable item is selected");
 }
 
+
+// ---- v108j: first-run Gallery seeding, upright Tree / Heart, outward normals, spokeCamPlate ----
+{
+  const G = await import("../../es6/gallery.js");
+  const L = await import("../../es6/lod-mesh.js");
+  const { tubeMesh } = await import("../../es6/gcode.js");
+
+  // 1. seeding key: stable, changes when any built-in Example source changes, order independent
+  const k0 = G.examplesSeedKey(EXAMPLES);
+  ok(k0 === G.examplesSeedKey({ ...EXAMPLES }), "v108j: examplesSeedKey is stable");
+  const rev = {}; for (const p of Object.keys(EXAMPLES).reverse()) rev[p] = EXAMPLES[p];
+  ok(k0 === G.examplesSeedKey(rev), "v108j: examplesSeedKey does not depend on key order");
+  ok(k0 !== G.examplesSeedKey({ ...EXAMPLES, "Examples/spokeCam": EXAMPLES["Examples/spokeCam"] + "\n" }), "v108j: examplesSeedKey changes when an Example changes");
+  ok(G.gallerySeedNeeded(null, k0) && G.gallerySeedNeeded("old", k0) && !G.gallerySeedNeeded(k0, k0), "v108j: seed on first visit / changed Examples, not on unchanged reload");
+  const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
+  ok(main.includes("if (!gallerySeedNeeded(lsGet(GALLERY_SEED_KEY), key)) return false;"), "v108j: app seeds only when needed");
+  ok(main.includes("if (freshVisit && !session.layout)") && main.includes('await openFromGallery("Examples/CookieCutters/mixedPlate");'), "v108j: first visit opens Gallery + 3D mixedPlate");
+
+  // seeding run (same as the app: every Example in a headless REPL) registers the plates + spokeCamPlate only
+  const seed = new DrawingRepl(); seed.hasUi = false; seed.consumeResult = false;
+  for (const p of Object.keys(EXAMPLES)) { try { await seed.run(EXAMPLES[p], { scriptName: p }); } catch {} }
+  const opted = [...seed.modules].filter(([p, e]) => p.startsWith("Examples/") && G.galleryOptIn(e.value)).map(([p]) => p).sort();
+  const want = ["Examples/CookieCutters/duckPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/spokeCamPlate"].sort();
+  ok(JSON.stringify(opted) === JSON.stringify(want), "v108j: seeding registers the 7 cookie-cutter plates + spokeCamPlate (" + opted.join(", ") + ")");
+  const pruned = G.pruneGallery({ "Examples/buildPlate": { thumb: null }, "Examples/spokeCamPlate": { thumb: null } }, (p) => EXAMPLES[p] != null);
+  ok(!pruned["Examples/buildPlate"] && pruned["Examples/spokeCamPlate"], "v108j: stale Examples entries are pruned");
+
+  // 2. Tree & Heart upright (and the others unchanged): sample points, compare widths of top vs bottom bands
+  const pts = (o) => {
+    let x = 0, y = 0, th = 0; const out = [[0, 0]];
+    for (const [s, d = 0] of o.arcs()) {
+      const n = Math.max(1, Math.ceil(Math.abs(d) / (Math.PI / 36)));
+      for (let i = 0; i < n; i++) {
+        const ss = s / n, dd = d / n, h = dd / 2, ch = Math.abs(h) < 1e-12 ? ss : (ss * Math.sin(h)) / h;
+        x += ch * Math.cos(th + h); y += ch * Math.sin(th + h); th += dd; out.push([x, y]);
+      }
+    }
+    return out;
+  };
+  const bandWidth = (P, lo, hi) => {
+    const ys = P.map((p) => p[1]), mny = Math.min(...ys), mxy = Math.max(...ys);
+    const xs = P.filter((p) => p[1] >= mny + lo * (mxy - mny) && p[1] <= mny + hi * (mxy - mny)).map((p) => p[0]);
+    return xs.length ? Math.max(...xs) - Math.min(...xs) : 0;
+  };
+  const outlines = {};
+  for (const name of ["heart", "tree", "duck", "star"]) {
+    const r = new DrawingRepl(); r.consumeResult = false;
+    const key = "Examples/CookieCutters/Outlines/" + name;
+    await r.run(EXAMPLES[key], { scriptName: key });
+    outlines[name] = pts(r.result.outline);
+    ok(r.result.outline.area() > 0, "v108j: " + name + " stays CCW (positive area)");
+  }
+  // heart: lobes (wide) at the top, point (narrow) at the bottom
+  ok(bandWidth(outlines.heart, 0.8, 1) > 1.5 * bandWidth(outlines.heart, 0, 0.2), "v108j: heart is upright (wide top, point at bottom)");
+  // tree: tip (narrow) at the top, base (wide) at the bottom
+  ok(bandWidth(outlines.tree, 0, 0.2) > 1.5 * bandWidth(outlines.tree, 0.8, 1), "v108j: tree is upright (tip at top, wide base at bottom)");
+  // duck: head / beak to the right, body to the left; top of the head above the tail: rightmost point is in the upper half
+  {
+    const P = outlines.duck, ys = P.map((p) => p[1]), mny = Math.min(...ys), mxy = Math.max(...ys);
+    const right = P.reduce((a, b) => (b[0] > a[0] ? b : a));
+    ok(right[1] > mny + 0.5 * (mxy - mny), "v108j: duck stays upright (beak upper right)");
+  }
+
+  // 3. outward normals in full and surface: stored normals agree with the CCW outward winding; top +z, bottom -z
+  const agree = (mesh) => {
+    const V = mesh.vertices, I = mesh.indices; let bad = 0, topPos = 0, topNeg = 0, botPos = 0, botNeg = 0, zmax = -1e9, zmin = 1e9;
+    for (let i = 0; i < V.length; i += 6) { zmax = Math.max(zmax, V[i + 2]); zmin = Math.min(zmin, V[i + 2]); }
+    for (let t = 0; t < I.length; t += 3) {
+      const a = I[t] * 6, b = I[t + 1] * 6, c = I[t + 2] * 6;
+      const ux = V[b] - V[a], uy = V[b + 1] - V[a + 1], uz = V[b + 2] - V[a + 2], vx = V[c] - V[a], vy = V[c + 1] - V[a + 1], vz = V[c + 2] - V[a + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const sx = V[a + 3] + V[b + 3] + V[c + 3], sy = V[a + 4] + V[b + 4] + V[c + 4], sz = V[a + 5] + V[b + 5] + V[c + 5];
+      if (nx * sx + ny * sy + nz * sz < 0) bad++;
+      const len = Math.hypot(nx, ny, nz);
+      if (Math.abs(nz) > 0.9 * len) {
+        const zc = (V[a + 2] + V[b + 2] + V[c + 2]) / 3;
+        if (zc > zmax - 0.05) { if (sz > 0) topPos++; else topNeg++; }
+        if (zc < zmin + 0.05) { if (sz > 0) botPos++; else botNeg++; }
+      }
+    }
+    return { bad, topPos, topNeg, botPos, botNeg };
+  };
+  for (const key of ["Examples/CookieCutters/duckPlate", "Examples/spokeCamPlate"]) {
+    const r = new DrawingRepl(); r.consumeResult = false;
+    await r.run(EXAMPLES[key], { scriptName: key });
+    const blk = r.result.print3D({});
+    for (const lod of ["full", "surface"]) {
+      const a = agree(L.meshForLod(blk, r.result.printer || {}, lod));
+      ok(a.bad === 0, "v108j: " + key + " " + lod + " normals point outward (winding agrees, bad=" + a.bad + ")");
+      ok(a.topPos > a.topNeg && a.topPos > 0, "v108j: " + key + " " + lod + " top faces +z (" + a.topPos + "/" + a.topNeg + ")");
+      ok(a.botNeg > a.botPos && a.botNeg > 0, "v108j: " + key + " " + lod + " bottom faces -z (" + a.botNeg + "/" + a.botPos + ")");
+    }
+  }
+
+  // 4. spokeCamPlate
+  {
+    const key = "Examples/spokeCamPlate";
+    ok(typeof EXAMPLES[key] === "string", "v108j: Examples/spokeCamPlate exists");
+    ok(typeof EXAMPLES["Examples/spokeCam"] === "string", "v108j: Examples/spokeCam kept");
+    const r = new DrawingRepl(); r.consumeResult = false;
+    await r.run(EXAMPLES[key], { scriptName: key });
+    const res = r.result;
+    ok(res.gallery === true && typeof res.renderGalleryPreview === "function", "v108j: spokeCamPlate gallery: true + renderGalleryPreview");
+    ok(G.galleryPreviewKind(res) === "gallery", "v108j: spokeCamPlate thumbnail uses renderGalleryPreview");
+    ok(/hotendPrimer/.test(EXAMPLES[key]) && /load\("Examples\/spokeCam"\)/.test(EXAMPLES[key]), "v108j: spokeCamPlate loads spokeCam and hotendPrimer");
+    let mesh = null;
+    await res.renderGalleryPreview({ show3D: (b, o, l) => (mesh = L.meshForLod(b, o, l)) });
+    ok(mesh && mesh.lod === "surface" && mesh.indices.length > 0, "v108j: spokeCamPlate renderGalleryPreview renders the cam in surface LOD");
+    const lines = [...gcodeLines(res.print3D({}), res.printer || {})];
+    ok(lines.length > 1000, "v108j: spokeCamPlate G-code (" + lines.length + " lines)");
+  }
+}
+
 console.log("v108: all " + n + " checks passed");

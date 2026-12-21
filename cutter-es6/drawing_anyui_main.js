@@ -17,6 +17,7 @@ import {
   EXAMPLES,
   DrawingRepl,
   isExamplesPath,
+  STORAGE_KEY,
   isTrashPath,
   clipSettings,
   loadSession,
@@ -27,7 +28,7 @@ import {
 import { LogWidget, GalleryWidget, ScriptWidget, StageWidget, Preview3dWidget } from "./es6/drawing-ui-cls.js";
 import { RAIL, ED_ICON } from "./es6/rail-icons.js";
 import { ICON_EXAMPLES } from "./es6/icon-examples.js"; // v108e: app-only Examples/Icons
-import { galleryOptIn, galleryPreviewKind, pruneGallery, usesToSvgStrokes } from "./es6/gallery.js"; // v108g
+import { galleryOptIn, galleryPreviewKind, pruneGallery, usesToSvgStrokes, examplesSeedKey, gallerySeedNeeded } from "./es6/gallery.js"; // v108g, v108j
 import { drawingToSvg } from "./es6/tool-icons.js"; // v108g: 2D gallery thumbnails
 import { PathView } from "./es6/preview3d.js"; // v108g: 3D gallery thumbnails
 import { LOD_MODES, meshForLod, normalizeLod } from "./es6/lod-mesh.js"; // v108h: render3D LOD
@@ -82,6 +83,23 @@ for (const v of leftViews) rightViews.delete(v);
 if (!leftOpen && !rightOpen) leftOpen = true;
 if (leftOpen && !leftViews.size) leftViews.add(rightViews.has("files") ? "editor" : "files");
 if (rightOpen && !rightViews.size) rightViews.add("preview");
+// v108j: first visit (nothing stored yet, e.g. private mode): Gallery with Examples/CookieCutters on the left,
+// 3D Preview on the right, Editor closed.
+const freshVisit = (() => {
+  try {
+    return localStorage.getItem(STORAGE_KEY) == null && localStorage.getItem("arc-drawing-repl-v1") == null;
+  } catch {
+    return true; // storage blocked: nothing can be stored, so every load is a first visit
+  }
+})();
+if (freshVisit && !session.layout) {
+  leftViews.clear();
+  leftViews.add("gallery");
+  leftOpen = true;
+  rightViews.clear();
+  rightViews.add("3d");
+  rightOpen = true;
+}
 let editorShown = false; // boot opens the active script in the editor once
 const hiddenScripts = new Set();
 
@@ -721,6 +739,40 @@ function syncGallery() {
     publishGallery();
   }).catch(() => {});
   return galleryBusy;
+}
+
+// v108j: seed the Gallery from the built-in read-only Examples, once per Examples version. The Examples run in a
+// separate headless REPL (no visible views touched), and only when the stored key differs from the current key of
+// the Examples sources. Examples entries that no longer exist or no longer opt in are dropped; user scripts stay.
+const GALLERY_SEED_KEY = "cutter.gallerySeed";
+let gallerySeedRuns = 0; // for tests
+async function seedGalleryExamples() {
+  const key = examplesSeedKey(EXAMPLES);
+  if (!gallerySeedNeeded(lsGet(GALLERY_SEED_KEY), key)) return false;
+  gallerySeedRuns++;
+  const seed = new DrawingRepl();
+  seed.hasUi = false;
+  for (const path of Object.keys(EXAMPLES)) {
+    try {
+      await seed.run(EXAMPLES[path], { scriptName: path });
+    } catch {
+      /* a broken example is skipped */
+    }
+  }
+  await galleryBusy;
+  for (const path of Object.keys(galleryEntries)) {
+    if (path.startsWith("Examples/") && !galleryOptIn((seed.modules.get(path) || {}).value)) delete galleryEntries[path];
+  }
+  for (const [path, e] of seed.modules) {
+    if (!path.startsWith("Examples/") || !galleryOptIn(e.value)) continue;
+    galleryEntries[path] = { thumb: await galleryThumb(e.value), updatedAt: Date.now(), hash: e.hash };
+    publishGallery();
+    await new Promise((r) => setTimeout(r, 0)); // let the UI paint between thumbnails
+  }
+  saveGallery();
+  publishGallery();
+  lsSet(GALLERY_SEED_KEY, key);
+  return true;
 }
 
 /** Gallery pick: make it the current script (Editor not forced open), open 3D Preview, render it there */
@@ -2836,6 +2888,8 @@ async function boot() {
     syncGallery(); // v108g: register run / load()ed results that opt in
   };
   publishGallery(); // v108g: stored thumbnails (no script is run)
+  if (freshVisit) gallery.set("cwd", "Examples/CookieCutters"), gallery.save_changes();
+  const seeding = seedGalleryExamples().catch(() => {});
   await root.create_view({ el: mount });
   refreshFilesList();
   applyLayout();
@@ -2877,7 +2931,14 @@ async function boot() {
   if (scripts.length && !editorShown) {
     editorShown = true;
     // v101: a saved layout is restored as it was; a fresh session opens the editor beside Files
-    if (session.layout) showEditor(active);
+    if (freshVisit) {
+      // v108j: show mixedPlate in 3D Preview without opening the Editor
+      showEditor(active);
+      await seeding;
+      gallery.set("cwd", "Examples/CookieCutters");
+      gallery.save_changes();
+      await openFromGallery("Examples/CookieCutters/mixedPlate");
+    } else if (session.layout) showEditor(active);
     else openEditor(active);
   } else if (scripts.length) showEditor(active);
   if (deviceBase) refreshDevice();

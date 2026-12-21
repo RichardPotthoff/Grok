@@ -1568,6 +1568,13 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * Tests & checks: `test-v108.js` (649 checks), `test-job.js` (11 tests), `test-place.js` (72 checks), `test-app-route.js`, and all remaining host tests pass. Headless Chrome verified smooth Phong shading + crisp 90° edges on `Examples/spokeCam` in `Surface` LOD, cleaned Files toolbar, and `Examples/CookieCutters` tree.
 * ESP32 flash note: `es6/drawing-repl.js` is bundled into the ESP32 firmware, so reflash the board if you want jobs sent directly to the ESP32 to `load("Examples/CookieCutters/...")` from flash (the browser app works immediately without reflashing). SW `cutter-offline-v108i-20261220`.
 
+## v108j: first-run Gallery + 3D, upright Tree / Heart, outward Full normals, spokeCamPlate
+* Fresh / private-mode load: Gallery (Examples/CookieCutters) on the left, 3D Preview (mixedPlate) on the right, Editor closed. Built-in Examples are seeded into the Gallery once per Examples version (key in localStorage "cutter.gallerySeed"); stale Examples entries are pruned.
+* Examples/CookieCutters/Outlines/heart and tree start with a 180 deg turn so they are upright (CCW unchanged).
+* Full LOD tube normals (es6/gcode.js loft) were computed opposite to the emitted triangle winding and pointed inward; now outward, matching Surface (top +z blue-ish, bottom -z yellow-ish).
+* New Examples/spokeCamPlate (cam + hotend primer, gallery: true, Surface 3D renderGalleryPreview).
+* SW cutter-offline-v108j-20261220.
+
 ## v108e: new rail / editor icons, Examples/Icons, Download G-code settings dialog, dialog button colour
 * Side-rail and editor-bar icons are now multi-stroke blocks (seq + placeat) in es6/rail-icons.js; strokesOf() splits the strokes at the pen-up travels of placeat.
 * New app-only Examples/Icons/railIcons (es6/icon-examples.js) with the icon source, shown in the 2D preview. drawing-repl.js unchanged.

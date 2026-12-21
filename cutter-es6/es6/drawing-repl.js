@@ -64,7 +64,8 @@ function heartOutline({ lobe = 10 } = {}) {
     seg(0.55, 55 * deg),
   );
   const x0 = half(6.91).interface()[0], x1 = half(7.91).interface()[0];
-  return half(6.91 - x0 / (x1 - x0)).addreverse();
+  // v108j: turn 180 deg first, so the point is at the bottom (the raw marimo segments draw it point-up)
+  return seq(seg(0, 180 * deg), half(6.91 - x0 / (x1 - x0)).addreverse());
 }
 const outline = heartOutline();
 return {
@@ -127,7 +128,8 @@ function treeOutline({ n = 4, a = 140 } = {}) {
   }
   items.push(seg(1.5, a * deg));
   const branch = seq(...items);
-  return seq(branch, seg(branch.interface()[0], 0)).addreverse();
+  // v108j: turn 180 deg first, so the tip is at the top (the raw marimo segments draw it tip-down)
+  return seq(seg(0, 180 * deg), seq(branch, seg(branch.interface()[0], 0)).addreverse());
 }
 const outline = treeOutline();
 return {
@@ -526,6 +528,34 @@ return {
 };
 `;
 
+export const SPOKE_CAM_PLATE_SCRIPT = `// Spoke-cam plate (ready to print, with hotend primer beside the cam).
+const { seq, placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { mesh } = await load("Examples/spokeCam");
+const { HotendPrimer } = await load("Examples/hotendPrimer");
+
+const primer = new HotendPrimer(7, 1, 4);
+const cam = placeat([95, 100, 0], mesh);
+const plate = seq(cam, placeat([150, 100, 0], primer));
+
+return {
+  name: "spokeCamPlate",
+  gallery: true,
+  mesh,
+  plate,
+  block: plate,
+  print3D: (p) => plate,
+  render3D: (ui, p) => ui.show3D(plate, p),
+  render2D: (ui) => {
+    ui.show(cam, { name: "spokeCam", stroke: "ink" });
+    ui.show(placeat([150, 100, 0], primer), { stroke: "muted", width: 0.8 });
+  },
+  // Gallery thumbnail: the cam alone, as a small 3D "surface" rendering
+  renderGalleryPreview: (ui) => ui.show3D(mesh, { lod: "surface" }),
+  info: (p) => printInfo(plate, p),
+};
+`;
+
 export const EXAMPLES = {
   // v108i: modular CookieCutters (Outlines, CrossSections, ready-to-print plates with gallery: true)
   "Examples/CookieCutters/Outlines/circle": OUTLINE_CIRCLE_SCRIPT,
@@ -545,6 +575,7 @@ export const EXAMPLES = {
   "Examples/CookieCutters/mixedPlate": MIXED_PLATE_SCRIPT,
   "Examples/hotendPrimer": HOTEND_PRIMER_SCRIPT,
   "Examples/spokeCam": SPOKE_CAM_SCRIPT,
+  "Examples/spokeCamPlate": SPOKE_CAM_PLATE_SCRIPT, // v108j
   "Examples/cxfBrickwork": CXF_BRICKWORK_SCRIPT,
 };
 

@@ -81,3 +81,28 @@ export function usesToSvgStrokes(uses) {
   }
   return out;
 }
+
+/**
+ * v108j: key of the built-in Examples sources (FNV-1a over every path + source, sorted by path). Stored in
+ * localStorage after the Examples were run once to seed the Gallery; a changed key (new version with changed
+ * Examples) seeds them again.
+ */
+export function examplesSeedKey(examples) {
+  let h = 0x811c9dc5;
+  const add = (s) => {
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+  };
+  for (const p of Object.keys(examples || {}).sort()) {
+    add(p + "\n");
+    add(String(examples[p]) + "\n\u0000");
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+/** v108j: does the Gallery need (re)seeding from the built-in Examples? */
+export function gallerySeedNeeded(storedKey, key) {
+  return storedKey !== key;
+}
