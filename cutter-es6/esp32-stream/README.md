@@ -1587,6 +1587,15 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * New Examples/spokeCamPlate (cam + hotend primer, gallery: true, Surface 3D renderGalleryPreview).
 * SW cutter-offline-v108j-20261220.
 
+## v108m: ISO 3098/1 Lettering B text and dimensions for 2D previews (app only)
+* New es6/shp-font.js: parseShp() reads AutoCAD .shp fonts (codes 0, 1, 2, 8, 9, 10 octant arcs, 12/13 bulge arcs, 14 vertical-only skip; numbers with a leading 0 are octal). The ISO 3098/1 Lettering B source (99 glyphs) is embedded. Each glyph becomes a blocks.js block that ends at (advance, 0), heading 0, so glyphs chain along the baseline.
+* drawing_anyui_main.js registers it as load("font"): { text, dim, measureText, parseShp }. site.js and drawing-repl.js are unchanged, so nothing is added to the ESP32 flash.
+* text(str, { height = 5, align = left|center|right, valign = baseline|bottom|middle|top, lineSpacing = 1.8, tracking = 0 }) returns a block; height is the cap height in mm; "\n" starts a new line. measureText(str, opts) returns { width, height, xMin, xMax, yMin, yMax }.
+* Symbols: ° ± Ø ø, minus U+2212 / en / em dash → "-", ß drawn in the same style. Accents: the string is normalized to NFD; combining grave, acute, circumflex, tilde, diaeresis, ring (and cedilla below) are centred over the base letter's ink and placed above its top (ï / í use a dotless i, j likewise). The advance is unchanged.
+* dim(p0, p1, label?, { offset = 8, textHeight = 3.5, extGap = 1, extOver = 2, arrowL = 3, arrowW = 1, decimals = 1, unit = "" }): extension lines, dimension line with open arrowheads, label centred above the line (default the distance); vertical labels read from the right.
+* New app-only Examples/isoText (listed in Files under Examples, not in the Gallery): alphabet, digits, punctuation, Ø ± °, accented words, a dimensioned 60 x 30 rectangle and Ø24 circle.
+* Tests: test-v108.js 851 checks. SW cutter-offline-v108m-20261221 (also precaches shp-font.js, icon-examples.js, site.js). App only: no ESP32 reflash needed.
+
 ## v108e: new rail / editor icons, Examples/Icons, Download G-code settings dialog, dialog button colour
 * Side-rail and editor-bar icons are now multi-stroke blocks (seq + placeat) in es6/rail-icons.js; strokesOf() splits the strokes at the pen-up travels of placeat.
 * New app-only Examples/Icons/railIcons (es6/icon-examples.js) with the icon source, shown in the 2D preview. drawing-repl.js unchanged.
