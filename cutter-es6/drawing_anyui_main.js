@@ -28,7 +28,7 @@ import {
 import { LogWidget, GalleryWidget, ScriptWidget, StageWidget, Preview3dWidget } from "./es6/drawing-ui-cls.js";
 import { RAIL, ED_ICON } from "./es6/rail-icons.js";
 import { ICON_EXAMPLES } from "./es6/icon-examples.js"; // v108e: app-only Examples/Icons
-import { FONT_EXAMPLES, text, dim, measureText, parseShp } from "./es6/shp-font.js"; // v108m: app-only ISO 3098 font
+import { FONT_EXAMPLES, text, dim, measureText } from "./es6/shp-font.js"; // v108n: app-only ISO 3098 Type B font (Norm Stroke bulge table)
 import { site } from "./es6/site.js";
 import { galleryOptIn, galleryPreviewKind, pruneGallery, usesToSvgStrokes, examplesSeedKey, gallerySeedNeeded } from "./es6/gallery.js"; // v108g, v108j
 import { drawingToSvg } from "./es6/tool-icons.js"; // v108g: 2D gallery thumbnails
@@ -39,8 +39,8 @@ import { Zip } from "./es6/ZipEngine.js";
 import { copyText, pasteText } from "./es6/clipboard.js";
 // v108e: Examples/Icons lives in the app only (drawing-repl.js is in the ESP32 flash)
 Object.assign(EXAMPLES, ICON_EXAMPLES);
-// v108m: load("font") — ISO 3098/1 text and dimensions for 2D previews (app only, not in the ESP32 flash)
-site.set("font", { text, dim, measureText, parseShp });
+// v108n: load("font") — ISO 3098 Type B text and dimensions for 2D previews (app only, not in the ESP32 flash)
+site.set("font", { text, dim, measureText });
 Object.assign(EXAMPLES, FONT_EXAMPLES);
 import {
   DEVICE_KEY,

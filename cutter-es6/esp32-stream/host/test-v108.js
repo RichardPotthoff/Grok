@@ -855,7 +855,7 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
 }
 
 
-// ---- v108m: ISO 3098/1 .shp font, text(), accents, dim(), Examples/isoText ----
+// ---- v108m / v108n: Norm Stroke (ISO 3098 Type B) bulge font, text(), accents, Greek, dim(), Examples/isoText ----
 {
   const F = await import("../../es6/shp-font.js");
   const G = await import("../../es6/gallery.js");
@@ -875,106 +875,132 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   };
   const box = (b) => { const P = pts(b); return { xMin: Math.min(...P.map((p) => p[0])), xMax: Math.max(...P.map((p) => p[0])), yMin: Math.min(...P.map((p) => p[1])), yMax: Math.max(...P.map((p) => p[1])) }; };
   const finite = (b) => pts(b).every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+  const heading0 = (h) => Math.abs(Math.atan2(Math.sin(h), Math.cos(h))) < 1e-6;
 
-  const font = F.parseShp(F.SHP_ISO3098B);
-  ok(font.above === 20 && font.below === 6, "v108m: parseShp header above 20 / below 6");
-  ok(font.glyphs.size === 99, "v108m: parseShp reads 99 glyphs (lf, ASCII 32-126, degree, plus-minus, diameter)");
+  const font = F.parseFont(F.NORM_STROKE);
+  const marks = [...font.keys()].filter((c) => c.charCodeAt(0) >= 0x300 && c.charCodeAt(0) <= 0x36f);
+  ok(font.size - marks.length === 189 && marks.length === 13, "v108n: bulge table has 189 glyphs + 13 combining marks (" + (font.size - marks.length) + " + " + marks.length + ")");
+  const asciiMissing = [...Array(95).keys()].map((i) => String.fromCharCode(32 + i)).filter((c) => !font.has(c));
+  ok(asciiMissing.length === 0, "v108n: all printable ASCII glyphs present (incl. space, ^ ` |)");
+  const greek = [..."ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψω"];
+  ok(greek.length === 48 && greek.every((c) => font.has(c)), "v108n: all 48 Greek letters present");
+  ok([...'≡≤≥∑∫∡⊳⊲≠≙□∅∞₧℄↷√⋂≈±Øø×÷°ßÆæœÐðþłĦħŋº¢£¥©®«»'].every((c) => font.has(c)), "v108n: math / drafting symbols and Latin specials present");
+  ok(!font.has("é") && !font.has("ñ") && !font.has("Ñ"), "v108n: precomposed accented Latin letters are not stored (built with NFD)");
   let allEnd = true, allFinite = true;
-  for (const code of font.glyphs.keys()) {
-    const g = F.glyph(code);
-    const e = walkEnd(g.block);
-    if (!(Math.abs(e[0] - g.adv) < 1e-6 && Math.abs(e[1]) < 1e-6 && Math.abs(Math.atan2(Math.sin(e[2]), Math.cos(e[2]))) < 1e-6)) { allEnd = false; console.log("  bad end", code, e, g.adv); }
-    if (g.ink && !finite(g.block)) allFinite = false;
+  for (const ch of font.keys()) {
+    const g = F.glyph(ch);
+    const e = walkEnd({ arcs: function* () { for (const it of g.items) yield it; } });
+    if (!(Math.abs(e[0] - g.adv) < 1e-6 && Math.abs(e[1]) < 1e-6 && heading0(e[2]))) { allEnd = false; console.log("  bad end", ch, e, g.adv); }
+    if (!finite({ arcs: function* () { for (const it of g.items) yield it; } })) allFinite = false;
   }
-  ok(allEnd, "v108m: every glyph ends at (advance, 0) with heading 0");
-  ok(allFinite, "v108m: no NaN in any glyph");
-  ok(Math.abs(F.glyph(73).adv - 6) < 1e-9 && Math.abs(F.glyph(65).adv - 18) < 1e-9 && Math.abs(F.glyph(32).adv - 14) < 1e-9, "v108m: advances I 6, A 18, space 14");
-  // octant / bulge arc glyphs: ink boxes within the glyph cell and of sensible size
-  for (const ch of ["O", "8", "B", "C", "D", "G", "P", "Q", "R", "U", "%", "°", "Ø", "0", "2", "3", "5", "6", "9", "S", "&", "~", "@", "$", "a", "b", "d", "e", "g"]) {
-    const code = { "°": 127, "Ø": 129 }[ch] ?? ch.charCodeAt(0);
-    const g = F.glyph(code), b = g.ink;
-    ok(b && b.xMin > -1.5 && b.xMax < g.adv + 0.5 && b.yMin > -6.5 && b.yMax < 26.5 && b.yMax - b.yMin > 1.5, "v108m: glyph " + ch + " ink box sane " + JSON.stringify(b && [b.xMin, b.xMax, b.yMin, b.yMax].map((v) => +v.toFixed(2))));
+  ok(allEnd, "v108n: every glyph ends at (advance, 0) with heading 0");
+  ok(allFinite, "v108n: no NaN in any glyph");
+  ok(Math.abs(F.glyph("I").adv - 6) < 1e-9 && Math.abs(F.glyph("A").adv - 18) < 1e-9 && Math.abs(F.glyph(" ").adv - 12) < 1e-9, "v108n: advances I 6, A 18, space 12");
+  for (const ch of ["O", "8", "B", "C", "D", "G", "P", "Q", "R", "U", "%", "°", "Ø", "0", "2", "3", "5", "6", "9", "S", "&", "~", "@", "$", "a", "b", "d", "e", "g", "ß", "α", "β", "Ω", "∫", "∞"]) {
+    const g = F.glyph(ch), b = g.ink;
+    ok(b && b.xMin > -1.5 && b.xMax < g.adv + 0.5 && b.yMin > -6.5 && b.yMax < 26.5 && b.yMax - b.yMin > 1.5, "v108n: glyph " + ch + " ink box sane " + JSON.stringify(b && [b.xMin, b.xMax, b.yMin, b.yMax].map((v) => +v.toFixed(2))));
   }
-  // O: octant arcs 044 / 004 -> a closed oval x 1..11, y 1..19; its left / right extremes at mid height
+  // arc directions (bulge sign): O top / bottom semicircles, C opens right, B bowls bulge right, S ends
   {
-    const b = F.glyph(79).ink;
-    near(b.xMin, 1, "v108m: O left", 1e-6); near(b.xMax, 11, "v108m: O right", 1e-6); near(b.yMin, 1, "v108m: O bottom", 1e-6); near(b.yMax, 19, "v108m: O top", 1e-6);
-    const c = F.glyph(67).ink; // C opens to the right: leftmost point at mid height, rightmost points at the ends
-    const P = pts(F.glyph(67).block);
-    const left = P.filter((p) => p[0] < c.xMin + 0.01);
-    ok(left.every((p) => p[1] > 5.9 && p[1] < 14.1), "v108m: C opens to the right (leftmost ink at mid height)");
-    const d = pts(F.glyph(66).block).filter((p) => p[0] > F.glyph(66).ink.xMax - 0.01);
-    ok(d.every((p) => Math.abs(p[1] - 6) < 0.6 || Math.abs(p[1] - 14) < 0.6), "v108m: B bowls bulge right (rightmost ink at the bowl middles)");
-    const z = F.glyph(127).ink;
-    ok(z.yMin > 14 && z.yMax <= 19.01 && z.xMax - z.xMin > 3.9, "v108m: degree sign is a small circle at the top");
+    const b = F.glyph("O").ink;
+    near(b.xMin, 3, "v108n: O left", 1e-6); near(b.xMax, 13, "v108n: O right", 1e-6); near(b.yMin, 0, "v108n: O bottom", 1e-6); near(b.yMax, 18, "v108n: O top", 1e-6);
+    const arcItems = (ch) => F.glyph(ch).items.filter((it) => it[0] > 1e-9 && Math.abs(it[1]) > 1e-9);
+    ok(arcItems("O").length === 2 && arcItems("O").every((it) => it[1] < 0), "v108n: O = 2 clockwise semicircles (one seg each)");
+    const c = F.glyph("C").ink;
+    const left = pts(F.glyph("C").block).filter((p) => p[0] < c.xMin + 0.01);
+    ok(left.every((p) => p[1] > 3.5 && p[1] < 14.5), "v108n: C opens to the right (leftmost ink at mid height)");
+    const gb = F.glyph("B");
+    const d = pts(gb.block).filter((p) => p[0] > gb.ink.xMax - 0.01);
+    ok(d.length > 0 && d.every((p) => Math.abs(p[1] - 5) < 0.6 || Math.abs(p[1] - 14) < 0.6), "v108n: B bowls bulge right (rightmost ink at the bowl middles)");
+    // ~ : starts going up (crest on the left half), ends going up (right end higher than the trough)
+    const tp = pts(F.glyph("~").block);
+    const tmax = Math.max(...tp.map((p) => p[1])), tmin = Math.min(...tp.map((p) => p[1]));
+    const crest = tp.find((p) => p[1] > tmax - 1e-6), trough = tp.find((p) => p[1] < tmin + 1e-6);
+    ok(crest[0] < trough[0] && tp[tp.length - 1][1] > tmin + 0.3, "v108n: ~ is an S-wave: crest left, trough right, ends turning up");
+    const z = F.glyph("°").ink;
+    ok(z.yMin > 13.9 && z.yMax <= 18.01 && z.xMax - z.xMin > 3.9, "v108n: degree sign is a small circle at the top");
+    // ß: lower bowl bulges right and ends at the baseline on the right
+    const sb = F.glyph("ß");
+    ok(sb.ink.yMax > 17.9 && sb.ink.yMin > -0.1 && sb.ink.xMax > 12.9, "v108n: ß spans cap height to baseline");
   }
   // text: chaining keeps the baseline; alignment
   {
     const e = walkEnd(F.text("Hello", { height: 5 }));
-    ok(Math.abs(e[1]) < 1e-6 && Math.abs(Math.atan2(Math.sin(e[2]), Math.cos(e[2]))) < 1e-6, "v108m: text ends on the baseline, heading 0");
+    ok(Math.abs(e[1]) < 1e-6 && heading0(e[2]), "v108n: text ends on the baseline, heading 0");
     const L = box(F.text("Hello", { height: 5 })), C = box(F.text("Hello", { height: 5, align: "center" })), R = box(F.text("Hello", { height: 5, align: "right" }));
     const w = F.measureText("Hello", { height: 5 }).width;
-    near(C.xMin, L.xMin - w / 2, "v108m: align center"); near(R.xMax, L.xMax - w, "v108m: align right");
-    near(L.yMax, 4.75, "v108m: height 5 → cap height 5 (top at 4.75 = 19/20)", 1e-6);
+    near(C.xMin, L.xMin - w / 2, "v108n: align center"); near(R.xMax, L.xMax - w, "v108n: align right");
+    near(L.yMax, 5, "v108n: height 5 → cap height 5 (grid 18)", 1e-6);
     const M = box(F.text("Hello", { height: 5, valign: "middle" }));
-    near((M.yMin + M.yMax) / 2, 0, "v108m: valign middle", 1e-6);
+    near((M.yMin + M.yMax) / 2, 0, "v108n: valign middle", 1e-6);
     const T = box(F.text("Hello", { height: 5, valign: "top" }));
-    near(T.yMax, 0, "v108m: valign top", 1e-6);
+    near(T.yMax, 0, "v108n: valign top", 1e-6);
     const B = box(F.text("gy", { height: 5, valign: "bottom" }));
-    near(B.yMin, 0, "v108m: valign bottom", 1e-3);
+    near(B.yMin, 0, "v108n: valign bottom", 1e-3);
     const m1 = box(F.text("AB", { height: 5 })), m2 = box(F.text("AB\nAB", { height: 5 }));
-    near(m1.yMin - m2.yMin, 1.8 * 5, "v108m: multi-line spacing 1.8 × height", 1e-6);
+    near(m1.yMin - m2.yMin, 1.8 * 5, "v108n: multi-line spacing 1.8 × height", 1e-6);
     const tr = F.measureText("AAAA", { height: 5, tracking: 1 }).width - F.measureText("AAAA", { height: 5 }).width;
-    near(tr, 3, "v108m: tracking adds between characters", 1e-6);
+    near(tr, 3, "v108n: tracking adds between characters", 1e-6);
   }
-  // accents
-  for (const [acc, base] of [["Ä", "A"], ["ö", "o"], ["ü", "u"], ["é", "e"], ["ï", "i"], ["ç", "c"], ["Å", "A"], ["ñ", "n"]]) {
-    const ea = walkEnd(F.text(acc, { height: 20 })), eb = walkEnd(F.text(base, { height: 20 }));
-    near(ea[0], eb[0], "v108m: " + acc + " keeps the advance of " + base, 1e-6);
-    ok(Math.abs(ea[1]) < 1e-6 && Math.abs(Math.atan2(Math.sin(ea[2]), Math.cos(ea[2]))) < 1e-6, "v108m: " + acc + " ends on the baseline, heading 0");
-    const ba = box(F.text(acc, { height: 20 })), bb = box(F.text(base, { height: 20 }));
-    if (acc === "ç") ok(ba.yMin < bb.yMin - 1 && Math.abs(ba.yMax - bb.yMax) < 1e-6, "v108m: ç cedilla below the letter");
+  // accents via NFD
+  for (const [acc, base] of [["Ä", "A"], ["ö", "o"], ["ü", "u"], ["é", "e"], ["ï", "i"], ["ç", "c"], ["Å", "A"], ["ñ", "n"], ["Ñ", "N"], ["č", "c"], ["õ", "o"], ["ā", "a"]]) {
+    const ea = walkEnd(F.text(acc, { height: 18 })), eb = walkEnd(F.text(base, { height: 18 }));
+    near(ea[0], eb[0], "v108n: " + acc + " keeps the advance of " + base, 1e-6);
+    ok(Math.abs(ea[1]) < 1e-6 && heading0(ea[2]), "v108n: " + acc + " ends on the baseline, heading 0");
+    const ba = box(F.text(acc, { height: 18 })), bb = box(F.text(base, { height: 18 }));
+    if (acc === "ç") ok(ba.yMin < bb.yMin - 1 && Math.abs(ba.yMax - bb.yMax) < 1e-6, "v108n: ç cedilla below the letter");
     else {
-      ok(ba.yMax > (acc === "ï" ? 13 : bb.yMax) + 2, "v108m: " + acc + " accent above the letter");
-      // accent ink = points above the base top: centred on the base ink centre
-      const top = pts(F.text(acc, { height: 20 })).filter((p) => p[1] > (acc === "ï" ? 13 : bb.yMax) + 1.5);
+      ok(ba.yMax > (acc === "ï" ? 12 : bb.yMax) + 1.5, "v108n: " + acc + " accent above the letter");
+      const top = pts(F.text(acc, { height: 18 })).filter((p) => p[1] > (acc === "ï" ? 12 : bb.yMax) + 1.2);
       const cx = (Math.min(...top.map((p) => p[0])) + Math.max(...top.map((p) => p[0]))) / 2;
-      near(cx, (bb.xMin + bb.xMax) / 2, "v108m: " + acc + " accent centred over " + base, 0.3);
+      near(cx, (bb.xMin + bb.xMax) / 2, "v108n: " + acc + " accent centred over " + base, 0.3);
     }
   }
   {
-    const i = box(F.text("i", { height: 20 })), idot = box(F.text("ï", { height: 20 }));
-    const stemTop = pts(F.text("ï", { height: 20 })).filter((p) => p[1] < 14);
-    ok(Math.max(...stemTop.map((p) => p[1])) < 13.5 && i.yMax > 18, "v108m: ï uses the dotless i stem");
-    near((idot.xMin + idot.xMax) / 2, 1, "v108m: ï umlaut centred on the stem x 1", 0.3);
-    const ss = box(F.text("ß", { height: 20 }));
-    ok(ss.yMax > 15 && ss.yMin > -0.5 && ss.xMax - ss.xMin > 4, "v108m: ß drawn, sits on the baseline");
-    near(walkEnd(F.text("Ø", { height: 20 }))[0], 28, "v108m: Ø → diameter glyph", 1e-6);
-    near(walkEnd(F.text("±", { height: 20 }))[0], 14, "v108m: ± → plus-minus glyph", 1e-6);
+    // ñ tilde: full S-wave (crest left of trough, right end turns up), unlike a ^
+    const P = pts(F.text("ñ", { height: 18 })).filter((p) => p[1] > 14);
+    const tmax = Math.max(...P.map((p) => p[1])), tmin = Math.min(...P.map((p) => p[1]));
+    const crest = P.find((p) => p[1] > tmax - 1e-6), trough = P.find((p) => p[1] < tmin + 1e-6);
+    const right = P.reduce((a, p) => (p[0] > a[0] ? p : a));
+    ok(P.length > 10 && crest[0] < trough[0] && right[1] > tmin + 0.3 && tmax - tmin > 1, "v108n: ñ has a full S-wave tilde with the upward end");
+    const i = box(F.text("i", { height: 18 }));
+    const stemTop = pts(F.text("ï", { height: 18 })).filter((p) => p[1] < 13);
+    ok(Math.max(...stemTop.map((p) => p[1])) < 12.1 && i.yMax > 17.9, "v108n: ï uses the dotless i stem");
+    const idot = box(F.text("ï", { height: 18 }));
+    near((idot.xMin + idot.xMax) / 2, 3, "v108n: ï umlaut centred on the stem x 3", 0.3);
+    ok(Math.abs(box(F.text("ü", { height: 18 })).yMax - box(F.text("u", { height: 18 })).yMax) > 2, "v108n: ü gets two dots from the diaeresis mark");
+    near(walkEnd(F.text("≠", { height: 18 }))[0], 14, "v108n: ≠ is its own glyph", 1e-6);
+    ok(box(F.text("≠", { height: 18 })).yMax > box(F.text("=", { height: 18 })).yMax + 1, "v108n: ≠ has the slash");
+    near(walkEnd(F.text("Ø", { height: 18 }))[0], 20, "v108n: Ø advance 20", 1e-6);
+    near(walkEnd(F.text("±", { height: 18 }))[0], 14, "v108n: ± advance 14", 1e-6);
+    near(walkEnd(F.text("Ωα", { height: 18 }))[0], 35, "v108n: Greek advances Ω 18 + α 17", 1e-6);
   }
   // dim
   {
     const d = F.dim([0, 0], [60, 0]);
     const b = box(d);
-    ok(finite(d) && b.xMin < 0.5 && b.xMax > 59.5 && b.yMax > 9 && b.yMin > -0.5, "v108m: dim horizontal spans 60 mm with extension lines " + JSON.stringify(b));
+    ok(finite(d) && b.xMin < 0.5 && b.xMax > 59.5 && b.yMax > 9 && b.yMin > -0.5, "v108n: dim horizontal spans 60 mm with extension lines " + JSON.stringify(b));
     const v = box(F.dim([0, 0], [0, 40], "40 mm", { offset: -8 }));
-    ok(v.xMax > 9 && v.yMin < 0.5 && v.yMax > 39.5, "v108m: dim vertical with negative offset " + JSON.stringify(v));
+    ok(v.xMax > 9 && v.yMin < 0.5 && v.yMax > 39.5, "v108n: dim vertical with negative offset " + JSON.stringify(v));
   }
   // app-only registration
   ok(!siteHas("font"), "v108m: site.js (ESP32 flash) has no font library");
   ok(EXAMPLES["Examples/isoText"] == null, "v108m: drawing-repl.js EXAMPLES (ESP32 flash) has no Examples/isoText");
   const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
   ok(main.includes('site.set("font"') && main.includes("Object.assign(EXAMPLES, FONT_EXAMPLES)"), "v108m: app registers load(\"font\") and Examples/isoText");
-  site.set("font", { text: F.text, dim: F.dim, measureText: F.measureText, parseShp: F.parseShp });
+  ok(!main.includes("parseShp") && F.parseShp === undefined && F.SHP_ISO3098B === undefined, "v108n: .shp parser and embedded .shp source removed");
+  site.set("font", { text: F.text, dim: F.dim, measureText: F.measureText });
   const r = new DrawingRepl(); r.consumeResult = false;
   r.source = async (k) => F.FONT_EXAMPLES[k];
   await r.run(F.FONT_EXAMPLES["Examples/isoText"], { scriptName: "Examples/isoText" });
   const shown = [];
   await r.result.render2D({ show: (b) => shown.push(b) });
-  ok(shown.length === 11 && shown.every((b) => finite(b)), "v108m: Examples/isoText runs and shows 11 items");
+  ok(shown.length === 14 && shown.every((b) => finite(b)), "v108n: Examples/isoText runs and shows 14 items");
+  const src = F.FONT_EXAMPLES["Examples/isoText"];
+  ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v108m-20261221") && sw.includes("./es6/shp-font.js"), "v108m: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v108n-20261221") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 console.log("v108: all " + n + " checks passed");
