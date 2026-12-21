@@ -14,22 +14,28 @@ const INK = {
   paper: "#f3ead8",
 };
 
-/** Sample one arc straight into lineTo. No point array. */
-function traceArc(ctx, x, y, hd, s, da, tol) {
+/**
+ * v108o: add one arc to the current canvas path with native ctx.arc (exact at any zoom, no tessellation).
+ * The arc starts at (x, y) heading hd, arc length s, turn da (radians, + = left). Centre is R = s / da to the
+ * left of the start (R < 0: right); the canvas angle of the start point is hd -/+ 90 deg. Nearly straight or
+ * huge-radius arcs become a line. Turns over 180 deg are split into equal pieces of at most 180 deg, so a full
+ * circle (or more) never collapses because its start and end canvas angles coincide.
+ */
+function traceArc(ctx, x, y, hd, s, da) {
   const ang = da || 0;
-  if (Math.abs(ang) < 1e-9 || Math.abs(s) < 1e-9) {
+  const R = s / ang;
+  if (Math.abs(ang) < 1e-6 || Math.abs(s) < 1e-9 || Math.abs(R) > 1e5) {
     ctx.lineTo(x + s * Math.cos(hd), y + s * Math.sin(hd));
     return;
   }
-  const R = s / ang;
   const cx = x - R * Math.sin(hd);
   const cy = y + R * Math.cos(hd);
-  const err = Math.min(Math.abs(R), tol);
-  const maxStep = 2 * Math.acos(Math.max(-1, 1 - err / Math.abs(R)));
-  const n = Math.max(1, Math.ceil(Math.abs(ang) / (maxStep || 1)));
+  const a0 = R > 0 ? hd - Math.PI / 2 : hd + Math.PI / 2;
+  const n = Math.max(1, Math.ceil(Math.abs(ang) / Math.PI - 1e-12));
   for (let i = 1; i <= n; i++) {
-    const a = hd + ang * (i / n);
-    ctx.lineTo(cx + R * Math.sin(a), cy - R * Math.cos(a));
+    const f0 = a0 + (ang * (i - 1)) / n;
+    const f1 = a0 + (ang * i) / n;
+    ctx.arc(cx, cy, Math.abs(R), f0, f1, ang < 0);
   }
 }
 
@@ -543,10 +549,7 @@ export function renderGallery({ model, el }) {
           ph.textContent = p.slice(p.lastIndexOf("/") + 1);
           card.appendChild(ph);
         }
-        const cap = document.createElement("div");
-        cap.className = "gallery-caption";
-        cap.textContent = p.slice(p.lastIndexOf("/") + 1);
-        card.appendChild(cap);
+        // v108o: no caption below the card; the name is drawn on the thumbnail (halo-stroked ISO label), card.title / img.alt keep it
         card.addEventListener("click", () => model.send({ event: "pick", path: p }));
         grid.appendChild(card);
       }

@@ -1604,52 +1604,11 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * Examples/isoText: ASCII + digits + punctuation, accented Latin and specials, Greek upper / lower case, math symbols, "θ = 2πr, Δx ≤ ±0.1", dimensioned 60 x 30 rectangle and Ø24 circle. Still app-only, not in the Gallery.
 * Tests: test-v108.js 885 checks. SW cutter-offline-v108n-20261221. App only: no ESP32 reflash needed.
 
-## v108n: Norm Stroke bulge font (ISO 3098 Type B) with Greek and math symbols (app only)
-* es6/shp-font.js now uses the compact bulge table NORM_STROKE instead of the AutoCAD .shp source: glyphs from font/NormStroke.svg of octycs/norm-stroke (CC0 1.0, ISO 3098 Type B), one line per glyph "char advance subpath | subpath", vertices "x,y" separated by ";", "x,y,Abulge" = arc leaving that vertex, bulge = tan(sweep/4). Grid: baseline 0, x-height 12, cap height 18, descenders to -6; height / 18 scales to mm. Each arc is one seg(length, sweep), never split into small lines. Comments in the file explain the format, grid, bulge and NFD accents.
-* 189 glyphs + 13 combining marks, table 9039 bytes (the v108m .shp source was about 11 KB for ASCII only): all printable ASCII (space, ^ ` | ; ^ ` | and ° are drawn in the same style because NormStroke has no glyphs for them), Latin specials ß Æ æ œ Ð ð þ ł Ħ ħ ŋ º ¢ £ ¥ © ® « », all 48 Greek letters, math / drafting symbols ± × ÷ ≡ ≤ ≥ ≠ ≈ ∑ ∫ √ ∞ ∅ ∡ ⊳ ⊲ ≙ □ ⋂ ℄ ↷ ₧. The .shp parser parseShp was removed; load("font") = { text, dim, measureText }.
-* Accents: NFD splits accented letters into base + combining mark (grave, acute, circumflex, tilde, macron, breve, dot above, diaeresis, ring, double acute, caron, cedilla, ogonek); marks are centred over the base letter, i / j lose their dot. The tilde is NormStroke's full S-wave (up at both ends), which fixes ñ Ñ ã õ. ß comes from NormStroke. ≠ stays its own glyph (NFD would split it).
-* Arc directions were checked against the SVG arc flags geometrically (all 241 arcs of the 185 converted glyphs within 0.008 grid units of the SVG arcs) and visually.
-* Examples/isoText: ASCII + digits + punctuation, accented Latin and specials, Greek upper / lower case, math symbols, "θ = 2πr, Δx ≤ ±0.1", dimensioned 60 x 30 rectangle and Ø24 circle. Still app-only, not in the Gallery.
-* Tests: test-v108.js 885 checks. SW cutter-offline-v108n-20261221. App only: no ESP32 reflash needed.
 
-## v108e: new rail / editor icons, Examples/Icons, Download G-code settings dialog, dialog button colour
-* Side-rail and editor-bar icons are now multi-stroke blocks (seq + placeat) in es6/rail-icons.js; strokesOf() splits the strokes at the pen-up travels of placeat.
-* New app-only Examples/Icons/railIcons (es6/icon-examples.js) with the icon source, shown in the 2D preview. drawing-repl.js unchanged.
-* Download G-code asks for the printer settings first (same dialog as Send job); Cancel cancels the download.
-* Dialog buttons: anyui/anyui.css set a white button background without a text colour; in dark mode the text was light on white. drawing_anyui.css now sets color-scheme: light and a dark text colour for buttons and fields.
-* G-code byte-identical to v108d. No firmware JS changed: no reflash needed (only the /app/ bundle on the board stays old until a reflash). SW cutter-offline-v108e-20261220.
-
-## v107g: switchable sync modes (poll / lean / ws-json / ws-bin), one board link in the app
-
-Long UART jobs crashed the board only while the app polled it (instruments: sockets 1 -> 2-3, system heap shrinking). v107g keeps the
-v107f polling as a baseline and adds three alternatives, all in the same firmware, so they can be compared on the same plate.
-
-* Board: GET /progress now returns all progress traits: `{hash, state, mode, lines, acks, bytes, z, free, name}` (free = system free bytes,
-  name = the streaming / loaded job). New **GET /sync** on the HTTP port (80): a WebSocket (Moddable `embedded:network/http/server/route/ws/handshake`
-  + `embedded:network/websocket/client` attached to the detached socket, no extra port). `ws://10.0.0.39/sync` = JSON text frames,
-  `ws://10.0.0.39/sync?bin=1` = binary frames. On connect the board sends every trait, then once a second only the ones that changed. One
-  client at a time: a new connection closes the old one; close / error drops it. The hub, its 64-byte frame buffer and state are created on the
-  first /sync request (sync-ws.js is preloaded but has nothing mutable at module level). Log lines: `sync: client N connected (ws-json)`,
-  `sync: client closed`.
-* Shared schema `es6/sync-schema.js` (board and app): trait ids 1 hash u32, 2 state u8 (idle/running/done/stopped), 3 mode u8 (paced/free),
-  4 lines u32, 5 acks u32, 6 bytes u32, 7 z f32, 8 free u32; binary frame = repeated `[id u8][value LE]`. Text traits (name) go as JSON text.
-* App: `es6/device-client.js makeBoardLink` is one anywidget-like model (`get`, `traits()`, `on("change")`) fed by the chosen mode; the Mirror
-  sync and the Printer panel read it.
-  - **poll** (default, v107f): GET /progress every 2 s while the Mirror sync runs; the Printer panel polls /status (5 s during a job).
-  - **lean**: one GET /progress every 10 s, none while the page is hidden (one at once when it is visible again). During a job the Printer
-    panel shows the link's traits over its last /status instead of fetching /status (idle: /status every 10 s).
-  - **ws-json** / **ws-bin**: one WebSocket while the Mirror sync runs or the Printer panel is open; reconnects after 3 s if it drops. No
-    /status during a job (as lean).
-* Select: **Send job** form, last field "Sync (poll / lean / ws-json / ws-bin)"; remembered in localStorage `cutter.syncMode`. Changing it
-  stops a running Mirror sync (the next job starts it again).
-* HTTP connections: the Moddable server already keeps connections alive (10 s idle timeout) for our replies (all have content-length) and
-  closes them on errors; no missing close found. The 2-3 sockets during polling are those keep-alive / closing connections.
-* Boot: nothing to remove. The boot duck build and the gc / gen tests are off since v94 (`bootTests` default 0); the "compiled in N ms"
-  line is the POST /job compile, not a boot test.
-
-### Test (same plate, dashboard / Printer panel open, Mirror to 3D on)
-For each mode (poll, lean, ws-json, ws-bin): pick it in the Send job form, send the plate, keep the app open until DONE, and note from the
-instruments lines columns 5 (sockets), 12 (system free bytes) and 15 (chunk heap used): start, minimum / maximum, end. Also note whether the
-job finished (line count, fnv). Expected: poll as in v107f; lean fewer sockets; ws modes 1 extra socket that stays open, free bytes flat.
-Tests on the box: `node host/test-device-client.js` (schema + link in all modes), test-app-route, test-loopback, test-printer-sim, test-place.
-Not built or run on the board / host XS here (no Moddable tools on the box): reflash and check the boot log first.
+## v108o: atato / .ataTo(), football cookie cutter, canvas arc() in 2D, ISO labels on Gallery thumbnails (app only)
+* es6/blocks.js: atato(to, r0, r1, rt, extra) is an AtaTo block: inside seq(...) the seq replaces it by ata(current pose, to, ...) from its running pose in the seq's own frame (starts at [0, 0, 0]); walked alone it connects [0, 0, 0] to to. b.ataTo(to, r0, r1, rt, extra) appends ata(b.interface(), to, ...). Both forms give identical arcs, also under reverse / addreverse / mirror. Exported by load("blocks"). No module-level state.
+* Examples/CookieCutters/Outlines/football (lace seam + .ataTo([0, D, 180 deg], 30, 30, 3.5) + .addreverse(); a 3, d 25, D 28, r0 30, r1 30, rt 3.5) and Examples/CookieCutters/footballPlate (hotend primer centred inside, gallery: true).
+* es6/drawing-ui.js: traceArc uses native ctx.arc instead of short line segments; turns over 180 deg are split into pieces of at most 180 deg so full circles never collapse; nearly straight / huge-radius arcs stay lines.
+* Gallery: thumbnails carry the script name (file name without folder) as halo-stroked ISO 3098 text bottom-left (2D SVG thumbnails: paper halo + ink; 3D PNG thumbnails: dark halo + light ink). The caption line below each card is removed (title / alt keep the full path).
+* Removed the duplicate trailing blocks that a second apply of v108n had appended to Progress.md, esp32-stream/README.md and drawing_anyui.css.
+* Tests: test-v108.js 912 checks. SW cutter-offline-v108o-20261221. App only: no ESP32 reflash needed.

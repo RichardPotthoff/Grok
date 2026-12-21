@@ -265,20 +265,3 @@ html.drawing-anyui textarea {
   border: 1px solid rgba(42, 36, 28, 0.25);
   height: 26px;
 }
-
-/* v108e: form controls keep the app's light theme.
-   anyui/anyui.css (loaded after this file) paints every button / input / select / textarea white
-   (background-color: white) but sets no text colour, so the text colour is the browser's. On a device in
-   dark mode (iPad Safari) the browser's default button text is light: the OK / Cancel buttons of the dialogs
-   (plain <button>s on document.body) showed light text on white. Pin dark text on the white controls, and
-   tell the browser the page is light (color-scheme) so its own control defaults match.
-   The app's own button colours (.rail-icons ..., .psim ...) are more specific and still win. */
-html.drawing-anyui {
-  color-scheme: light;
-}
-html.drawing-anyui button,
-html.drawing-anyui input,
-html.drawing-anyui select,
-html.drawing-anyui textarea {
-  color: #2a241c;
-}

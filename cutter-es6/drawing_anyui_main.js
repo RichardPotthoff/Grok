@@ -31,7 +31,7 @@ import { ICON_EXAMPLES } from "./es6/icon-examples.js"; // v108e: app-only Examp
 import { FONT_EXAMPLES, text, dim, measureText } from "./es6/shp-font.js"; // v108n: app-only ISO 3098 Type B font (Norm Stroke bulge table)
 import { site } from "./es6/site.js";
 import { galleryOptIn, galleryPreviewKind, pruneGallery, usesToSvgStrokes, examplesSeedKey, gallerySeedNeeded } from "./es6/gallery.js"; // v108g, v108j
-import { drawingToSvg } from "./es6/tool-icons.js"; // v108g: 2D gallery thumbnails
+import { drawingToSvg, strokeToSvgD } from "./es6/tool-icons.js"; // v108g: 2D gallery thumbnails
 import { PathView } from "./es6/preview3d.js"; // v108g: 3D gallery thumbnails
 import { LOD_MODES, meshForLod, normalizeLod } from "./es6/lod-mesh.js"; // v108h: render3D LOD
 import { asBlock } from "./es6/blocks.js";
@@ -654,8 +654,116 @@ function meshThumb(mesh) {
   }
 }
 
+// v108o: Gallery thumbnails carry their name as ISO 3098 strokes with a halo, bottom-left; no caption below the card.
+const R2D = 180 / Math.PI;
+/** strokes of text(label) as [{startPoint, startAngle (deg), turtlePath [[s, deg]]}], split at pen-up moves */
+function labelStrokes(label, height) {
+  const out = [];
+  let x = 0, y = 0, hd = 0, cur = null;
+  for (const row of text(label, { height }).arcs()) {
+    const s = Number(row[0]) || 0, da = Number(row[1]) || 0, ex = row[2] || {};
+    if (ex.width === 0) cur = null;
+    else {
+      if (!cur) { cur = { startPoint: [x, y], startAngle: hd * R2D, turtlePath: [] }; out.push(cur); }
+      cur.turtlePath.push([s, da * R2D]);
+    }
+    if (Math.abs(da) < 1e-12) { x += s * Math.cos(hd); y += s * Math.sin(hd); }
+    else {
+      const half = da / 2, chord = (s * Math.sin(half)) / half, mid = hd + half;
+      x += chord * Math.cos(mid); y += chord * Math.sin(mid); hd += da;
+    }
+  }
+  return out;
+}
+
+/** cap height, left / baseline origin (from the bottom-left corner) and stroke width of a label in a w x h thumbnail */
+function labelLayout(label, w, h) {
+  const pad = w * 0.035;
+  let height = h * 0.11;
+  let m = measureText(label, { height });
+  const avail = w - 2 * pad;
+  if (m.xMax - m.xMin > avail) { height *= avail / (m.xMax - m.xMin); m = measureText(label, { height }); }
+  return { height, x: pad - m.xMin, y: pad + Math.max(0, -m.yMin), stroke: Math.max(0.8, height * 0.09) };
+}
+
+/** 2D thumbnail (SVG, paths y-up inside a scale(1,-1) group): add the halo + ink label near the bottom-left */
+function svgLabel(svg, label) {
+  const vb = /viewBox="([^"]+)"/.exec(svg);
+  if (!vb || !label) return svg;
+  const [vx, vy, vw, vh] = vb[1].split(/\s+/).map(Number);
+  const L = labelLayout(label, vw, vh);
+  const ox = vx + L.x, oy = -(vy + vh) + L.y; // viewBox y = -world y, so the bottom edge is world y = -(vy + vh)
+  let d = "";
+  for (const st of labelStrokes(label, L.height)) {
+    d += strokeToSvgD({ ...st, startPoint: [st.startPoint[0] + ox, st.startPoint[1] + oy] });
+  }
+  if (!d) return svg;
+  const path = (stroke, w) => '<path d="' + d + '" fill="none" stroke="' + stroke + '" stroke-width="' + w.toFixed(3) + '" stroke-linecap="round" stroke-linejoin="round"/>';
+  const add = path("rgba(243, 234, 216, 0.9)", L.stroke * 3.5) + path("#2a241c", L.stroke);
+  return svg.replace("</g></svg>", add + "</g></svg>");
+}
+
+/** 3D thumbnail (PNG canvas, dark background): draw the halo + light label near the bottom-left */
+function canvasLabel(url, label) {
+  if (!url || !label) return Promise.resolve(url);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = img.naturalWidth; c.height = img.naturalHeight;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        const w = c.width, h = c.height;
+        const L = labelLayout(label, w, h);
+        ctx.save();
+        ctx.translate(L.x, h - L.y);
+        ctx.scale(1, -1);
+        ctx.lineCap = "round"; ctx.lineJoin = "round";
+        const strokes = labelStrokes(label, L.height);
+        for (const [color, lw] of [["rgba(22, 24, 30, 0.85)", L.stroke * 3.5], ["#f3ead8", L.stroke]]) {
+          ctx.strokeStyle = color; ctx.lineWidth = lw;
+          ctx.beginPath();
+          for (const st of strokes) {
+            let x = st.startPoint[0], y = st.startPoint[1], hd = st.startAngle / R2D;
+            ctx.moveTo(x, y);
+            for (const [s, dg] of st.turtlePath) {
+              const da = dg / R2D;
+              if (Math.abs(da) < 1e-9 || Math.abs(s) < 1e-9) ctx.lineTo(x + s * Math.cos(hd), y + s * Math.sin(hd));
+              else {
+                const R = s / da, cx = x - R * Math.sin(hd), cy = y + R * Math.cos(hd);
+                const a0 = R > 0 ? hd - Math.PI / 2 : hd + Math.PI / 2;
+                const n = Math.max(1, Math.ceil(Math.abs(da) / Math.PI - 1e-12));
+                for (let i = 1; i <= n; i++) ctx.arc(cx, cy, Math.abs(R), a0 + (da * (i - 1)) / n, a0 + (da * i) / n, da < 0);
+              }
+              if (Math.abs(da) < 1e-12) { x += s * Math.cos(hd); y += s * Math.sin(hd); }
+              else {
+                const half = da / 2, chord = (s * Math.sin(half)) / half, mid = hd + half;
+                x += chord * Math.cos(mid); y += chord * Math.sin(mid); hd += da;
+              }
+            }
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+        resolve(c.toDataURL("image/png"));
+      } catch {
+        resolve(url);
+      }
+    };
+    img.onerror = () => resolve(url);
+    img.src = url;
+  });
+}
+
+function thumbLabel(path) {
+  const p = String(path || "");
+  return p.slice(p.lastIndexOf("/") + 1);
+}
+
 /** render a registered result's thumbnail offscreen: never touches the visible 2D / 3D views or repl state */
-async function galleryThumb(r) {
+async function galleryThumb(r, path) {
+  const label = thumbLabel(path);
   const kind = galleryPreviewKind(r);
   if (!kind) return null;
   const savedUses = repl.uses;
@@ -692,9 +800,9 @@ async function galleryThumb(r) {
     if (kind === "3d" && !cap.mesh && !cap.uses.length && typeof r.print3D === "function") cap.mesh = meshForLod(asBlock(await r.print3D(p)), p, "surface");
     if (cap.uses.length) {
       const svg = drawingToSvg({ paths: usesToSvgStrokes(cap.uses) }, { size: 180, theme: "light", pad: 6 });
-      return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+      return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgLabel(svg, label));
     }
-    if (cap.mesh) return meshThumb(cap.mesh);
+    if (cap.mesh) return canvasLabel(meshThumb(cap.mesh), label);
     return null;
   } catch (err) {
     repl.note("gallery thumbnail: " + (err && err.message ? err.message : String(err)));
@@ -713,7 +821,7 @@ function syncGallery() {
     for (const [path, e] of repl.modules) {
       if (!path || !pathExists(path) || isTrashPath(path)) continue;
       if (galleryOptIn(e.value)) {
-        const thumb = await galleryThumb(e.value);
+        const thumb = await galleryThumb(e.value, path);
         galleryEntries[path] = { thumb, updatedAt: Date.now(), hash: e.hash };
         changed = true;
       } else if (galleryEntries[path]) {
@@ -757,7 +865,7 @@ async function seedGalleryExamples() {
   }
   for (const [path, e] of seed.modules) {
     if (!path.startsWith("Examples/") || !galleryOptIn(e.value)) continue;
-    galleryEntries[path] = { thumb: await galleryThumb(e.value), updatedAt: Date.now(), hash: e.hash };
+    galleryEntries[path] = { thumb: await galleryThumb(e.value, path), updatedAt: Date.now(), hash: e.hash };
     publishGallery();
     await new Promise((r) => setTimeout(r, 0)); // let the UI paint between thumbnails
   }

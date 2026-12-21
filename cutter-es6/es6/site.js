@@ -21,7 +21,7 @@ import {
   intersect,
 } from "./intersect.js";
 import * as brickwork from "./brickwork.js";
-import { Ah, Arc, Ata, Block, Helix, Mirror, Orbit, Repeat, Reverse, Scale, Seq, Slice, Offset, Paint, asBlock, BulgePolyline, cxfGlyph } from "./blocks.js";
+import { Ah, Arc, Ata, atato, Block, Helix, Mirror, Orbit, Repeat, Reverse, Scale, Seq, Slice, Offset, Paint, asBlock, BulgePolyline, cxfGlyph } from "./blocks.js";
 import { asPose, ataArcs, biarc, line } from "./connector.js";
 import { ata } from "./ata.js";
 import { SpokeMesh } from "./spoke-mesh.js";
@@ -133,7 +133,7 @@ site.set("blocks", {
   orbit: (b, n, d) => new Orbit(b, n, d),
   circle,
   nearest: (b, x, y) => asBlock(b).nearest(Number(x) || 0, Number(y) || 0),
-  line, biarc, ata, ataArcs, asPose, asBlock, Ata,
+  line, biarc, ata, ataArcs, asPose, asBlock, Ata, atato, // v108o
   placeat, grid, hexGrid, ring, place, arrange, stack, centroid, scaleToArea, centerOn, plateCenter,
   deg: Math.PI / 180,
   Block,

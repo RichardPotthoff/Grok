@@ -610,7 +610,7 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   const seed = new DrawingRepl(); seed.hasUi = false; seed.consumeResult = false;
   for (const p of Object.keys(EXAMPLES)) { try { await seed.run(EXAMPLES[p], { scriptName: p }); } catch {} }
   const opted = [...seed.modules].filter(([p, e]) => p.startsWith("Examples/") && G.galleryOptIn(e.value)).map(([p]) => p).sort();
-  const want = ["Examples/CookieCutters/duckPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/spokeCamPlate"].sort();
+  const want = ["Examples/CookieCutters/duckPlate", "Examples/CookieCutters/footballPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/spokeCamPlate"].sort();
   ok(JSON.stringify(opted) === JSON.stringify(want), "v108j: seeding registers the 7 cookie-cutter plates + spokeCamPlate (" + opted.join(", ") + ")");
   const pruned = G.pruneGallery({ "Examples/buildPlate": { thumb: null }, "Examples/spokeCamPlate": { thumb: null } }, (p) => EXAMPLES[p] != null);
   ok(!pruned["Examples/buildPlate"] && pruned["Examples/spokeCamPlate"], "v108j: stale Examples entries are pruned");
@@ -1000,7 +1000,62 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v108n-20261221") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v108o-20261221") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+}
+
+// ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
+{
+  const { atato, AtaTo } = await import("../../es6/blocks.js");
+  const G = await import("../../es6/gallery.js");
+  const deg = Math.PI / 180;
+  const rowsOf = (b) => { const o = []; for (const r of b.arcs()) o.push([r[0], r[1]]); return o; };
+  const same = (a, b) => a.length === b.length && a.every((r, i) => Math.abs(r[0] - b[i][0]) < 1e-9 && Math.abs(r[1] - b[i][1]) < 1e-9);
+  ok(typeof atato === "function" && typeof siteGet("blocks").atato === "function", "v108o: atato exported by blocks.js and load(\"blocks\")");
+  ok(atato([1, 2, 0]) instanceof AtaTo, "v108o: atato returns an AtaTo block");
+  const seam = seq(seg(1.5, -(45 - 25 / 6) * deg), seq(seg(3, (90 + 25 / 6) * deg), seg(3, -(90 - 25 / 6) * deg)).repeat(2), seg(1.5, (45 + 25 / 6) * deg));
+  const A = seam.ataTo([0, 28, 180 * deg], 30, 30, 3.5);
+  const S = seq(seam, atato([0, 28, 180 * deg], 30, 30, 3.5));
+  ok(same(rowsOf(A), rowsOf(S)), "v108o: seam.ataTo(...) and seq(seam, atato(...)) give the same arcs");
+  ok(same(rowsOf(A.addreverse()), rowsOf(S.addreverse())), "v108o: .ataTo().addreverse() and seq(..., atato(...)).addreverse() give the same arcs");
+  ok(same(rowsOf(A.reverse()), rowsOf(S.reverse())), "v108o: reverse() of both forms agrees");
+  for (const [nm, b] of [["ataTo", A.addreverse()], ["atato", S.addreverse()]]) {
+    const e = b.interface();
+    near(e[0], 0, "v108o: " + nm + " football closes x", 1e-9);
+    near(e[1], 0, "v108o: " + nm + " football closes y", 1e-9);
+    near(e[2], 2 * Math.PI, "v108o: " + nm + " football closes heading 360 deg", 1e-9);
+  }
+  near(S.area(), A.area(), "v108o: area agrees", 1e-9);
+  near(S.length(), A.length(), "v108o: length agrees", 1e-9);
+  const solo = atato([10, 5, Math.PI / 2], 5, 5);
+  const e0 = solo.interface();
+  near(e0[0], 10, "v108o: standalone atato goes from [0, 0, 0] to its target x", 1e-9);
+  near(e0[1], 5, "v108o: standalone atato target y", 1e-9);
+  const inner = seq(seg(5), seq(seg(5), atato([0, 0, 0], 4, 4)));
+  const ei = inner.interface();
+  near(ei[0], 5, "v108o: nested seq atato returns to the inner seq start (x 5 after the outer seg(5))", 1e-6);
+  near(ei[1], 0, "v108o: nested seq atato inner start y", 1e-6);
+  const m1 = S.mirror(), m2 = A.mirror();
+  ok(same(rowsOf(m1), rowsOf(m2)), "v108o: mirror of both forms agrees");
+  // examples
+  const ro = new DrawingRepl(); ro.consumeResult = false;
+  await ro.run(EXAMPLES["Examples/CookieCutters/Outlines/football"], { scriptName: "Examples/CookieCutters/Outlines/football" });
+  const fo = ro.result.outline.interface();
+  ok(Math.abs(fo[0]) < 1e-9 && Math.abs(fo[1]) < 1e-9 && Math.abs(fo[2] - 2 * Math.PI) < 1e-9, "v108o: Examples footballOutline closes exactly at (0, 0, 360 deg) " + JSON.stringify(fo));
+  ok(ro.result.outline.area() > 1000, "v108o: footballOutline area " + ro.result.outline.area().toFixed(1));
+  const rp = new DrawingRepl(); rp.consumeResult = false;
+  await rp.run(EXAMPLES["Examples/CookieCutters/footballPlate"], { scriptName: "Examples/CookieCutters/footballPlate" });
+  ok(G.galleryOptIn(rp.result) && rp.result.name === "footballPlate", "v108o: footballPlate runs and opts in to the Gallery");
+  const gl = [...gcodeLines(rp.result.plate, printerDefaults(rp.result.printer || {}))].join("\n").split("\n");
+  ok(gl.length > 100, "v108o: footballPlate prints (" + gl.length + " G-code lines)");
+  ok(!EXAMPLES["Examples/CookieCutters/Outlines/football"].includes("prototype"), "v108o: football outline example does not define Block.prototype");
+  // renderer + gallery
+  const uiSrc = readFileSync(new URL("../../es6/drawing-ui.js", import.meta.url), "utf8");
+  const ta = uiSrc.slice(uiSrc.indexOf("function traceArc("), uiSrc.indexOf("function stepTo("));
+  ok(ta.includes("ctx.arc(") && ta.includes("Math.PI") && !ta.includes("tol"), "v108o: traceArc uses native ctx.arc and splits turns over 180 deg");
+  ok(!uiSrc.includes('cap.className = "gallery-caption"'), "v108o: Gallery cards have no caption element");
+  const mainSrc = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
+  ok(mainSrc.includes("function svgLabel(") && mainSrc.includes("function canvasLabel(") && mainSrc.includes("svgLabel(svg, label)") && mainSrc.includes("canvasLabel(meshThumb(cap.mesh), label)"), "v108o: 2D and 3D Gallery thumbnails get the halo label");
+  ok((readFileSync(new URL("../../Progress.md", import.meta.url), "utf8").match(/^## v108n:/gm) || []).length === 1 && (readFileSync(new URL("../../drawing_anyui.css", import.meta.url), "utf8").match(/v108e: form controls/g) || []).length === 1, "v108o: duplicate trailing blocks removed");
 }
 
 console.log("v108: all " + n + " checks passed");

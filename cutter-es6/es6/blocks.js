@@ -840,8 +840,44 @@ export class Seq extends Block {
    */
   _kids(ctx) {
     const c = ctx;
-    const items = this._hasPlaceat() ? this._planKids(c) : this.items;
+    // v108o: a seq with atato children resolves them from the running pose first (forward order), then reverses
+    const items = this._hasAtaTo() ? this._ataKids(this._hasPlaceat()) : this._hasPlaceat() ? this._planKids(c) : this.items;
     return c.reverse ? items.slice().reverse() : items;
+  }
+
+  /** v108o: any atato(...) child? */
+  _hasAtaTo() {
+    for (let i = 0; i < this.items.length; i++) if (this.items[i] instanceof AtaTo) return true;
+    return false;
+  }
+
+  /**
+   * v108o: forward children with every atato(to, ...) replaced by ata(p, to, ...) from the running pose p of this
+   * seq's frame (starts at [0, 0, 0]). withPlaceat: placeat children become predicted travel + block, as in
+   * _planKids; otherwise (reverse walk of a placeat seq) a placeat becomes its block without the travel, and p jumps to its destination.
+   */
+  _ataKids(withPlaceat) {
+    const ctx = walkCtx({});
+    const out = [];
+    const p = [0, 0, 0, 0];
+    for (const b of this.items) {
+      let kid = b;
+      if (b instanceof PlaceAt) {
+        const dest = b.destPlain();
+        if (dest[3] == null) dest[3] = p[3];
+        kid = b.of; // reverse walk of a placeat seq: the block without its travel
+        if (withPlaceat) {
+          const tr = travelBlock(p, dest);
+          if (tr) out.push(tr);
+        }
+        p[0] = dest[0]; p[1] = dest[1]; p[2] = dest[2]; p[3] = dest[3];
+      } else if (b instanceof AtaTo) {
+        kid = b.resolve(p);
+      }
+      out.push(kid);
+      composeInto(p, p, (b instanceof PlaceAt && !withPlaceat ? b.of : kid).interface(ctx));
+    }
+    return out;
   }
 
   /** v107: any placeat(pose, block) child? (cached; scripts may push items after construction) */
@@ -928,7 +964,7 @@ export class Seq extends Block {
       yield* this._walkPlaced(c, out);
       return;
     }
-    for (const child of this._kids(c)) yield* child.arcs(c, out);
+    for (const child of this._kids(c)) yield* child.arcs(c, out); // v108o: resolves atato children
   }
 
   /**
@@ -946,6 +982,11 @@ export class Seq extends Block {
   *_walkPlaced(c, out) {
     const items = this.items, n = items.length;
     if (c.reverse) {
+      if (this._hasAtaTo()) { // v108o: resolved atato connectors, played last to first (placeat travels skipped, as below)
+        const kids = this._ataKids(false);
+        for (let i = kids.length - 1; i >= 0; i--) yield* kids[i].arcs(c, out);
+        return;
+      }
       for (let i = n - 1; i >= 0; i--) yield* (items[i] instanceof PlaceAt ? items[i].of : items[i]).arcs(c, out);
       return;
     }
@@ -971,6 +1012,7 @@ export class Seq extends Block {
         if (i === last) { live = false; tr[3] = from[3]; }
       }
       c.z0 = tr[3];
+      if (b instanceof AtaTo) kid = b.resolve(tr); // v108o: connect from the head's actual pose
       if (live) for (const r of kid.arcs(c, out)) { trackRow(tr, r); yield r; }
       else yield* kid.arcs(c, out);
     }
@@ -1040,6 +1082,42 @@ export class Ata extends Seq {
   init(from, to, r0, r1, rt, extra) {
     return ataInto(this, from, to, r0, r1, rt, extra);
   }
+}
+
+/**
+ * v108o: atato(to, r0, r1, rt, extra) — the ata connector from the CURRENT pose of the enclosing seq (its own
+ * frame, which starts at [0, 0, 0]) to the pose `to` in that same frame: the seq replaces it by
+ * ata(running pose, to, r0, r1, rt, extra) while it plans or walks (Seq._ataKids). Walked on its own it
+ * connects [0, 0, 0] to `to`. Saves an interface() call to find where the path is now.
+ */
+export class AtaTo extends Block {
+  constructor(to, r0, r1, rt, extra) {
+    super("atato");
+    this.to = to == null ? [0, 0, 0] : to;
+    this.r0 = r0; this.r1 = r1; this.rt = rt; this.extra = extra;
+  }
+
+  /** the connector from pose `from` (frame of the enclosing seq) to this.to */
+  resolve(from) {
+    return new Ata().init(from, this.to, this.r0, this.r1, this.rt, this.extra);
+  }
+
+  _solo() {
+    return this._s || (this._s = this.resolve([0, 0, 0, 0]));
+  }
+
+  computeInterface(ctx, out) { return this._solo().ifaceInto(ctx, out); }
+  computeLength(ctx) { return this._solo().length(ctx); }
+  computeArea(ctx) { return this._solo().area(ctx); }
+  computeArcCount(ctx) { return this._solo().arcCount(ctx); }
+  computeBound(ctx) { return this._solo().bound(ctx); }
+  extremes(ctx = {}) { return this._solo().extremes(ctx); }
+  _nearest(x, y, ctx, s0) { return this._solo()._nearest(x, y, ctx, s0); }
+  *arcs(ctx = {}, row) { yield* this._solo().arcs(ctx, row); }
+}
+
+export function atato(to, r0, r1, rt, extra) {
+  return new AtaTo(to, r0, r1, rt, extra);
 }
 
 /**
@@ -2041,6 +2119,10 @@ Block.prototype.mirror = function (axisDeg = 0) { return new Mirror(this, axisDe
 Block.prototype.repeat = function (n) { return new Repeat(this, n); };
 /** v108b, renamed in v108d: seq(b, reverse(b)): appends b reversed (mirrored across the plane perpendicular to its end heading, winding kept), so a half outline closes into a symmetric one. */
 Block.prototype.addreverse = function () { return new Seq([this, new Reverse(this)]); };
+/** v108o: append the ata connector from this block's end pose to `to` (both in this block's start frame). */
+Block.prototype.ataTo = function (to, r0, r1, rt, extra) {
+  return new Seq([this, new Ata().init(this.interface(), to, r0, r1, rt, extra)]);
+};
 Block.prototype.pipe = function (f, ...args) { return f(this, ...args); };
 
 // ---- v108a: ata geometry, moved from connector.js; writes its 3 arcs straight into an Ata's pre-allocated Arcs ----

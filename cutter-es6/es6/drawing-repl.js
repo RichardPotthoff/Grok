@@ -157,6 +157,27 @@ return {
 };
 `;
 
+export const OUTLINE_FOOTBALL_SCRIPT = `// Football cookie-cutter outline (from an old Pascal version): lace seam + ata connector around the tip, mirrored with .addreverse().
+const { seq, seg, deg } = await load("blocks");
+function footballOutline({ a = 3, d = 25, D = 28, r0 = 30, r1 = 30, rt = 3.5 } = {}) {
+  return seq(
+    seg(a / 2, -(45 - d / 6) * deg),
+    seq(seg(a, -(-90 - d / 6) * deg), seg(a, -(90 - d / 6) * deg)).repeat(2),
+    seg(a / 2, -(-45 - d / 6) * deg),
+  )
+    .ataTo([0, D, 180 * deg], r0, r1, rt) // from the seam's end to [0, D, 180 deg] in this outline's frame
+    .addreverse();
+}
+const outline = footballOutline();
+return {
+  name: "footballOutline",
+  footballOutline,
+  outline,
+  block: outline,
+  render2D: (ui) => ui.show(outline, { name: "football", stroke: "ink" }),
+};
+`;
+
 export const CROSS_STANDARD_SCRIPT = `// Standard cookie-cutter cross-section: brickwork spine (outer + void + centre beam) + tapered blade.
 // Reuse: const { standardCross, makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard")
 const { seq, seg, turn, ata, reverse, mirror, repeat, placeat, deg } = await load("blocks");
@@ -225,6 +246,34 @@ return {
   render2D: (ui) => {
     ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
     ui.show(placeat([100, 100, 0], cutter.preview), { name: "duck", stroke: "ink", width: 2.5 });
+  },
+  info: (p) => printInfo(plate, p),
+};
+`;
+
+export const PLATE_FOOTBALL_SCRIPT = `// Football cookie-cutter plate (ready to print, with hotend primer centred inside).
+const { seq, placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { footballOutline } = await load("Examples/CookieCutters/Outlines/football");
+const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
+const { HotendPrimer } = await load("Examples/hotendPrimer");
+
+const primer = new HotendPrimer(7, 1, 4);
+const cutter = makeCutter(footballOutline(), { area: 2500 });
+const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], cutter));
+
+return {
+  name: "footballPlate",
+  gallery: true,
+  cutter,
+  plate,
+  block: plate,
+  printer: PRINTER,
+  print3D: (p) => plate,
+  render3D: (ui, p) => ui.show3D(plate, p),
+  render2D: (ui) => {
+    ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
+    ui.show(placeat([100, 100, 0], cutter.preview), { name: "football", stroke: "ink", width: 2.5 });
   },
   info: (p) => printInfo(plate, p),
 };
@@ -565,8 +614,10 @@ export const EXAMPLES = {
   "Examples/CookieCutters/Outlines/duck": OUTLINE_DUCK_SCRIPT,
   "Examples/CookieCutters/Outlines/tree": OUTLINE_TREE_SCRIPT,
   "Examples/CookieCutters/Outlines/roundedRect": OUTLINE_ROUNDED_RECT_SCRIPT,
+  "Examples/CookieCutters/Outlines/football": OUTLINE_FOOTBALL_SCRIPT, // v108o
   "Examples/CookieCutters/CrossSections/standard": CROSS_STANDARD_SCRIPT,
   "Examples/CookieCutters/duckPlate": DUCK_PLATE_SCRIPT,
+  "Examples/CookieCutters/footballPlate": PLATE_FOOTBALL_SCRIPT, // v108o
   "Examples/CookieCutters/starPlate": STAR_PLATE_SCRIPT,
   "Examples/CookieCutters/heartPlate": HEART_PLATE_SCRIPT,
   "Examples/CookieCutters/treePlate": TREE_PLATE_SCRIPT,
@@ -609,6 +660,7 @@ export const API_HELP = [
   "  line(from, to, extra?)     turn-line-turn",
   "  biarc(from, to, p=1, extra?)  G1 biarc",
   "  ata(from, to, r0=0, r1=0, rt?, extra?)  arc-tangent-arc; ataArcs(from, to, r0, r1, rt, buf)",
+  "  atato(to, r0, r1, rt?, extra?)  ata from the current pose of the enclosing seq to [x, y, theta] in that seq's frame; b.ataTo(to, ...) appends it",
   "    r0/r1 undefined or ±Infinity: that side is a true straight line, rt is the fillet",
   "    from/to = [x, y, θ] or interface(); extra = {stroke, width, fill, dash}; analytic: load('geom')",
   "  placeat([x, y, θ, z?], block)  pen-up travel from where the head is NOW (tracked while the seq is walked, so",
