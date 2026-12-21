@@ -177,7 +177,7 @@ function persist() {
   saveSession({
     scripts: stored,
     active: storedActive,
-    lod: preview3d.get("lod") || "full", // v108h
+    lod: preview3d.get("lod") || "surface", // v108h (v108k: default surface)
     shader: preview3d.get("shader") || "phong",
     showPlate: preview3d.get("showPlate") !== false,
     clipOn: preview3d.get("clipOn") === true, // v102
@@ -229,7 +229,8 @@ const btn3dClear = new Button({ description: "Clear" });
 // v108f: the editor's printable buttons, also in the 3D Preview toolbar (separate widgets, same actions)
 const preview3dLabel = new Html({ value: `<span class="panel-label">3D</span>` });
 const LOD_LABELS = ["Full", "Lines", "Surface"]; // v108h
-const initialLod = normalizeLod(session.lod);
+// v108k: Surface is the default 3D LOD (no layer moire, lighter on phones); a saved choice is kept
+const initialLod = LOD_MODES.includes(session.lod) ? session.lod : "surface";
 const lodSelect = new Dropdown({
   options: LOD_LABELS,
   index: LOD_MODES.indexOf(initialLod),
@@ -2125,7 +2126,7 @@ btn3dClear.onClick(() => {
 
 lodSelect.on("change:index", () => {
   const idx = lodSelect.get("index") ?? 0;
-  const mode = LOD_MODES[idx] || "full";
+  const mode = LOD_MODES[idx] || "surface"; // v108k
   if (preview3d.get("lod") === mode) return;
   preview3d.setLod(mode);
   persist();

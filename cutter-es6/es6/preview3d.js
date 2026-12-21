@@ -117,7 +117,9 @@ void main() {
   diff += max(N.z, 0.0) * vec3(0.38, 0.46, 0.52);
   diff += max(-N.z, 0.0) * vec3(0.48, 0.44, 0.28);
 
-  vec3 L = normalize(vec3(0.3, 0.4, 0.8) + 0.5 * V);
+  // v108k: specular light mirrored across the build plate (z = -0.8), so vertical walls catch
+  // highlights when viewed from above, as they did from below. Diffuse / normal colours unchanged.
+  vec3 L = normalize(vec3(0.3, 0.4, -0.8) + 0.5 * V);
   vec3 R = reflect(-L, N);
   float spec = pow(max(dot(R, V), 0.0), 24.0);
 

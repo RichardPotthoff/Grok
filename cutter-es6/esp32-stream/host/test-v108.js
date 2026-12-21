@@ -701,4 +701,67 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   }
 }
 
+// ---- v108k: default Surface LOD, specular mirrored in z, spokeCamPlate primer 20 mm beside the cam ----
+{
+  const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
+  const cls = readFileSync(new URL("../../es6/drawing-ui-cls.js", import.meta.url), "utf8");
+  const replSrc = readFileSync(new URL("../../es6/drawing-repl.js", import.meta.url), "utf8");
+  const p3 = readFileSync(new URL("../../es6/preview3d.js", import.meta.url), "utf8");
+  const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
+  ok(main.includes('const initialLod = LOD_MODES.includes(session.lod) ? session.lod : "surface";'), "v108k: 3D Preview starts in Surface LOD unless a LOD was saved");
+  ok(/lod: "surface", \/\/ v108h/.test(cls), "v108k: Preview3dWidget default lod is surface");
+  ok(replSrc.includes("lod: data.lod,") && replSrc.includes("lod: session.lod,"), "v108k: the chosen LOD is saved and restored with the session");
+  ok(main.includes('options: LOD_LABELS') && main.includes('const LOD_LABELS = ["Full", "Lines", "Surface"];'), "v108k: Full / Lines / Surface stay selectable");
+  ok(sw.includes("cutter-offline-v108k-20261220"), "v108k: SW cache name");
+
+  // specular: evaluate the Phong fragment shader's light / reflection on vertical walls
+  const m = p3.match(/vec3 L = normalize\(vec3\(([-\d.]+), ([-\d.]+), ([-\d.]+)\) \+ 0\.5 \* V\);/);
+  ok(m && +m[3] < 0, "v108k: Phong specular light base has z < 0 (mirrored across the build plate)");
+  ok(/reflect\(-L, N\)/.test(p3) && /max\(N\.z, 0\.0\) \* vec3\(0\.38, 0\.46, 0\.52\)/.test(p3), "v108k: reflection formula and +z diffuse colour unchanged");
+  const L0 = m ? [+m[1], +m[2], +m[3]] : [0.3, 0.4, 0.8];
+  const norm = (v) => { const l = Math.hypot(...v); return v.map((x) => x / l); };
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const specWall = (base, elDeg) => {
+    const az = -80 * Math.PI / 180, el = elDeg * Math.PI / 180;
+    const V = [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)];
+    const L = norm([base[0] + 0.5 * V[0], base[1] + 0.5 * V[1], base[2] + 0.5 * V[2]]);
+    let best = 0;
+    for (let d = 0; d < 360; d++) {
+      const t = d * Math.PI / 180, N = [Math.cos(t), Math.sin(t), 0];
+      const I = L.map((x) => -x), k = dot(N, I);
+      const R = I.map((x, i) => x - 2 * k * N[i]);
+      best = Math.max(best, Math.pow(Math.max(dot(R, V), 0), 24));
+    }
+    return best;
+  };
+  const old = [0.3, 0.4, 0.8];
+  for (const el of [15, 28, 45]) {
+    const above = specWall(L0, el), belowOld = specWall(old, -el), aboveOld = specWall(old, el);
+    near(above, belowOld, "v108k: vertical-wall specular from above at " + el + " deg equals the old view from below", 1e-9);
+    ok(above > aboveOld, "v108k: vertical-wall specular from above at " + el + " deg is stronger than before (" + above.toFixed(3) + " vs " + aboveOld.toFixed(3) + ")");
+  }
+
+  // spokeCamPlate: cam at (95, 100), primer 20 mm to the side at (115, 100), no overlap
+  ok(EXAMPLES["Examples/spokeCamPlate"].includes("placeat([115, 100, 0], primer)") && !EXAMPLES["Examples/spokeCamPlate"].includes("[150, 100, 0]"), "v108k: spokeCamPlate places the primer at (115, 100)");
+  const r = new DrawingRepl(); r.consumeResult = false;
+  await r.run(EXAMPLES["Examples/spokeCamPlate"], { scriptName: "Examples/spokeCamPlate" });
+  const pts = [];
+  let x = 0, y = 0, e = null;
+  for (const l of gcodeLines(r.result.print3D({}), r.result.printer || {})) {
+    if (!/^G[01]\b/.test(l)) continue;
+    const g = (k) => { const mm = l.match(new RegExp(k + "(-?[\\d.]+)")); return mm ? +mm[1] : null; };
+    const nx = g("X"), ny = g("Y"), ne = g("E");
+    if (ne != null && (e == null || ne > e)) pts.push([nx ?? x, ny ?? y]);
+    if (nx != null) x = nx; if (ny != null) y = ny; if (ne != null) e = ne;
+  }
+  const cam = pts.filter((p) => p[0] < 107), primer = pts.filter((p) => p[0] >= 107);
+  const bb = (a) => [Math.min(...a.map((p) => p[0])), Math.max(...a.map((p) => p[0])), Math.min(...a.map((p) => p[1])), Math.max(...a.map((p) => p[1]))];
+  const cb = bb(cam), pb = bb(primer);
+  near(pb[0] + 7, 115, "v108k: primer outer left edge is 7 mm left of its centre (115)", 0.6);
+  ok(pb[0] > cb[1], "v108k: primer box starts right of the cam box (" + pb[0].toFixed(2) + " > " + cb[1].toFixed(2) + ")");
+  let gap = Infinity;
+  for (const a of cam) for (const b of primer) gap = Math.min(gap, Math.hypot(a[0] - b[0], a[1] - b[1]));
+  ok(gap > 3 && gap < 6, "v108k: cam / primer bead-centre clearance " + gap.toFixed(2) + " mm");
+}
+
 console.log("v108: all " + n + " checks passed");

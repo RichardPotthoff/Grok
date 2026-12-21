@@ -1568,6 +1568,12 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * Tests & checks: `test-v108.js` (649 checks), `test-job.js` (11 tests), `test-place.js` (72 checks), `test-app-route.js`, and all remaining host tests pass. Headless Chrome verified smooth Phong shading + crisp 90° edges on `Examples/spokeCam` in `Surface` LOD, cleaned Files toolbar, and `Examples/CookieCutters` tree.
 * ESP32 flash note: `es6/drawing-repl.js` is bundled into the ESP32 firmware, so reflash the board if you want jobs sent directly to the ESP32 to `load("Examples/CookieCutters/...")` from flash (the browser app works immediately without reflashing). SW `cutter-offline-v108i-20261220`.
 
+## v108k: Surface as default 3D LOD, specular from above, spokeCamPlate primer closer
+* 3D Preview starts in Surface LOD; Full / Lines remain selectable and the chosen LOD is now saved with the session.
+* Phong specular light mirrored in z: vec3(0.3, 0.4, -0.8) + 0.5 * V, so vertical walls show highlights when viewed from above. Normal colours unchanged.
+* Examples/spokeCamPlate: primer at (115, 100), 20 mm beside the cam at (95, 100), about 4 mm between bead centres.
+* SW cutter-offline-v108k-20261220.
+
 ## v108j: first-run Gallery + 3D, upright Tree / Heart, outward Full normals, spokeCamPlate
 * Fresh / private-mode load: Gallery (Examples/CookieCutters) on the left, 3D Preview (mixedPlate) on the right, Editor closed. Built-in Examples are seeded into the Gallery once per Examples version (key in localStorage "cutter.gallerySeed"); stale Examples entries are pruned.
 * Examples/CookieCutters/Outlines/heart and tree start with a 180 deg turn so they are upright (CCW unchanged).

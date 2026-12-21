@@ -536,7 +536,7 @@ const { HotendPrimer } = await load("Examples/hotendPrimer");
 
 const primer = new HotendPrimer(7, 1, 4);
 const cam = placeat([95, 100, 0], mesh);
-const plate = seq(cam, placeat([150, 100, 0], primer));
+const plate = seq(cam, placeat([115, 100, 0], primer)); // v108k: primer 20 mm beside the cam
 
 return {
   name: "spokeCamPlate",
@@ -548,7 +548,7 @@ return {
   render3D: (ui, p) => ui.show3D(plate, p),
   render2D: (ui) => {
     ui.show(cam, { name: "spokeCam", stroke: "ink" });
-    ui.show(placeat([150, 100, 0], primer), { stroke: "muted", width: 0.8 });
+    ui.show(placeat([115, 100, 0], primer), { stroke: "muted", width: 0.8 });
   },
   // Gallery thumbnail: the cam alone, as a small 3D "surface" rendering
   renderGalleryPreview: (ui) => ui.show3D(mesh, { lod: "surface" }),
@@ -1104,6 +1104,7 @@ export function loadSession() {
         active,
         shader: data.shader === "flat" ? "flat" : "phong",
         showPlate: data.showPlate !== false,
+        lod: data.lod, // v108k: saved 3D LOD (undefined -> default "surface")
         ...clipSettings(data), // v102: clipOn, clipTop, clipBot, clipDz (migrates v100/v101 clipMode)
         layout: data.layout, // v101: {leftViews, rightViews, leftOpen, rightOpen}
         exampleMigration: { moved: migration.moved, dropped: migration.dropped },
@@ -1136,6 +1137,7 @@ export function saveSession(session) {
         clipTop: session.clipTop,
         clipBot: session.clipBot,
         clipDz: +session.clipDz > 0 ? +session.clipDz : 0.2,
+        lod: session.lod, // v108k: 3D LOD choice
         layout: session.layout, // v101
         saved: Date.now(),
       }),

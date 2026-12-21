@@ -39,7 +39,7 @@ export class Preview3dWidget extends AnyuiWidget {
   constructor(initialState = {}) {
     const defaultState = {
       mesh: null,
-      lod: "full", // v108h: "full" | "lines" | "surface"
+      lod: "surface", // v108h: "full" | "lines" | "surface" (v108k: default "surface")
       shader: "phong", // "phong" | "flat"
       showPlate: true,
       clipOn: false, // v102 (v100/v101 had clipMode)
