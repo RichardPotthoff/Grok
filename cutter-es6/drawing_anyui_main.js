@@ -188,7 +188,6 @@ function persist() {
   });
 }
 
-const title = new Html({ value: `<h1 class="toolbar-title">Arc</h1>` });
 const btnFit = new Button({ description: "Fit" });
 const btnHelp = new Button({ description: "Help" });
 const btnRun = new Button({ description: "Run", button_style: "primary" });
@@ -252,19 +251,6 @@ const R = { files: mkRailBtn("Files", RAIL.files), editor: mkRailBtn("Editor", R
 
 const scriptNameLabel = new Html({ value: `<span class="panel-label">script</span>` });
 
-const toolbar = new HBox({
-  wrap: true,
-  gap: "6px",
-  children: [title],
-  layout: {
-    display: "flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    width: "100%",
-    flex: "0 0 auto",
-    padding: "4px 8px",
-  },
-});
 
 const stage = new StageWidget({
   id: "drawing-stage",
@@ -559,7 +545,7 @@ const stageRow = new HBox({
 
 const root = new VBox({
   gap: "0px",
-  children: [toolbar, stageRow],
+  children: [stageRow],
   layout: {
     display: "flex",
     flexDirection: "column",

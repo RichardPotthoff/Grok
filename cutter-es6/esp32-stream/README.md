@@ -1568,6 +1568,12 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * Tests & checks: `test-v108.js` (649 checks), `test-job.js` (11 tests), `test-place.js` (72 checks), `test-app-route.js`, and all remaining host tests pass. Headless Chrome verified smooth Phong shading + crisp 90° edges on `Examples/spokeCam` in `Surface` LOD, cleaned Files toolbar, and `Examples/CookieCutters` tree.
 * ESP32 flash note: `es6/drawing-repl.js` is bundled into the ESP32 firmware, so reflash the board if you want jobs sent directly to the ESP32 to `load("Examples/CookieCutters/...")` from flash (the browser app works immediately without reflashing). SW `cutter-offline-v108i-20261220`.
 
+## v108l: heart / tree rotated outside the loop, stray "Arc" toolbar removed
+* Heart / Tree mirrored in Full mode and simulation: the v108j fix put seq(seg(0, 180 * deg), ...) inside heartOutline() / treeOutline(), so every lap started 180 deg flipped (heading 540 deg per lap). The turn is removed; both outlines close at (0, 0) with heading 360 deg. They are rotated upright outside the loop with placeat([100, 100, Math.PI], cutter) in heartPlate / treePlate (plate and render2D), and Outlines/heart / Outlines/tree render2D shows placeat([0, 0, Math.PI], outline). mixedPlate is duck + star only, unchanged.
+* heartPlate G-code box Y 61.60..126.12 (64.52 mm tall, was 112.68); treePlate Y 69.02..144.73 (75.71 mm tall, was 147.12).
+* drawing_anyui_main.js: removed the "Arc" title and the empty top toolbar HBox; the root is just the stage row. The unused .toolbar-title CSS stays (harmless).
+* Tests: test-v108.js 757 checks (v108j upright checks now look at the rotated render2D output; v108k SW check accepts later versions). SW cutter-offline-v108l-20261220. drawing-repl.js changed: reflash only if board jobs must load the new Examples from flash.
+
 ## v108k: Surface as default 3D LOD, specular from above, spokeCamPlate primer closer
 * 3D Preview starts in Surface LOD; Full / Lines remain selectable and the chosen LOD is now saved with the session.
 * Phong specular light mirrored in z: vec3(0.3, 0.4, -0.8) + 0.5 * V, so vertical walls show highlights when viewed from above. Normal colours unchanged.

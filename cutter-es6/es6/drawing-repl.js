@@ -55,7 +55,7 @@ return {
 `;
 
 export const OUTLINE_HEART_SCRIPT = `// Heart cookie-cutter outline (from cookiecutter_marimo.py: HeartSegments, exact symmetric closure).
-const { seq, seg, deg } = await load("blocks");
+const { seq, seg, deg, placeat } = await load("blocks");
 function heartOutline({ lobe = 10 } = {}) {
   const half = (L) => seq(
     seg(0.45, -45 * deg),
@@ -64,8 +64,8 @@ function heartOutline({ lobe = 10 } = {}) {
     seg(0.55, 55 * deg),
   );
   const x0 = half(6.91).interface()[0], x1 = half(7.91).interface()[0];
-  // v108j: turn 180 deg first, so the point is at the bottom (the raw marimo segments draw it point-up)
-  return seq(seg(0, 180 * deg), half(6.91 - x0 / (x1 - x0)).addreverse());
+  // v108l: no 180 deg turn inside the loop (it flipped every other lap); plates / render2D rotate it with placeat(..., Math.PI)
+  return half(6.91 - x0 / (x1 - x0)).addreverse();
 }
 const outline = heartOutline();
 return {
@@ -73,7 +73,7 @@ return {
   heartOutline,
   outline,
   block: outline,
-  render2D: (ui) => ui.show(outline, { name: "heart", stroke: "ink" }),
+  render2D: (ui) => ui.show(placeat([0, 0, Math.PI], outline), { name: "heart", stroke: "ink" }), // v108l: upright display
 };
 `;
 
@@ -119,7 +119,7 @@ return {
 `;
 
 export const OUTLINE_TREE_SCRIPT = `// Tree cookie-cutter outline (from cookiecutter_marimo.py: TreeSegments, exact symmetric closure).
-const { seq, seg, deg } = await load("blocks");
+const { seq, seg, deg, placeat } = await load("blocks");
 function treeOutline({ n = 4, a = 140 } = {}) {
   const items = [seg(0.75, 40 * deg)];
   for (let i = 0; i < n; i++) {
@@ -128,8 +128,8 @@ function treeOutline({ n = 4, a = 140 } = {}) {
   }
   items.push(seg(1.5, a * deg));
   const branch = seq(...items);
-  // v108j: turn 180 deg first, so the tip is at the top (the raw marimo segments draw it tip-down)
-  return seq(seg(0, 180 * deg), seq(branch, seg(branch.interface()[0], 0)).addreverse());
+  // v108l: no 180 deg turn inside the loop (it flipped every other lap); plates / render2D rotate it with placeat(..., Math.PI)
+  return seq(branch, seg(branch.interface()[0], 0)).addreverse();
 }
 const outline = treeOutline();
 return {
@@ -137,7 +137,7 @@ return {
   treeOutline,
   outline,
   block: outline,
-  render2D: (ui) => ui.show(outline, { name: "tree", stroke: "ink" }),
+  render2D: (ui) => ui.show(placeat([0, 0, Math.PI], outline), { name: "tree", stroke: "ink" }), // v108l: upright display
 };
 `;
 
@@ -267,7 +267,7 @@ const { HotendPrimer } = await load("Examples/hotendPrimer");
 
 const primer = new HotendPrimer(7, 1, 4);
 const cutter = makeCutter(heartOutline(), { area: 2500 });
-const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], cutter));
+const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, Math.PI], cutter)); // v108l: upright
 
 return {
   name: "heartPlate",
@@ -280,7 +280,7 @@ return {
   render3D: (ui, p) => ui.show3D(plate, p),
   render2D: (ui) => {
     ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
-    ui.show(placeat([100, 100, 0], cutter.preview), { name: "heart", stroke: "ink", width: 2.5 });
+    ui.show(placeat([100, 100, Math.PI], cutter.preview), { name: "heart", stroke: "ink", width: 2.5 });
   },
   info: (p) => printInfo(plate, p),
 };
@@ -295,7 +295,7 @@ const { HotendPrimer } = await load("Examples/hotendPrimer");
 
 const primer = new HotendPrimer(6, 1, 4);
 const cutter = makeCutter(treeOutline(), { area: 2500 });
-const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], cutter));
+const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, Math.PI], cutter)); // v108l: upright
 
 return {
   name: "treePlate",
@@ -308,7 +308,7 @@ return {
   render3D: (ui, p) => ui.show3D(plate, p),
   render2D: (ui) => {
     ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
-    ui.show(placeat([100, 100, 0], cutter.preview), { name: "tree", stroke: "ink", width: 2.5 });
+    ui.show(placeat([100, 100, Math.PI], cutter.preview), { name: "tree", stroke: "ink", width: 2.5 });
   },
   info: (p) => printInfo(plate, p),
 };

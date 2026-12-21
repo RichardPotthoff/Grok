@@ -638,6 +638,11 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
     const key = "Examples/CookieCutters/Outlines/" + name;
     await r.run(EXAMPLES[key], { scriptName: key });
     outlines[name] = pts(r.result.outline);
+    if (name === "heart" || name === "tree") { // v108l: the outline itself is the raw marimo orientation; render2D shows it rotated 180 deg
+      const shown = [];
+      await r.result.render2D({ show: (blk) => shown.push(blk) });
+      outlines[name] = pts(shown[0]);
+    }
     ok(r.result.outline.area() > 0, "v108j: " + name + " stays CCW (positive area)");
   }
   // heart: lobes (wide) at the top, point (narrow) at the bottom
@@ -712,7 +717,7 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   ok(/lod: "surface", \/\/ v108h/.test(cls), "v108k: Preview3dWidget default lod is surface");
   ok(replSrc.includes("lod: data.lod,") && replSrc.includes("lod: session.lod,"), "v108k: the chosen LOD is saved and restored with the session");
   ok(main.includes('options: LOD_LABELS') && main.includes('const LOD_LABELS = ["Full", "Lines", "Surface"];'), "v108k: Full / Lines / Surface stay selectable");
-  ok(sw.includes("cutter-offline-v108k-20261220"), "v108k: SW cache name");
+  ok(/cutter-offline-v108[a-z]-20261220/.test(sw), "v108k: SW cache name bumped (v108k or later)");
 
   // specular: evaluate the Phong fragment shader's light / reflection on vertical walls
   const m = p3.match(/vec3 L = normalize\(vec3\(([-\d.]+), ([-\d.]+), ([-\d.]+)\) \+ 0\.5 \* V\);/);
@@ -762,6 +767,91 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   let gap = Infinity;
   for (const a of cam) for (const b of primer) gap = Math.min(gap, Math.hypot(a[0] - b[0], a[1] - b[1]));
   ok(gap > 3 && gap < 6, "v108k: cam / primer bead-centre clearance " + gap.toFixed(2) + " mm");
+}
+
+// ---- v108l: heart / tree rotated outside the loop, stray "Arc" toolbar removed ----
+{
+  const { placeat } = await import("../../es6/blocks.js");
+  const pts = (o) => {
+    let x = 0, y = 0, th = 0; const out = [];
+    for (const [s, d = 0, ex] of o.arcs()) {
+      if (ex && ex.width === 0) { // pen-up travel: move without recording
+        const h0 = d / 2, c0 = Math.abs(h0) < 1e-12 ? s : (s * Math.sin(h0)) / h0;
+        x += c0 * Math.cos(th + h0); y += c0 * Math.sin(th + h0); th += d; continue;
+      }
+      const k = Math.max(1, Math.ceil(Math.abs(d) / (Math.PI / 36)));
+      for (let i = 0; i < k; i++) {
+        const ss = s / k, dd = d / k, h = dd / 2, ch = Math.abs(h) < 1e-12 ? ss : (ss * Math.sin(h)) / h;
+        x += ch * Math.cos(th + h); y += ch * Math.sin(th + h); th += dd; out.push([x, y]);
+      }
+    }
+    return out;
+  };
+  const bandWidth = (P, lo, hi) => {
+    const ys = P.map((p) => p[1]), mny = Math.min(...ys), mxy = Math.max(...ys);
+    const xs = P.filter((p) => p[1] >= mny + lo * (mxy - mny) && p[1] <= mny + hi * (mxy - mny)).map((p) => p[0]);
+    return xs.length ? Math.max(...xs) - Math.min(...xs) : 0;
+  };
+  const upright = (name, P) => name === "heart"
+    ? bandWidth(P, 0.8, 1) > 1.5 * bandWidth(P, 0, 0.2)
+    : bandWidth(P, 0, 0.2) > 1.5 * bandWidth(P, 0.8, 1);
+
+  // 1. all 7 outlines close at (0, 0) with heading 360 deg
+  for (const name of ["circle", "scalloped", "heart", "star", "duck", "tree", "roundedRect"]) {
+    const r = new DrawingRepl(); r.consumeResult = false;
+    const key = "Examples/CookieCutters/Outlines/" + name;
+    await r.run(EXAMPLES[key], { scriptName: key });
+    const o = r.result.outline, f = o.interface();
+    near(f[0], 0, "v108l: " + name + " closes x", 1e-6); near(f[1], 0, "v108l: " + name + " closes y", 1e-6);
+    near(f[2] * 180 / Math.PI, 360, "v108l: " + name + " heading 360 deg", 1e-6);
+    ok(o.area() > 0, "v108l: " + name + " stays CCW");
+    let spin = 0;
+    for (const [s, d = 0] of o.arcs()) if (Math.abs(s) < 1e-9 && Math.abs(d) > 1e-9) spin++;
+    ok(spin === 0, "v108l: " + name + " has no zero-length turn (" + spin + ")");
+    if (name === "heart" || name === "tree") {
+      ok(!EXAMPLES[key].includes("seg(0, 180 * deg)"), "v108l: " + name + " outline has no seg(0, 180 * deg)");
+      const shown = [];
+      await r.result.render2D({ show: (blk) => shown.push(blk) });
+      ok(upright(name, pts(shown[0])), "v108l: Outlines/" + name + " render2D shows it upright");
+    }
+  }
+  ok(!EXAMPLES["Examples/CookieCutters/mixedPlate"].includes("heart") && !EXAMPLES["Examples/CookieCutters/mixedPlate"].includes("tree"), "v108l: mixedPlate has no heart / tree (duck + star only)");
+
+  // 2. plates: single upright cutter in G-code, 2D preview and Full / Surface meshes
+  const L = await import("../../es6/lod-mesh.js");
+  for (const [name, lo, hi] of [["heart", 55, 75], ["tree", 65, 85]]) {
+    const r = new DrawingRepl(); r.consumeResult = false;
+    const key = "Examples/CookieCutters/" + name + "Plate";
+    await r.run(EXAMPLES[key], { scriptName: key });
+    let x = 0, y = 0, e = null; const P = [];
+    for (const c of gcodeLines(r.result.print3D({}), r.result.printer || {})) for (const l of c.split("\n")) {
+      if (!/^G[01]\b/.test(l)) continue;
+      const g = (k) => { const m = l.match(new RegExp(k + "(-?[\\d.]+)")); return m ? +m[1] : null; };
+      const nx = g("X"), ny = g("Y"), ne = g("E");
+      if (ne != null && (e == null || ne > e)) P.push([nx ?? x, ny ?? y]);
+      if (nx != null) x = nx; if (ny != null) y = ny; if (ne != null) e = ne;
+    }
+    const h = Math.max(...P.map((p) => p[1])) - Math.min(...P.map((p) => p[1]));
+    ok(h > lo && h < hi, "v108l: " + name + "Plate G-code height " + h.toFixed(2) + " mm is a single cutter (not doubled)");
+    ok(upright(name, P), "v108l: " + name + "Plate G-code is upright");
+    const shown = [];
+    await r.result.render2D({ show: (blk) => shown.push(blk) });
+    ok(upright(name, pts(shown[1])), "v108l: " + name + "Plate 2D preview (Gallery thumbnail) is upright");
+    for (const lod of ["full", "surface"]) {
+      const m = L.meshForLod(r.result.print3D({}), r.result.printer || {}, lod);
+      const V = []; for (let i = 0; i < m.vertices.length; i += 6) V.push([m.vertices[i], m.vertices[i + 1]]);
+      const mh = Math.max(...V.map((p) => p[1])) - Math.min(...V.map((p) => p[1]));
+      ok(mh > lo && mh < hi + 5, "v108l: " + name + "Plate " + lod + " mesh height " + mh.toFixed(2) + " mm is a single cutter");
+      ok(upright(name, V), "v108l: " + name + "Plate " + lod + " mesh is upright");
+    }
+  }
+
+  // 3. stray "Arc" title / empty top toolbar gone
+  const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
+  ok(!main.includes('toolbar-title">Arc') && !main.includes("const toolbar = new HBox"), "v108l: no Arc title / empty top toolbar");
+  ok(main.includes("children: [stageRow],"), "v108l: root layout holds only the stage row");
+  const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
+  ok(sw.includes("cutter-offline-v108l-20261220"), "v108l: SW cache name");
 }
 
 console.log("v108: all " + n + " checks passed");
