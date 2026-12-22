@@ -315,7 +315,8 @@ function drawSubs(t, subs, dx = 0, dy = 0) {
   }
 }
 
-const blockOf = (items) => new Seq(items.map(([s, d, up]) => new Arc(s, d, up ? UP : undefined)));
+// v108p: penDown = paint of the drawn strokes ({ width } in mm); pen-up travel moves always carry UP = { width: 0 } (invisible)
+const blockOf = (items, penDown) => new Seq(items.map(([s, d, up]) => new Arc(s, d, up ? UP : penDown)));
 
 /** glyph in grid units: { items, adv, ink }; dotless drops strokes that lie entirely above the x-height (the dot) */
 export function glyph(ch, dotless = false) {
@@ -420,13 +421,16 @@ function layout(str, o) {
 
 /**
  * text(str, { height = 5, align = "left" | "center" | "right", valign = "baseline" | "bottom" | "middle" | "top",
- *             lineSpacing = 1.8, tracking = 0 }) → Block (ISO 3098 Type B, single stroke).
+ *             lineSpacing = 1.8, tracking = 0, width = height / 10 }) → Block (ISO 3098 Type B, single stroke).
  * height = cap height in mm; tracking = extra space between characters in mm; "\n" starts a new line.
  * Accents may be typed directly (ñ, ü, é, ç …); Greek and math symbols (α, Ω, ≤, ∑ …) are drawn from the table.
  */
 export function text(str, opts) {
   const o = optsOf(opts);
-  return new Scale(blockOf(layout(str, o).items), o.height / GRID);
+  // v108p: ISO 3098 Type B line width d = h / 10 (5 mm text → 0.5 mm, 7 mm → 0.7 mm); opts.width overrides it.
+  // Scale only multiplies lengths, so the width stays in mm.
+  const width = o.width != null ? Number(o.width) : o.height / 10;
+  return new Scale(blockOf(layout(str, o).items, { width }), o.height / GRID);
 }
 
 /** measureText(str, opts) → { width, height, xMin, xMax, yMin, yMax } in mm, in the frame of text(str, opts) */
@@ -449,13 +453,14 @@ export function dim(p0, p1, label, opts = {}) {
   const a = Math.atan2(dy, dx);
   const side = offset < 0 ? -1 : 1, off = Math.abs(offset);
   const parts = [];
+  const thin = { width: textHeight / 20 }; // v108p: dimension / extension lines at half the text line width (ISO 128)
   const put = (x, y, th, b) => parts.push(placeat([x, y, th], b));
   // local frame: origin p0, x along p0 → p1, y to the left
   const c = Math.cos(a), s = Math.sin(a);
   const P = (x, y) => [p0[0] + x * c - y * s, p0[1] + x * s + y * c];
   for (const x of [0, L]) {
     const [ex, ey] = P(x, side * extGap);
-    put(ex, ey, a + side * Math.PI / 2, new Arc(off - extGap + extOver, 0));
+    put(ex, ey, a + side * Math.PI / 2, new Arc(off - extGap + extOver, 0, thin));
   }
   const [ax, ay] = P(0, side * off);
   // dimension line + open arrowheads (tips at both ends, pointing outward)
@@ -464,7 +469,7 @@ export function dim(p0, p1, label, opts = {}) {
   line.turnTo(0, true);
   line.lineTo(L, 0, true);
   for (const w of [1, -1]) { line.lineTo(L - arrowL, (w * arrowW) / 2, true); line.lineTo(L, 0, false); }
-  put(ax, ay, a, blockOf(line.items));
+  put(ax, ay, a, blockOf(line.items, thin));
   if (label == null) label = L.toFixed(decimals) + unit;
   let ta = a;
   if (Math.cos(a) < -1e-9 || (Math.abs(Math.cos(a)) < 1e-9 && Math.sin(a) < 0)) ta = a + Math.PI; // read from below / right
@@ -476,5 +481,5 @@ export function dim(p0, p1, label, opts = {}) {
 
 /** v108n: app-only example (registered by drawing_anyui_main.js, not in the ESP32 flash). Not in the Gallery. */
 export const FONT_EXAMPLES = {
-  "Examples/isoText": "// Examples/isoText (v108n): ISO 3098 Type B text (Norm Stroke, CC0) for 2D previews and dimensions.\n// load(\"font\") is app-only. text(str, {height, align, valign, lineSpacing, tracking}) returns a block;\n// accents can be typed directly (normalize NFD), plus Greek letters and math symbols. dim(p0, p1, label?, opts) draws a dimension.\nconst { seq, seg, placeat } = await load(\"blocks\");\nconst { text, dim } = await load(\"font\");\n\nconst rect = (w, h) => seq(seg(w, 0), seg(0, Math.PI / 2), seg(h, 0), seg(0, Math.PI / 2), seg(w, 0), seg(0, Math.PI / 2), seg(h, 0), seg(0, Math.PI / 2));\nconst circle = (r) => placeat([r, 0, Math.PI / 2], seg(2 * Math.PI * r, 2 * Math.PI));\n\nreturn {\n  name: \"isoText\",\n  render2D: (ui) => {\n    ui.show(text(\"ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789\", { height: 6 }), { at: [0, 84], stroke: \"ink\" });\n    ui.show(text(\"abcdefghijklmnopqrstuvwxyz  !\\\"#$%&'()*+,-./:;<=>?@[\\\\]^_`{|}~\", { height: 6 }), { at: [0, 72], stroke: \"ink\" });\n    ui.show(text(\"naïve café über Größe Straße España Ø25±0.1 45°\", { height: 6 }), { at: [0, 60], stroke: \"ink\" });\n    ui.show(text(\"ñ Ñ ã õ  ç Ç  å Å  ß Æ æ œ Ð ð þ ł\", { height: 6 }), { at: [0, 48], stroke: \"ink\" });\n    ui.show(text(\"ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ\", { height: 6 }), { at: [0, 36], stroke: \"ink\" });\n    ui.show(text(\"αβγδεζηθικλμνξοπρστυφχψω\", { height: 6 }), { at: [0, 24], stroke: \"ink\" });\n    ui.show(text(\"∑ ∫ √ ≤ ≥ ≠ ≈ ∞ ∅ ∡ ℄ ≡ × ÷ □ ⋂\", { height: 6 }), { at: [0, 12], stroke: \"ink\" });\n    ui.show(text(\"θ = 2πr, Δx ≤ ±0.1\", { height: 6 }), { at: [0, 0], stroke: \"ink\" });\n    // dimensioned rectangle 60 x 30 and circle Ø24\n    ui.show(rect(60, 30), { at: [0, -50], stroke: \"ink\" });\n    ui.show(dim([0, -50], [60, -50], undefined, { offset: -8 }), { stroke: \"ink\" });\n    ui.show(dim([60, -50], [60, -20]), { stroke: \"ink\" });\n    ui.show(circle(12), { at: [100, -35], stroke: \"ink\" });\n    ui.show(dim([88, -35], [112, -35], \"Ø24\", { offset: 20 }), { stroke: \"ink\" });\n    ui.show(text(\"ISO 3098 Type B\", { height: 4, align: \"center\" }), { at: [60, -72], stroke: \"ink\" });\n  },\n};\n",
+  "Examples/isoText": "// Examples/isoText (v108p: line width = height / 10): ISO 3098 Type B text (Norm Stroke, CC0) for 2D previews and dimensions.\n// load(\"font\") is app-only. text(str, {height, align, valign, lineSpacing, tracking}) returns a block;\n// accents can be typed directly (normalize NFD), plus Greek letters and math symbols. dim(p0, p1, label?, opts) draws a dimension.\nconst { seq, seg, placeat } = await load(\"blocks\");\nconst { text, dim } = await load(\"font\");\n\nconst rect = (w, h) => seq(seg(w, 0), seg(0, Math.PI / 2), seg(h, 0), seg(0, Math.PI / 2), seg(w, 0), seg(0, Math.PI / 2), seg(h, 0), seg(0, Math.PI / 2));\nconst circle = (r) => placeat([r, 0, Math.PI / 2], seg(2 * Math.PI * r, 2 * Math.PI));\n\nreturn {\n  name: \"isoText\",\n  render2D: (ui) => {\n    ui.show(text(\"ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789\", { height: 6 }), { at: [0, 84], stroke: \"ink\" });\n    ui.show(text(\"abcdefghijklmnopqrstuvwxyz  !\\\"#$%&'()*+,-./:;<=>?@[\\\\]^_`{|}~\", { height: 6 }), { at: [0, 72], stroke: \"ink\" });\n    ui.show(text(\"naïve café über Größe Straße España Ø25±0.1 45°\", { height: 6 }), { at: [0, 60], stroke: \"ink\" });\n    ui.show(text(\"ñ Ñ ã õ  ç Ç  å Å  ß Æ æ œ Ð ð þ ł\", { height: 6 }), { at: [0, 48], stroke: \"ink\" });\n    ui.show(text(\"ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ\", { height: 6 }), { at: [0, 36], stroke: \"ink\" });\n    ui.show(text(\"αβγδεζηθικλμνξοπρστυφχψω\", { height: 6 }), { at: [0, 24], stroke: \"ink\" });\n    ui.show(text(\"∑ ∫ √ ≤ ≥ ≠ ≈ ∞ ∅ ∡ ℄ ≡ × ÷ □ ⋂\", { height: 6 }), { at: [0, 12], stroke: \"ink\" });\n    ui.show(text(\"θ = 2πr, Δx ≤ ±0.1\", { height: 6 }), { at: [0, 0], stroke: \"ink\" });\n    // dimensioned rectangle 60 x 30 and circle Ø24\n    ui.show(rect(60, 30), { at: [0, -50], stroke: \"ink\" });\n    ui.show(dim([0, -50], [60, -50], undefined, { offset: -8 }), { stroke: \"ink\" });\n    ui.show(dim([60, -50], [60, -20]), { stroke: \"ink\" });\n    ui.show(circle(12), { at: [100, -35], stroke: \"ink\" });\n    ui.show(dim([88, -35], [112, -35], \"Ø24\", { offset: 20 }), { stroke: \"ink\" });\n    ui.show(text(\"5 mm\", { height: 5 }), { at: [0, -74], stroke: \"ink\" });\n    ui.show(text(\"7 mm\", { height: 7 }), { at: [24, -74], stroke: \"ink\" });\n       ui.show(text(\"ISO 3098 Type B\", { height: 4, align: \"center\" }), { at: [78, -73], stroke: \"ink\" });\n  },\n};\n",
 };

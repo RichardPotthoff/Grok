@@ -1,7 +1,7 @@
 /* Offline cache for the ESM cutter. Relative URLs so this works
    on GitHub Pages (/Grok/cutter-es6/) and on the Grok preview.
    Bump VERSION whenever app sources change so waiting clients can update. */
-const VERSION = "cutter-offline-v108o-20261221";
+const VERSION = "cutter-offline-v108p-20261221";
 const PRECACHE = [
   "./standalone.html",
   "./drawing.html",
@@ -89,6 +89,8 @@ self.addEventListener("message", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
+  // v108p: the bundled app is only on GitHub Pages after the manual build; never answer it from this cache
+  if (new URL(event.request.url).pathname.endsWith("/index_drawing_anyui.html")) return;
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;

@@ -585,7 +585,7 @@ const { HotendPrimer } = await load("Examples/hotendPrimer");
 
 const primer = new HotendPrimer(7, 1, 4);
 const cam = placeat([95, 100, 0], mesh);
-const plate = seq(cam, placeat([115, 100, 0], primer)); // v108k: primer 20 mm beside the cam
+const plate = seq(placeat([115, 100, 0], primer), cam); // v108k: primer 20 mm beside the cam; v108p: primer first
 
 return {
   name: "spokeCamPlate",

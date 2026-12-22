@@ -13,6 +13,10 @@ import { readFileSync } from "node:fs";
 let n = 0;
 const ok = (c, m) => { assert.ok(c, m); n++; };
 const near = (a, b, m, e = 1e-6) => ok(Math.abs(a - b) < e, m + " (" + a + " vs " + b + ")");
+// v108p: --only <tag> runs just the sections gated with section(tag) (and leaves ungated earlier sections alone only if wrapped)
+const onlyIx = process.argv.indexOf("--only");
+const ONLY = onlyIx >= 0 ? String(process.argv[onlyIx + 1] || "") : "";
+const section = (tag) => !ONLY || ONLY === tag;
 const seg = (s, a = 0, f) => new Arc(s, a, f);
 const seq = (...a) => new Seq(a);
 
@@ -32,6 +36,7 @@ function walk(block) {
 const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6)))) === JSON.stringify(b.map((p) => p.map((v) => +v.toFixed(6))));
 
 // nested placeat collapses at construction: one travel, same result as the composed pose
+if (!ONLY) { // v108p: --only <tag> skips the earlier sections
 {
   const part = seg(10, 2 * Math.PI);
   part.start = [0, -10 / (2 * Math.PI), 0, null];
@@ -381,7 +386,7 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   ok(!bind.includes('addEventListener("touch') && bind.includes('"pointercancel"'), "v108f: 3D view uses pointer events only (no touchmove pinch)");
   ok(!/Math\.min\(1\.2/.test(p3src) && /Math\.PI \/ 2, this\.camera\.elev/.test(p3src), "v108f: elevation clamp is +-90 deg");
   const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
-  ok(/btn3dSend\.onClick\(\(\) => sendJob\(\)\)/.test(main) && /btn3dDownload\.onClick\(\(\) => downloadScriptGcode\(\)\)/.test(main) && /btn3dSimulate\.onClick\(\(\) => simulateScript\(\)\)/.test(main), "v108f: 3D toolbar send / download / simulate wired to the editor actions");
+  ok(/btn3dSend\.onClick\(\(\) => sendJob\(\)\)/.test(main) && /btn3dDownload\.onClick\(\(\) => downloadScriptGcode\(\)\)/.test(main) && /btn3dSimulate\.onClick\(\(\) => \(shownGcode \? playShownGcode\(\) : simulateScript\(\)\)\)/.test(main), "v108f: 3D toolbar send / download / simulate wired to the editor actions");
   ok(/if \(canPrint\) k3\.push\(btn3dSend, btn3dDownload, btn3dSimulate\)/.test(main), "v108f: 3D toolbar buttons follow the printable registry");
   ok(/const ro = isExamplesPath\(examplePath\)/.test(main) && /event === "editAttempt"\) offerExampleCopy\(\)/.test(main), "v108f: Examples read-only, edit attempt offers Save copy");
   const ui = readFileSync(new URL("../../es6/drawing-ui.js", import.meta.url), "utf8");
@@ -995,12 +1000,12 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   await r.run(F.FONT_EXAMPLES["Examples/isoText"], { scriptName: "Examples/isoText" });
   const shown = [];
   await r.result.render2D({ show: (b) => shown.push(b) });
-  ok(shown.length === 14 && shown.every((b) => finite(b)), "v108n: Examples/isoText runs and shows 14 items");
+  ok(shown.length === 16 && shown.every((b) => finite(b)), "v108n: Examples/isoText runs and shows 16 items (v108p: + 5 mm / 7 mm)");
   const src = F.FONT_EXAMPLES["Examples/isoText"];
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v108o-20261221") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v108p-20261221") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1058,4 +1063,47 @@ const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6))))
   ok((readFileSync(new URL("../../Progress.md", import.meta.url), "utf8").match(/^## v108n:/gm) || []).length === 1 && (readFileSync(new URL("../../drawing_anyui.css", import.meta.url), "utf8").match(/v108e: form controls/g) || []).length === 1, "v108o: duplicate trailing blocks removed");
 }
 
-console.log("v108: all " + n + " checks passed");
+}
+
+// ---- v108p: ISO line width h / 10, dim() lines h / 20, Gallery label placement, Download app probe ----
+if (section("v108p")) {
+  const F = await import("../../es6/shp-font.js");
+  const widths = (b) => { const o = []; for (const r of b.arcs()) o.push(r[2] ? r[2].width : undefined); return o; };
+  const down = (b) => [...new Set(widths(b).filter((w) => w !== 0))];
+  for (const h of [3.5, 5, 7]) {
+    const w = down(F.text("Ag5", { height: h }));
+    ok(w.length === 1 && Math.abs(w[0] - h / 10) < 1e-12, "v108p: text height " + h + " has line width " + h / 10 + " " + JSON.stringify(w));
+  }
+  ok(down(F.text("Ag5", { height: 5, width: 1.2 })).join() === "1.2", "v108p: opts.width overrides height / 10");
+  const ws = widths(F.text("A B", { height: 5 }));
+  ok(ws.includes(0) && ws.filter((w) => w === 0).length > 0 && !ws.includes(undefined), "v108p: every text arc carries a width; pen-up travel is width 0");
+  ok(down(F.text("A", { height: 5 }).mirror()).join() === "0.5", "v108p: line width survives mirror()");
+  const dw = down(F.dim([0, 0], [60, 0]));
+  ok(dw.length === 2 && dw.includes(0.175) && dw.includes(0.35), "v108p: dim() lines / arrows 3.5 / 20 = 0.175, label 3.5 / 10 = 0.35 " + JSON.stringify(dw));
+  const dw7 = down(F.dim([0, 0], [0, 30], undefined, { textHeight: 7 }));
+  ok(dw7.includes(0.35) && dw7.includes(0.7), "v108p: dim() textHeight 7 → lines 0.35, label 0.7");
+  const ui = readFileSync(new URL("../../es6/drawing-ui.js", import.meta.url), "utf8");
+  ok(/lineJoin = "round"/.test(ui) && /lineCap = "round"/.test(ui) && ui.includes("width == null ? hair : width"), "v108p: 2D canvas strokes arc widths with round caps and joins");
+  ok(F.FONT_EXAMPLES["Examples/isoText"].includes('text("5 mm", { height: 5 })') && F.FONT_EXAMPLES["Examples/isoText"].includes('text("7 mm", { height: 7 })') && !/width:/.test(F.FONT_EXAMPLES["Examples/isoText"]), "v108p: Examples/isoText compares 5 mm and 7 mm and sets no width");
+  const mainSrc = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
+  ok(mainSrc.includes("Math.max(0.8, height * 0.1)"), "v108p: Gallery label stroke = h / 10");
+  ok(mainSrc.includes("const shift = vh * 0.09;") && mainSrc.includes("vy += shift;"), "v108p: 2D thumbnails nudge the object up");
+  ok(mainSrc.includes("ctx.translate(L.x, L.yTop);") && mainSrc.includes('["#ffffff", L.stroke]'), "v108p: 3D thumbnails label top-left in white");
+  ok(mainSrc.includes('fetch(PAGES_APP, { method: "HEAD", cache: "no-store" })') && mainSrc.includes("let appDownloadUrl"), "v108p: Download app probes index_drawing_anyui.html with HEAD no-store");
+  ok(mainSrc.includes('a.download = "cutter-drawing.html";') && mainSrc.includes('new Blob([await res.blob()], { type: "text/html" })'), "v108p: Pages download saves cutter-drawing.html from a Blob");
+  const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
+  const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
+  ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
+  ok(sw.includes("cutter-offline-v108p-20261221"), "v108p: SW cache name");
+  const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
+  const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
+  ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
+  ok(/const plate = seq\(placeat\(\[115, 100, 0\], primer\), cam\);/.test(EXAMPLES["Examples/spokeCamPlate"]), "v108p: spokeCamPlate places the primer before the spokeCam");
+  ok(mainSrc.includes("setShownGcode((source && source.name)") && mainSrc.includes("async function playShownGcode()"), "v108p: an uploaded .gcode shown in 3D is remembered");
+  ok(mainSrc.includes('btn3dSimulate.onClick(() => (shownGcode ? playShownGcode() : simulateScript()));') && mainSrc.includes('btnEdSimulate.onClick(() => (shownGcode ? playShownGcode() : simulateScript()));') && mainSrc.includes('if (shownGcode) return playShownGcode();'), "v108p: 3D Play / Print Sim plays the uploaded .gcode instead of the active script");
+  ok(mainSrc.includes("uploaded G-code; script inactive") && mainSrc.includes("setShownGcode(null); // v108p: a script's 3D view again"), "v108p: the script is marked inactive while uploaded G-code is shown; a script's 3D view restores it");
+}
+
+console.log(ONLY ? "v108 --only " + ONLY + ": " + n + " checks passed" : "v108: all " + n + " checks passed");
+process.exit(0);
+

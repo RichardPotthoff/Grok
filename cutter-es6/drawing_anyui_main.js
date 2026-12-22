@@ -206,7 +206,9 @@ const btnPaste = new Button({ description: "Paste" });
 const btnAppDownload = new Button({ description: "Download app" });
 // Set by the bundle's head script only when this page is served over http(s) by the ESP32 at /app/ (v91);
 // "" on file:// and on GitHub Pages, so the button is not shown there.
-const appDownloadUrl = (typeof window !== "undefined" && window.CUTTER_APP_DOWNLOAD) || "";
+let appDownloadUrl = (typeof window !== "undefined" && window.CUTTER_APP_DOWNLOAD) || "";
+// v108p: on GitHub Pages the bundled single-file app exists only after the manual Pages build; probe it below.
+const PAGES_APP = "./index_drawing_anyui.html";
 const btnClose = new Button({ description: "Close" });
 const btnClearCanvas = new Button({ description: "Clear" });
 const btnRename = new Button({ description: "Rename" });
@@ -601,8 +603,10 @@ function publishGallery() {
 
 /** v108h: last 3D source block so switching the toolbar LOD selector re-renders immediately */
 let last3d = null;
+let shownGcode = null; // v108p: name of an uploaded .gcode shown in the 3D view (the active script is then inactive)
 function show3dBlock(block, opts, lodArg) {
   const b = asBlock(block);
+  setShownGcode(null); // v108p: a script's 3D view again
   const lod = normalizeLod(lodArg ?? (opts && typeof opts === "object" ? opts.lod : undefined) ?? preview3d.get("lod"));
   last3d = { block: b, printer: opts };
   const mesh = meshForLod(b, opts, lod);
@@ -620,7 +624,9 @@ repl.ui = () => {
     },
     async showGcode(source, printer) {
       last3d = null;
-      return ui.showGcode(source, printer);
+      const mesh = await ui.showGcode(source, printer);
+      setShownGcode((source && source.name) || "uploaded .gcode"); // v108p
+      return mesh;
     },
   };
 };
@@ -654,7 +660,8 @@ function meshThumb(mesh) {
   }
 }
 
-// v108o: Gallery thumbnails carry their name as ISO 3098 strokes with a halo, bottom-left; no caption below the card.
+// v108o/v108p: Gallery thumbnails carry their name as ISO 3098 strokes (line width h / 10) with a halo:
+// 2D thumbnails bottom-left (object nudged up), 3D thumbnails top-left in white; no caption below the card.
 const R2D = 180 / Math.PI;
 /** strokes of text(label) as [{startPoint, startAngle (deg), turtlePath [[s, deg]]}], split at pen-up moves */
 function labelStrokes(label, height) {
@@ -683,14 +690,20 @@ function labelLayout(label, w, h) {
   let m = measureText(label, { height });
   const avail = w - 2 * pad;
   if (m.xMax - m.xMin > avail) { height *= avail / (m.xMax - m.xMin); m = measureText(label, { height }); }
-  return { height, x: pad - m.xMin, y: pad + Math.max(0, -m.yMin), stroke: Math.max(0.8, height * 0.09) };
+  // y = baseline measured up from the bottom edge; yTop = baseline measured down from the top edge
+  return { height, x: pad - m.xMin, y: pad + Math.max(0, -m.yMin), yTop: pad + Math.max(height, m.yMax), stroke: Math.max(0.8, height * 0.1) };
 }
 
 /** 2D thumbnail (SVG, paths y-up inside a scale(1,-1) group): add the halo + ink label near the bottom-left */
 function svgLabel(svg, label) {
   const vb = /viewBox="([^"]+)"/.exec(svg);
   if (!vb || !label) return svg;
-  const [vx, vy, vw, vh] = vb[1].split(/\s+/).map(Number);
+  let [vx, vy, vw, vh] = vb[1].split(/\s+/).map(Number);
+  // v108p: shift the view down by 9 % of the height (same size): the object moves up, leaving room for the bottom-left label
+  const shift = vh * 0.09;
+  vy += shift;
+  svg = svg.replace(vb[0], 'viewBox="' + [vx, vy, vw, vh].map((v) => +v.toFixed(3)).join(" ") + '"');
+  svg = svg.replace(/(<rect [^>]*?)height="([^"]+)"/, (m0, pre, hgt) => pre + 'height="' + (+(+hgt + shift).toFixed(3)) + '"'); // paper covers the new bottom
   const L = labelLayout(label, vw, vh);
   const ox = vx + L.x, oy = -(vy + vh) + L.y; // viewBox y = -world y, so the bottom edge is world y = -(vy + vh)
   let d = "";
@@ -703,7 +716,7 @@ function svgLabel(svg, label) {
   return svg.replace("</g></svg>", add + "</g></svg>");
 }
 
-/** 3D thumbnail (PNG canvas, dark background): draw the halo + light label near the bottom-left */
+/** 3D thumbnail (PNG canvas, dark background): draw the dark halo + white label top-left (v108p) */
 function canvasLabel(url, label) {
   if (!url || !label) return Promise.resolve(url);
   return new Promise((resolve) => {
@@ -717,11 +730,11 @@ function canvasLabel(url, label) {
         const w = c.width, h = c.height;
         const L = labelLayout(label, w, h);
         ctx.save();
-        ctx.translate(L.x, h - L.y);
+        ctx.translate(L.x, L.yTop);
         ctx.scale(1, -1);
         ctx.lineCap = "round"; ctx.lineJoin = "round";
         const strokes = labelStrokes(label, L.height);
-        for (const [color, lw] of [["rgba(22, 24, 30, 0.85)", L.stroke * 3.5], ["#f3ead8", L.stroke]]) {
+        for (const [color, lw] of [["rgba(15, 16, 20, 0.85)", L.stroke * 3.5], ["#ffffff", L.stroke]]) {
           ctx.strokeStyle = color; ctx.lineWidth = lw;
           ctx.beginPath();
           for (const st of strokes) {
@@ -1027,6 +1040,18 @@ function updateFilesHead() {
   if (appDownloadUrl) kids.push(btnAppDownload);
   filesHead.set("children", kids);
   filesHead.save_changes();
+}
+
+// v108p: not served by the ESP32 (/app/): on http(s), show "Download app" only if the bundled
+// index_drawing_anyui.html is on the host (GitHub Pages after the manual build action; 404 otherwise).
+if (!appDownloadUrl && typeof location !== "undefined" && /^https?:$/.test(location.protocol)) {
+  fetch(PAGES_APP, { method: "HEAD", cache: "no-store" })
+    .then((res) => {
+      if (!res.ok) return;
+      appDownloadUrl = PAGES_APP;
+      updateFilesHead();
+    })
+    .catch(() => {});
 }
 
 function renameScript(idx) {
@@ -1448,9 +1473,30 @@ async function runOne(idx) {
 }
 
 /** v107e: a run starts with empty 2D and 3D views: a failed or empty run must not leave an earlier result standing */
+/** v108p: remember / forget an uploaded .gcode in the 3D view; while it is shown the editor label says the script is inactive */
+function setShownGcode(name) {
+  if (shownGcode === name) return;
+  shownGcode = name;
+  const path = currentPath();
+  const label = name ? name + " (uploaded G-code; script inactive)" : examplePath ? path + " (" + (isDevicePath(path) ? "on the device" : "example") + ")" : path;
+  scriptNameLabel.set("value", '<span class="panel-label">' + label + "</span>");
+  scriptNameLabel.save_changes();
+}
+/** v108p: 3D Play / Print Sim while an uploaded .gcode is shown: play that G-code (the mesh's own lines), not the script */
+async function playShownGcode() {
+  showView("3d");
+  await new Promise((r) => requestAnimationFrame(r));
+  const ps = printSim();
+  const ok = !!(ps && (await ps.play()));
+  repl.note("simulate " + shownGcode + ": uploaded G-code" + (ok ? "" : " (no 3D view)"));
+  publishLog();
+  return ok;
+}
+
 function clearViews() {
   repl.uses = [];
   last3d = null;
+  setShownGcode(null);
   preview3d.setMesh(null);
   publishStrokes();
 }
@@ -1706,14 +1752,29 @@ btnPaste.onClick(async () => {
   repl.note("pasted script (" + text.length + " chars)");
   publishLog();
 });
-btnAppDownload.onClick(() => {
+btnAppDownload.onClick(async () => {
   // Content-Disposition: attachment, so the page stays open and iOS offers to save cutter-drawing.html
+  let href = appDownloadUrl, blobUrl = null;
+  if (appDownloadUrl === PAGES_APP) {
+    // v108p: GitHub Pages sends no attachment header; download a fresh copy as a Blob so iOS saves it instead of opening it
+    try {
+      const res = await fetch(PAGES_APP, { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      blobUrl = URL.createObjectURL(new Blob([await res.blob()], { type: "text/html" }));
+      href = blobUrl;
+    } catch (err) {
+      repl.note("download app failed: " + (err && err.message ? err.message : String(err)));
+      publishLog();
+      return;
+    }
+  }
   const a = document.createElement("a");
-  a.href = appDownloadUrl;
+  a.href = href;
   a.download = "cutter-drawing.html";
   document.body.append(a);
   a.click();
   a.remove();
+  if (blobUrl) setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
   repl.note("downloading app " + appDownloadUrl);
   publishLog();
 });
@@ -2220,6 +2281,7 @@ btn3dUpload.onClick(() => {
 });
 btn3dClear.onClick(() => {
   last3d = null;
+  setShownGcode(null);
   preview3d.setMesh(null);
 });
 
@@ -2624,10 +2686,10 @@ function jobSettings() {
 }
 btnEdSend.onClick(() => sendJob());
 btnEdDownload.onClick(() => downloadScriptGcode());
-btnEdSimulate.onClick(() => simulateScript());
+btnEdSimulate.onClick(() => (shownGcode ? playShownGcode() : simulateScript())); // v108p
 btn3dSend.onClick(() => sendJob()); // v108f
 btn3dDownload.onClick(() => downloadScriptGcode());
-btn3dSimulate.onClick(() => simulateScript());
+btn3dSimulate.onClick(() => (shownGcode ? playShownGcode() : simulateScript())); // v108p
 /** Send job (also the Printer panel's ▶ Run for the ESP32 sources); v104: sink "app" / "both" start the loopback;
  * v105: script = {path, text} (the Printer panel's printable pick), default the Editor's script (live text) */
 async function sendJob(script = null) {
@@ -2746,6 +2808,7 @@ async function startSync(rec) {
     const mesh = await gcodeToMesh(g.lines.join("\n"), g.p);
     if (sync !== me) return;
     me.lines = g.lines;
+    setShownGcode(null); // v108p
     preview3d.setMesh(null); // clear first, then the job's own preview
     preview3d.setMesh(mesh);
     me.sim = new PrinterSim({ instantTemp: true, preheatFirst: true, rxLimit: 1e9 });
@@ -2825,6 +2888,7 @@ async function simRun() {
   let pick = null;
   try { pick = await printPick(); } catch (err) { repl.note("err " + err.message); publishLog(); return; }
   if (simSource !== "app") return sendJob(pick);
+  if (shownGcode) return playShownGcode(); // v108p: the uploaded .gcode in the 3D view
   if (pick) return simulateScript(pick); // v105: the picked printable script
   showView("3d");
   await new Promise((r) => requestAnimationFrame(r)); // the 3D view renders
