@@ -615,7 +615,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   const seed = new DrawingRepl(); seed.hasUi = false; seed.consumeResult = false;
   for (const p of Object.keys(EXAMPLES)) { try { await seed.run(EXAMPLES[p], { scriptName: p }); } catch {} }
   const opted = [...seed.modules].filter(([p, e]) => p.startsWith("Examples/") && G.galleryOptIn(e.value)).map(([p]) => p).sort();
-  const want = ["Examples/CookieCutters/autoHelixCutter", "Examples/CookieCutters/flangedRing", "Examples/CookieCutters/duckPlate", "Examples/CookieCutters/footballPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/spokeCamPlate"].sort();
+  const want = ["Examples/CookieCutters/autoHelixCutter", "Examples/CookieCutters/brickworkCutter", "Examples/CookieCutters/flangedRing", "Examples/CookieCutters/duckPlate", "Examples/CookieCutters/footballPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/spokeCamPlate"].sort();
   ok(JSON.stringify(opted) === JSON.stringify(want), "v108j: seeding registers the 7 cookie-cutter plates + spokeCamPlate (" + opted.join(", ") + ")");
   const pruned = G.pruneGallery({ "Examples/buildPlate": { thumb: null }, "Examples/spokeCamPlate": { thumb: null } }, (p) => EXAMPLES[p] != null);
   ok(!pruned["Examples/buildPlate"] && pruned["Examples/spokeCamPlate"], "v108j: stale Examples entries are pruned");
@@ -722,7 +722,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(/lod: "surface", \/\/ v108h/.test(cls), "v108k: Preview3dWidget default lod is surface");
   ok(replSrc.includes("lod: data.lod,") && replSrc.includes("lod: session.lod,"), "v108k: the chosen LOD is saved and restored with the session");
   ok(main.includes('options: LOD_LABELS') && main.includes('const LOD_LABELS = ["Full", "Lines", "Surface"];'), "v108k: Full / Lines / Surface stay selectable");
-  ok(/cutter-offline-v10(8[a-z]|9)-2026122[0-3]/.test(sw), "v108k: SW cache name bumped (v108k or later)");
+  ok(/cutter-offline-v10(8[a-z]|9[a-z]?)-2026122[0-3]/.test(sw), "v108k: SW cache name bumped (v108k or later)");
 
   // specular: evaluate the Phong fragment shader's light / reflection on vertical walls
   const m = p3.match(/vec3 L = normalize\(vec3\(([-\d.]+), ([-\d.]+), ([-\d.]+)\) \+ 0\.5 \* V\);/);
@@ -856,7 +856,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(!main.includes('toolbar-title">Arc') && !main.includes("const toolbar = new HBox"), "v108l: no Arc title / empty top toolbar");
   ok(main.includes("children: [stageRow],"), "v108l: root layout holds only the stage row");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(/cutter-offline-v10(8[l-z]|9)-2026122[0-3]/.test(sw), "v108l: SW cache name (v108l or later)");
+  ok(/cutter-offline-v10(8[l-z]|9[a-z]?)-2026122[0-3]/.test(sw), "v108l: SW cache name (v108l or later)");
 }
 
 
@@ -1005,7 +1005,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v109-20261223") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v109a-20261223") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1094,7 +1094,7 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v109-20261223"), "v108p: SW cache name");
+  ok(sw.includes("cutter-offline-v109a-20261223"), "v108p: SW cache name");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
@@ -1175,15 +1175,64 @@ if (section("v109")) {
   const ms = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
   ok(ms.includes('fileTree.set("selected", "");') && ms.includes('name + " (uploaded G-code)"') && !ms.includes("uploaded G-code; script inactive"), "v109: uploaded .gcode deselects the script and labels the editor with the file name");
   ok(ms.includes("const gcodeEditor = new ScriptWidget({") && ms.includes("GCODE_VIEW_LINES = 80") && ms.includes("scriptContainer.set(\"children\", [gcodeEditor]);"), "v109: editor shows the start of the uploaded G-code read-only");
-  for (const p of ["Examples/CookieCutters/CrossSections/onePiece", "Examples/CookieCutters/autoHelixCutter", "Examples/CookieCutters/flangedRing"]) {
+  for (const p of ["Examples/CookieCutters/CrossSections/onePiece", "Examples/CookieCutters/autoHelixCutter", "Examples/CookieCutters/brickworkCutter", "Examples/CookieCutters/flangedRing"]) {
     const rr = new DrawingRepl();
     let err = null;
     try { await rr.run(EXAMPLES[p], { scriptName: p }); } catch (e) { err = e; }
     ok(!err && rr.result && rr.result.name, "v109: " + p + " runs" + (err ? " (" + err.message + ")" : ""));
   }
-  ok(/const plate = seq\(placeat\(\[100, 100, 0\], primer\)/.test(EXAMPLES["Examples/CookieCutters/autoHelixCutter"]) && /const plate = seq\(placeat\(\[100, 100, 0\], primer\)/.test(EXAMPLES["Examples/CookieCutters/flangedRing"]), "v109: primer first on the new Gallery examples");
+  ok(/const plate = seq\(placeat\(\[100, 100, 0\], primer\)/.test(EXAMPLES["Examples/CookieCutters/autoHelixCutter"]) && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/CookieCutters/flangedRing"]), "v109: primer first on the new Gallery examples");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v109-20261223"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v109a-20261223"), "v109: SW cache name");
+}
+
+
+// ---- v109a: helix arc-lookup fix, centred one-piece previews, flangedRing primer beside the ring, brickworkCutter ----
+if (section("v109a")) {
+  const BW = await import("../../es6/brickwork.js");
+  const PL = await import("../../es6/place.js");
+  const runEx = async (p) => { const rr = new DrawingRepl(); rr.source = async (k) => EXAMPLES[k]; rr.consumeResult = false; await rr.run(EXAMPLES[p], { scriptName: p }); return rr.result; };
+  const placedCentroid = (b, at) => { const c = PL.centroid(b), st = b.start || [0, 0, 0]; const th = st[2] || 0;
+    const px = st[0] + c.cx * Math.cos(th) - c.cy * Math.sin(th), py = st[1] + c.cx * Math.sin(th) + c.cy * Math.cos(th);
+    return [at[0] + px * Math.cos(at[2]) - py * Math.sin(at[2]), at[1] + px * Math.sin(at[2]) + py * Math.cos(at[2])]; };
+  const placedPts = (b, at) => { const st = b.start || [0, 0, 0], out = []; let x = 0, y = 0, th = 0, z = 0;
+    for (const a of b.arcs()) { const s = a[0], d = a[1] || 0, ex = a[2] || {}; z = ex.z != null ? ex.z : z + (ex.dz || 0);
+      const N = Math.max(1, Math.ceil(Math.abs(s) / 0.25));
+      for (let k = 0; k <= N; k++) { const ss = s * k / N, dd = d * k / N, h = dd / 2, ch = Math.abs(h) < 1e-12 ? ss : (ss * Math.sin(h)) / h;
+        const px = x + ch * Math.cos(th + h), py = y + ch * Math.sin(th + h);
+        const qx = st[0] + px * Math.cos(st[2] || 0) - py * Math.sin(st[2] || 0), qy = st[1] + px * Math.sin(st[2] || 0) + py * Math.cos(st[2] || 0);
+        out.push([at[0] + qx * Math.cos(at[2]) - qy * Math.sin(at[2]), at[1] + qx * Math.sin(at[2]) + qy * Math.cos(at[2]), z, ex.width || 0]); }
+      const h = d / 2, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h; x += ch * Math.cos(th + h); y += ch * Math.sin(th + h); th += d; }
+    return out; };
+  const bbox = (P) => P.reduce((b, [x, y]) => ({ x0: Math.min(b.x0, x), y0: Math.min(b.y0, y), x1: Math.max(b.x1, x), y1: Math.max(b.y1, y) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+
+  const ah = await runEx("Examples/CookieCutters/autoHelixCutter");
+  const helix = placedPts({ arcs: () => ah.cutter.arcs() }, [0, 0, 0]).filter((p) => p[2] > 5.05 && p[2] < 14.95 && p[3] !== 0);
+  const hb = bbox(helix), ob = bbox(placedPts(ah.cutter.outline, [0, 0, 0]));
+  const dmax = Math.max(Math.abs(hb.x0 - ob.x0), Math.abs(hb.y0 - ob.y0), Math.abs(hb.x1 - ob.x1), Math.abs(hb.y1 - ob.y1));
+  ok(dmax < 0.01, "v109a: duck autoHelix helix XY bbox matches the scaled duck outline within 0.01 mm (max diff " + dmax.toExponential(2) + ")");
+  let conn = 0; for (const a of ah.cutter.arcs()) { const ex = a[2] || {}; if (ex.width !== 0 && Math.abs(ex.dw || 0) > 0) conn++; }
+  ok(conn === 0, "v109a: duck blade (offset 0): no offset-step connectors in the helix (" + conn + ")");
+  const bw = await runEx("Examples/CookieCutters/brickworkCutter");
+  for (const [nm, r] of [["autoHelixCutter", ah], ["brickworkCutter", bw]]) {
+    const c3 = placedCentroid(r.cutter, [100, 100, 0]), c2 = placedCentroid(r.cutter.preview, [100, 100, 0]);
+    ok(Math.hypot(c2[0] - 100, c2[1] - 100) < 1e-6 && Math.hypot(c3[0] - 100, c3[1] - 100) < 0.05 && Math.hypot(c2[0] - c3[0], c2[1] - c3[1]) < 0.05,
+      "v109a: " + nm + " 2D preview centroid " + c2.map((v) => v.toFixed(3)) + " matches 3D " + c3.map((v) => v.toFixed(3)) + " at (100, 100)");
+  }
+  ok(bw.gallery === true && bw.cutter.opts.autoHelix === false && /placeat\(\[100, 100, 0\], primer\), placeat/.test(EXAMPLES["Examples/CookieCutters/brickworkCutter"]), "v109a: brickworkCutter is a Gallery example, all brickwork, primer first");
+  const fr = await runEx("Examples/CookieCutters/flangedRing");
+  const ring = placedPts(fr.ringPart, [100, 100, 0]).filter((p) => p[3] !== 0);
+  const hp = await runEx("Examples/hotendPrimer");
+  const Primer = hp.HotendPrimer;
+  const src = EXAMPLES["Examples/CookieCutters/flangedRing"];
+  const m = /placeat\(\[([\d.]+), ([\d.]+), 0\], primer\)/.exec(src);
+  const prim = placedPts(new Primer(7, 1, 4), [Number(m[1]), Number(m[2]), 0]);
+  let clear = Infinity; for (const a of ring) for (const b of prim) clear = Math.min(clear, Math.hypot(a[0] - b[0], a[1] - b[1]) - a[2] / 2 - b[2] / 2);
+  const rc = placedCentroid(fr.ringPart, [100, 100, 0]);
+  ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
+  ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
+  const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
+  ok(swa.includes("cutter-offline-v109a-20261223"), "v109a: SW cache name");
 }
 
 console.log(ONLY ? "v108 --only " + ONLY + ": " + n + " checks passed" : "v108: all " + n + " checks passed");

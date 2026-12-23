@@ -663,3 +663,10 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 * Gallery: `Examples/CookieCutters/CrossSections/onePiece`, `Examples/CookieCutters/autoHelixCutter` (duck, `autoHelix` switch), `Examples/CookieCutters/flangedRing`.
 * ToDos: uploaded .gcode in 3D deselects the script and shows the first 80 lines of the file read-only, label `<file> (uploaded G-code)`; removed the leftover "Page" label; editor font `Menlo, ui-monospace, monospace`; ISO font: closed θ at U+03B8, open-loop ϑ at U+03D1, new final sigma ς U+03C2, φ unchanged.
 * SW cutter-offline-v109-20261223. Tests: `node esp32-stream/host/test-v108.js --only v109`.
+
+## v109a: auto-helix and Gallery fixes
+* _helixAlong (and seamPose): a position within 1e-11 below an arc end or Ln now belongs to the next arc (Ln wraps to 0). Before, the lookup fell through to the last arc, which put heading changes into the duck helix about every 4 turns. Zero-length corner hinges are emitted once, like the brickwork beads. The duck blade (offset 0) gets no offset-step connectors.
+* onePieceCutter attaches a centred cutter.preview; autoHelixCutter render2D uses it, so the 2D preview matches the 3D placement.
+* flangedRing: ring centred at (100, 100); the ring hole (inner radius about 4.3 mm) is too small for the 7 mm primer, so the primer is at (128, 100) beside the ring, about 13 mm clear. render2D shows the 2D ringPreview + primer; renderGalleryPreview shows the ring in 3D (surface).
+* New Gallery example Examples/CookieCutters/brickworkCutter: duck on the one-piece cross-section, all brickwork layers (autoHelix: false), primer first.
+* SW cutter-offline-v109a-20261223. Tests: node esp32-stream/host/test-v108.js --only v109a.

@@ -693,10 +693,11 @@ export class SpineBrickwork extends Block {
     let i0 = 0;
     let f0 = 0;
     if (Ln > 0) {
-      const aa = ((a % Ln) + Ln) % Ln;
+      let aa = ((a % Ln) + Ln) % Ln;
+      if (aa >= Ln - 1e-11) aa = 0; // v109a: same boundary rule as _helixAlong
       i0 = n - 1;
       for (let i = 0; i < n; i++) {
-        if (S[i] > SEAM_EPS && aa >= C[i] - SEAM_EPS && aa < C[i + 1] - SEAM_EPS) {
+        if (S[i] > SEAM_EPS && C[i + 1] > aa + 1e-11 && aa >= C[i] - SEAM_EPS) {
           i0 = i;
           break;
         }
@@ -1040,13 +1041,36 @@ export class SpineBrickwork extends Block {
     const end = Math.min(H.total, H.s + len);
     let guard = 0;
     while (H.s < end - 1e-9 && guard++ < 1e7) {
-      const uu = ((H.u % Ln) + Ln) % Ln;
-      let i = n - 1;
-      for (let q = 0; q < n; q++) {
-        if (P.S[q] > SEAM_EPS && uu >= P.C[q] - SEAM_EPS && uu < P.C[q + 1] - SEAM_EPS) { i = q; break; }
+      // v109a: uu within 1e-11 below an arc end (or Ln) belongs to the next arc (wrapping Ln -> 0);
+      // the old SEAM_EPS window fell through to the last arc and emitted its bogus remainder.
+      let uu = ((H.u % Ln) + Ln) % Ln;
+      if (uu >= Ln - 1e-11) uu = 0;
+      // zero-length hinges at uu (corner turns), emitted once per position like the brickwork beads
+      if (H.hingeAt !== H.u) {
+        H.hingeAt = H.u;
+        for (let q = 0; q < n; q++) {
+          if (!(P.S[q] <= SEAM_EPS && Math.abs(P.T[q]) > 1e-12)) continue;
+          const at = P.C[q] >= Ln - 1e-11 ? 0 : P.C[q];
+          if (Math.abs(at - uu) > 1e-9) continue;
+          const tt = P.T[q];
+          let ss = offsetLength(0, tt, d);
+          if (ss < 0) ss = 0;
+          if (ss > 1e-12 || Math.abs(tt) > 1e-12) {
+            const hh = this._helixHl(H, H.s);
+            extra.width = H.w; extra.dw = 0; extra.hl = hh; extra.dhl = 0; extra.dz = 0;
+            extra.z = undefined; extra.speed = o.speed;
+            row[0] = ss; row[1] = tt;
+            yield row;
+            stepArc(cur, ss, tt);
+          }
+        }
       }
-      let arcLeft = P.C[i + 1] - uu;
-      if (!(arcLeft > 1e-9)) arcLeft = Ln; // degenerate
+      let i = -1;
+      for (let q = 0; q < n; q++) {
+        if (P.S[q] > SEAM_EPS && P.C[q + 1] > uu + 1e-11) { i = q; break; }
+      }
+      if (i < 0) break;
+      const arcLeft = P.C[i + 1] - uu;
       let ds = Math.min(end - H.s, arcLeft);
       // phase marks
       for (const mk of [Ln, H.m * Ln]) if (mk > H.s + 1e-9 && mk < H.s + ds - 1e-9) ds = mk - H.s;
@@ -1367,5 +1391,9 @@ export function onePieceCutter(outline, o = {}) {
   centerOn(cutter, shape);
   cutter.outline = shape;
   cutter.cross = cross;
+  // v109a: centroid-aligned 2D outline (like makeCutter), so the 2D preview matches the 3D placement
+  const preview = new Seq([shape]);
+  preview.start = cutter.start;
+  cutter.preview = preview;
   return cutter;
 }
