@@ -625,7 +625,13 @@ repl.ui = () => {
     async showGcode(source, printer) {
       last3d = null;
       const mesh = await ui.showGcode(source, printer);
-      setShownGcode((source && source.name) || "uploaded .gcode"); // v108p
+      let text = "";
+      try {
+        text = typeof source === "string" ? source : source && typeof source.text === "function" ? await source.text() : "";
+      } catch {
+        text = "";
+      }
+      setShownGcode((source && source.name) || "uploaded .gcode", text); // v108p / v109
       return mesh;
     },
   };
@@ -1247,6 +1253,7 @@ async function confirmLeaveExample() {
 
 function openExample(path, text = EXAMPLES[path], reveal = true) {
   if (typeof text !== "string") return;
+  if (shownGcode) setShownGcode(null); // v109
   examplePath = path;
   exampleDirty = false;
   exampleOriginal = text;
@@ -1322,6 +1329,7 @@ function showEditor(idx) {
 }
 
 async function openEditor(idx, reveal = true) {
+  if (shownGcode) setShownGcode(null); // v109: opening a script leaves the uploaded-G-code view
   if (!(await confirmLeaveExample())) return;
   if (reveal) revealEditor();
   showEditor(idx);
@@ -1473,12 +1481,59 @@ async function runOne(idx) {
 }
 
 /** v107e: a run starts with empty 2D and 3D views: a failed or empty run must not leave an earlier result standing */
-/** v108p: remember / forget an uploaded .gcode in the 3D view; while it is shown the editor label says the script is inactive */
-function setShownGcode(name) {
-  if (shownGcode === name) return;
+// v109: while an uploaded .gcode is shown in 3D, the script is deselected in the file tree and the editor shows
+// the start of the uploaded G-code (read-only) under the label "<file> (uploaded G-code)".
+const GCODE_VIEW_LINES = 80;
+const gcodeEditor = new ScriptWidget({
+  id: "script-gcode-view",
+  value: "",
+  name: "",
+  readOnly: true,
+  layout: { ...fill, height: "100%" },
+});
+let gcodeTreeSel = null; // file tree selection before the upload
+function gcodeHead(text) {
+  const lines = String(text || "").split(/\r?\n/);
+  if (lines.length <= GCODE_VIEW_LINES) return lines.join("\n");
+  return lines.slice(0, GCODE_VIEW_LINES).join("\n") + "\n; ... " + (lines.length - GCODE_VIEW_LINES) + " more lines (read-only view of the uploaded G-code)";
+}
+function showGcodeEditor(name, text) {
+  gcodeEditor.set("value", gcodeHead(text));
+  gcodeEditor.set("name", name);
+  gcodeEditor.save_changes();
+  scriptContainer.set("children", [gcodeEditor]);
+  scriptContainer.save_changes();
+  if (gcodeTreeSel === null) gcodeTreeSel = fileTree.get("selected") || "";
+  fileTree.set("selected", "");
+  fileTree.save_changes();
+  updateFilesHead();
+}
+function hideGcodeEditor() {
+  if (gcodeTreeSel !== null) {
+    fileTree.set("selected", gcodeTreeSel);
+    fileTree.save_changes();
+    gcodeTreeSel = null;
+    updateFilesHead();
+  }
+  const kids = scriptContainer.get("children") || [];
+  if (!kids.includes(gcodeEditor)) return;
+  if (examplePath) {
+    scriptContainer.set("children", [exampleEditor]);
+  } else if (editors[active]) {
+    scriptContainer.set("children", [editors[active]]);
+  }
+  scriptContainer.save_changes();
+  setExampleReadOnly();
+}
+/** v108p: remember / forget an uploaded .gcode in the 3D view; v109: deselect the script and show the G-code start */
+function setShownGcode(name, text) {
+  if (shownGcode === name && !(name && text != null)) return;
+  const was = shownGcode;
   shownGcode = name;
+  if (name) showGcodeEditor(name, text);
+  else if (was) hideGcodeEditor();
   const path = currentPath();
-  const label = name ? name + " (uploaded G-code; script inactive)" : examplePath ? path + " (" + (isDevicePath(path) ? "on the device" : "example") + ")" : path;
+  const label = name ? name + " (uploaded G-code)" : examplePath ? path + " (" + (isDevicePath(path) ? "on the device" : "example") + ")" : path;
   scriptNameLabel.set("value", '<span class="panel-label">' + label + "</span>");
   scriptNameLabel.save_changes();
 }
@@ -1960,6 +2015,10 @@ btnSaveCopy.onClick(() => {
 fileTree.on("msg:custom", (msg) => {
   if (!msg) return;
   if (msg.event === "select") {
+    if (shownGcode) {
+      gcodeTreeSel = null; // v109: the user's own selection wins
+      setShownGcode(null); // v109: selecting in the file tree leaves the uploaded-G-code view
+    }
     fileTree.set("selected", msg.id);
     fileTree.save_changes();
     updateFilesHead();

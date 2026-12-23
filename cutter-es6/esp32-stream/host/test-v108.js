@@ -615,7 +615,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   const seed = new DrawingRepl(); seed.hasUi = false; seed.consumeResult = false;
   for (const p of Object.keys(EXAMPLES)) { try { await seed.run(EXAMPLES[p], { scriptName: p }); } catch {} }
   const opted = [...seed.modules].filter(([p, e]) => p.startsWith("Examples/") && G.galleryOptIn(e.value)).map(([p]) => p).sort();
-  const want = ["Examples/CookieCutters/duckPlate", "Examples/CookieCutters/footballPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/spokeCamPlate"].sort();
+  const want = ["Examples/CookieCutters/autoHelixCutter", "Examples/CookieCutters/flangedRing", "Examples/CookieCutters/duckPlate", "Examples/CookieCutters/footballPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/spokeCamPlate"].sort();
   ok(JSON.stringify(opted) === JSON.stringify(want), "v108j: seeding registers the 7 cookie-cutter plates + spokeCamPlate (" + opted.join(", ") + ")");
   const pruned = G.pruneGallery({ "Examples/buildPlate": { thumb: null }, "Examples/spokeCamPlate": { thumb: null } }, (p) => EXAMPLES[p] != null);
   ok(!pruned["Examples/buildPlate"] && pruned["Examples/spokeCamPlate"], "v108j: stale Examples entries are pruned");
@@ -722,7 +722,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(/lod: "surface", \/\/ v108h/.test(cls), "v108k: Preview3dWidget default lod is surface");
   ok(replSrc.includes("lod: data.lod,") && replSrc.includes("lod: session.lod,"), "v108k: the chosen LOD is saved and restored with the session");
   ok(main.includes('options: LOD_LABELS') && main.includes('const LOD_LABELS = ["Full", "Lines", "Surface"];'), "v108k: Full / Lines / Surface stay selectable");
-  ok(/cutter-offline-v108[a-z]-2026122[01]/.test(sw), "v108k: SW cache name bumped (v108k or later)");
+  ok(/cutter-offline-v10(8[a-z]|9)-2026122[0-3]/.test(sw), "v108k: SW cache name bumped (v108k or later)");
 
   // specular: evaluate the Phong fragment shader's light / reflection on vertical walls
   const m = p3.match(/vec3 L = normalize\(vec3\(([-\d.]+), ([-\d.]+), ([-\d.]+)\) \+ 0\.5 \* V\);/);
@@ -856,7 +856,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(!main.includes('toolbar-title">Arc') && !main.includes("const toolbar = new HBox"), "v108l: no Arc title / empty top toolbar");
   ok(main.includes("children: [stageRow],"), "v108l: root layout holds only the stage row");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(/cutter-offline-v108[l-z]-2026122[01]/.test(sw), "v108l: SW cache name (v108l or later)");
+  ok(/cutter-offline-v10(8[l-z]|9)-2026122[0-3]/.test(sw), "v108l: SW cache name (v108l or later)");
 }
 
 
@@ -884,7 +884,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
 
   const font = F.parseFont(F.NORM_STROKE);
   const marks = [...font.keys()].filter((c) => c.charCodeAt(0) >= 0x300 && c.charCodeAt(0) <= 0x36f);
-  ok(font.size - marks.length === 189 && marks.length === 13, "v108n: bulge table has 189 glyphs + 13 combining marks (" + (font.size - marks.length) + " + " + marks.length + ")");
+  ok(font.size - marks.length === 191 && marks.length === 13, "v108n/v109: bulge table has 191 glyphs (189 + θ kept as ϑ, + ς) + 13 combining marks (" + (font.size - marks.length) + " + " + marks.length + ")");
   const asciiMissing = [...Array(95).keys()].map((i) => String.fromCharCode(32 + i)).filter((c) => !font.has(c));
   ok(asciiMissing.length === 0, "v108n: all printable ASCII glyphs present (incl. space, ^ ` |)");
   const greek = [..."ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψω"];
@@ -1005,7 +1005,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v108p-20261221") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v109-20261223") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1094,14 +1094,96 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v108p-20261221"), "v108p: SW cache name");
+  ok(sw.includes("cutter-offline-v109-20261223"), "v108p: SW cache name");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
   ok(/const plate = seq\(placeat\(\[115, 100, 0\], primer\), cam\);/.test(EXAMPLES["Examples/spokeCamPlate"]), "v108p: spokeCamPlate places the primer before the spokeCam");
   ok(mainSrc.includes("setShownGcode((source && source.name)") && mainSrc.includes("async function playShownGcode()"), "v108p: an uploaded .gcode shown in 3D is remembered");
   ok(mainSrc.includes('btn3dSimulate.onClick(() => (shownGcode ? playShownGcode() : simulateScript()));') && mainSrc.includes('btnEdSimulate.onClick(() => (shownGcode ? playShownGcode() : simulateScript()));') && mainSrc.includes('if (shownGcode) return playShownGcode();'), "v108p: 3D Play / Print Sim plays the uploaded .gcode instead of the active script");
-  ok(mainSrc.includes("uploaded G-code; script inactive") && mainSrc.includes("setShownGcode(null); // v108p: a script's 3D view again"), "v108p: the script is marked inactive while uploaded G-code is shown; a script's 3D view restores it");
+  ok(mainSrc.includes("(uploaded G-code") && mainSrc.includes("setShownGcode(null); // v108p: a script's 3D view again"), "v108p: the script is marked inactive while uploaded G-code is shown; a script's 3D view restores it");
+}
+
+// ---- v109: autoHelix brickwork, one-piece cross-section, ToDos (uploaded G-code view, "Page" label, Menlo, Greek θ ϑ ς) ----
+if (section("v109")) {
+  const BW = await import("../../es6/brickwork.js");
+  const { Arc: ArcB } = await import("../../es6/blocks.js");
+  const circ = new ArcB(2 * Math.PI * 30, 2 * Math.PI);
+  const rowsOf = (b) => { const o = []; for (const a of b.arcs()) o.push(a[0] + "," + a[1] + "," + JSON.stringify(a[2])); return o.join("\n"); };
+  ok(rowsOf(new BW.SpineBrickwork(circ, BW.spineCross(), { z1: 5 })) === rowsOf(new BW.SpineBrickwork(circ, BW.spineCross(), { z1: 5, autoHelix: false })), "v109: autoHelix false (default) leaves the brickwork unchanged");
+  const trace = (b) => {
+    let x = 0, y = 0, th = 0, z = 0, jumps = 0, drops = 0, tang = 0, prev = null, nan = 0, conn = 0;
+    const segs = [];
+    for (const a of b.arcs()) {
+      const s = a[0], d = a[1] || 0, ex = a[2] || {};
+      const pen = ex.width === 0;
+      const z0 = z;
+      z = ex.z != null ? ex.z : z + (ex.dz || 0);
+      if (![s, d, z, ex.width, ex.hl].every(Number.isFinite)) nan++;
+      if (!pen) {
+        if (prev && !prev.pen) {
+          if (Math.hypot(x - prev.x, y - prev.y) > 1e-6) jumps++;
+          const k = Math.abs(Math.atan2(Math.sin(th - prev.th), Math.cos(th - prev.th)));
+          if (k > 1e-6) tang++;
+        }
+        if (z < z0 - 1e-9) drops++;
+        const rising = Math.abs(ex.dz || 0) > 1e-12 || Math.abs(z / 0.2 - Math.round(z / 0.2)) > 1e-6;
+        const last = segs[segs.length - 1];
+        if (!last || last.rising !== rising) segs.push({ rising, z0, z1: z }); else last.z1 = z;
+      }
+      const h = d / 2, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+      x += ch * Math.cos(th + h); y += ch * Math.sin(th + h); th += d;
+      prev = { pen, x, y, th };
+    }
+    return { jumps, drops, tang, nan, z, segs };
+  };
+  const one = BW.onePieceCross();
+  const sp5 = [...BW.spansAt(one, 5.1)];
+  ok(sp5.length === 1 && Math.abs(sp5[0][1] - sp5[0][0] - 1.0) < 0.02, "v109: onePieceCross blade starts 1.0 mm wide at z = 5 " + JSON.stringify(sp5));
+  const auto = new BW.SpineBrickwork(circ, one, { autoHelix: true });
+  const ta = trace(auto);
+  ok(ta.jumps === 0 && ta.tang === 0 && ta.drops === 0 && ta.nan === 0, "v109: autoHelix one-piece: no pen-down jumps, no tangent breaks, z never drops, finite " + JSON.stringify({ j: ta.jumps, t: ta.tang, d: ta.drops, n: ta.nan }));
+  const hs = ta.segs.filter((s) => s.rising);
+  ok(hs.length === 1 && Math.abs(hs[0].z0 - 5) < 1e-6 && Math.abs(hs[0].z1 - 15) < 1e-6, "v109: autoHelix one-piece: one helical section z 5 → 15 " + JSON.stringify(hs));
+  ok(Math.abs(ta.z - 15) < 1e-6, "v109: autoHelix ends at the top of the cross-section (15)");
+  const all = new BW.SpineBrickwork(circ, one, {});
+  const two = BW.spineWithBlade(circ, BW.spineCross(), { z1: 5 });
+  const vAll = BW.printInfo(all, {}).volume, vAuto = BW.printInfo(auto, {}).volume, vTwo = BW.printInfo(two, {}).volume;
+  ok(Math.abs(vAuto - vAll) / vAll < 0.02, "v109: autoHelix volume within 2 % of all-brickwork one-piece (" + vAuto.toFixed(0) + " vs " + vAll.toFixed(0) + ")");
+  ok(vTwo > 0, "v109: two-piece spineWithBlade volume " + vTwo.toFixed(0));
+  const fl = new BW.SpineBrickwork(circ, BW.flangedCross(), { autoHelix: true });
+  const tf = trace(fl);
+  const hf = tf.segs.filter((s) => s.rising);
+  ok(tf.jumps === 0 && tf.tang === 0 && tf.drops === 0 && tf.nan === 0, "v109: flanged autoHelix: continuous pose, tangent and z " + JSON.stringify({ j: tf.jumps, t: tf.tang, d: tf.drops }));
+  ok(hf.length === 1 && hf[0].z0 > 2.5 && hf[0].z0 < 3.5 && hf[0].z1 > 7.5 && hf[0].z1 < 8.5, "v109: flanged: helix between the base and the rim " + JSON.stringify(hf));
+  const iH = tf.segs.findIndex((s) => s.rising);
+  ok(iH > 0 && tf.segs[iH + 1] && !tf.segs[iH + 1].rising && tf.segs[iH + 1].z1 > 10.9, "v109: flanged: multi-bead brickwork resumes on top of the helix up to z 11");
+  let biarcs = 0;
+  for (const a of fl.arcs()) { const ex = a[2] || {}; if (ex.width !== 0 && Math.abs(ex.dw || 0) > 0 && Math.abs(a[1] || 0) > 1e-9 && a[0] < 2) biarcs++; }
+  let anyConn = 0;
+  { let z = 0; for (const a of fl.arcs()) { const ex = a[2] || {}; const z0 = z; z = ex.z != null ? ex.z : z + (ex.dz || 0); if (ex.width !== 0 && z0 > 3.3 && z < 7.9 && a[0] > 0.5 && a[0] < 2.5 && Math.abs(a[1] || 0) > 1e-9) anyConn++; } }
+  ok(anyConn >= 10, "v109: flanged leaning wall: offset-step biarc connectors inside the helix (" + anyConn + ")");
+  const FONTP = await import("../../es6/shp-font.js");
+  const fm = FONTP.parseFont(FONTP.NORM_STROKE);
+  ok(fm.has("θ") && fm.has("ϑ") && fm.has("ς") && fm.has("φ"), "v109: ISO font has θ, ϑ, ς, φ");
+  ok(fm.get("θ").subs.length === 2 && fm.get("ϑ").subs.length === 1 && fm.get("ϑ").adv === 19, "v109: θ is the closed oval with bar, ϑ keeps the open-loop glyph");
+  ok(fm.get("φ").subs.length === 1, "v109: φ unchanged (open-loop)");
+  const uiSrc = readFileSync(new URL("../../es6/drawing-ui.js", import.meta.url), "utf8");
+  ok(!uiSrc.includes('label.textContent = "Page";'), "v109: leftover \"Page\" label removed from the 2D preview");
+  const css = readFileSync(new URL("../../drawing_anyui.css", import.meta.url), "utf8");
+  ok(css.includes("font-family: Menlo, ui-monospace, monospace;"), "v109: editor font Menlo first");
+  const ms = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
+  ok(ms.includes('fileTree.set("selected", "");') && ms.includes('name + " (uploaded G-code)"') && !ms.includes("uploaded G-code; script inactive"), "v109: uploaded .gcode deselects the script and labels the editor with the file name");
+  ok(ms.includes("const gcodeEditor = new ScriptWidget({") && ms.includes("GCODE_VIEW_LINES = 80") && ms.includes("scriptContainer.set(\"children\", [gcodeEditor]);"), "v109: editor shows the start of the uploaded G-code read-only");
+  for (const p of ["Examples/CookieCutters/CrossSections/onePiece", "Examples/CookieCutters/autoHelixCutter", "Examples/CookieCutters/flangedRing"]) {
+    const rr = new DrawingRepl();
+    let err = null;
+    try { await rr.run(EXAMPLES[p], { scriptName: p }); } catch (e) { err = e; }
+    ok(!err && rr.result && rr.result.name, "v109: " + p + " runs" + (err ? " (" + err.message + ")" : ""));
+  }
+  ok(/const plate = seq\(placeat\(\[100, 100, 0\], primer\)/.test(EXAMPLES["Examples/CookieCutters/autoHelixCutter"]) && /const plate = seq\(placeat\(\[100, 100, 0\], primer\)/.test(EXAMPLES["Examples/CookieCutters/flangedRing"]), "v109: primer first on the new Gallery examples");
+  const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
+  ok(sw9.includes("cutter-offline-v109-20261223"), "v109: SW cache name");
 }
 
 console.log(ONLY ? "v108 --only " + ONLY + ": " + n + " checks passed" : "v108: all " + n + " checks passed");

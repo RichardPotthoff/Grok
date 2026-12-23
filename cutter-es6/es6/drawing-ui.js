@@ -244,15 +244,12 @@ export function renderStage({ model, el }) {
   el.style.height = "100%";
   el.style.position = "relative";
 
-  const label = document.createElement("div");
-  label.className = "panel-label";
-  label.textContent = "Page";
   const canvas = document.createElement("canvas");
   canvas.style.width = "100%";
   canvas.style.height = "100%";
   canvas.style.display = "block";
   canvas.style.touchAction = "none";
-  el.append(label, canvas);
+  el.append(canvas);
 
   const cam = { x: 0, y: 0, scale: 24 };
   let dragging = null;

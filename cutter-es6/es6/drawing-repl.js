@@ -605,6 +605,91 @@ return {
 };
 `;
 
+
+export const CROSS_ONE_PIECE_SCRIPT = `// v109: one-piece cookie-cutter cross-section (spine + tapered blade in one outline).
+// Reuse: const { onePieceCross, makeOnePieceCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/onePiece")
+const { brickPreview, onePieceCross, onePieceCutter } = await load("brickwork");
+
+// One-piece cutter on an outline. autoHelix: false = all brickwork layers, true = single-walled blade as a helix.
+function makeOnePieceCutter(outline, o = {}) {
+  const cross = o.cross || onePieceCross(o);
+  return onePieceCutter(outline, { area: 2500, hs: 5.0, H: 10, hl: 0.2, ...o, cross });
+}
+
+const PRINTER = { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 };
+const cross = onePieceCross();
+const opts = { hl: 0.2, wmin: 0.5, wmax: 1.0, z0: 0 };
+
+return {
+  name: "onePieceCross",
+  onePieceCross,
+  makeOnePieceCutter,
+  PRINTER,
+  cross,
+  opts,
+  render2D: (ui) => ui.show(brickPreview(cross, opts), { name: "onePieceCross", width: 0.05 }),
+};
+`;
+
+export const AUTO_HELIX_SCRIPT = `// v109: duck cookie cutter from the one-piece cross-section.
+// autoHelix: false = all brickwork layers; true = brickwork base + helical blade (like the 2-piece spine + blade).
+const { seq, placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { duckOutline } = await load("Examples/CookieCutters/Outlines/duck");
+const { makeOnePieceCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/onePiece");
+const { HotendPrimer } = await load("Examples/hotendPrimer");
+
+const autoHelix = true; // switch to false for all-brickwork layers
+
+const primer = new HotendPrimer(7, 1, 4);
+const cutter = makeOnePieceCutter(duckOutline(), { area: 2500, autoHelix });
+const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], cutter));
+
+return {
+  name: "autoHelixCutter",
+  gallery: true,
+  cutter,
+  plate,
+  block: plate,
+  printer: PRINTER,
+  print3D: (p) => plate,
+  render3D: (ui, p) => ui.show3D(plate, p),
+  render2D: (ui) => {
+    ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
+    ui.show(placeat([100, 100, 0], cutter.outline), { name: "autoHelix", stroke: "ink", width: 2.5 });
+  },
+  info: (p) => printInfo(plate, p),
+};
+`;
+
+export const FLANGED_SCRIPT = `// v109: flanged ring, autoHelix: brickwork base -> helical leaning single wall -> brickwork rim on top.
+const { seq, placeat } = await load("blocks");
+const { printInfo, spine, flangedCross, brickPreview } = await load("brickwork");
+const { circleOutline } = await load("Examples/CookieCutters/Outlines/circle");
+const { HotendPrimer } = await load("Examples/hotendPrimer");
+
+const primer = new HotendPrimer(7, 1, 4);
+const ringPart = spine(circleOutline(), flangedCross(), { autoHelix: true, hl: 0.2, wmin: 0.5, wmax: 1.0 });
+const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], ringPart));
+const PRINTER = { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 };
+
+return {
+  name: "flangedRing",
+  gallery: true,
+  ringPart,
+  plate,
+  block: plate,
+  printer: PRINTER,
+  print3D: (p) => plate,
+  render3D: (ui, p) => ui.show3D(plate, p),
+  render2D: (ui) => {
+    ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
+    ui.show(placeat([100, 100, 0], ringPart), { name: "flanged", stroke: "ink" });
+  },
+  info: (p) => printInfo(plate, p),
+};
+`;
+
 export const EXAMPLES = {
   // v108i: modular CookieCutters (Outlines, CrossSections, ready-to-print plates with gallery: true)
   "Examples/CookieCutters/Outlines/circle": OUTLINE_CIRCLE_SCRIPT,
@@ -616,6 +701,9 @@ export const EXAMPLES = {
   "Examples/CookieCutters/Outlines/roundedRect": OUTLINE_ROUNDED_RECT_SCRIPT,
   "Examples/CookieCutters/Outlines/football": OUTLINE_FOOTBALL_SCRIPT, // v108o
   "Examples/CookieCutters/CrossSections/standard": CROSS_STANDARD_SCRIPT,
+  "Examples/CookieCutters/CrossSections/onePiece": CROSS_ONE_PIECE_SCRIPT, // v109
+  "Examples/CookieCutters/autoHelixCutter": AUTO_HELIX_SCRIPT, // v109
+  "Examples/CookieCutters/flangedRing": FLANGED_SCRIPT, // v109
   "Examples/CookieCutters/duckPlate": DUCK_PLATE_SCRIPT,
   "Examples/CookieCutters/footballPlate": PLATE_FOOTBALL_SCRIPT, // v108o
   "Examples/CookieCutters/starPlate": STAR_PLATE_SCRIPT,
