@@ -661,7 +661,8 @@ return {
 `;
 
 export const FLANGED_SCRIPT = `// v109b: flanged ring from 3 stacked parts (not a cookie cutter): brickwork bottom flange (z 0…2),
-// revolvedHelix sleeve (z 2…10, radius and wall width vary with z), brickwork top flange (z 10…12).
+// revolvedHelix sleeve (z 2…10, radius and wall width vary with z), brickwork top flange (z 10…14,
+// v109c: starts on the sleeve's top bead and flares out at 45°).
 // Ring centred at (100, 100); the 7 mm primer sits beside it (the ring hole is too small for it).
 const blocks = await load("blocks");
 const { seq, placeat, centerOn, seg, turn } = blocks;
@@ -687,12 +688,29 @@ function flangeCross(x0, x1, z0, z1) {
   }
   return seq(...items);
 }
+// closed polygon cross-section through pts ([x = offset, y = z]), starting at the origin like flangeCross
+function polyCross(pts) {
+  const [x0, z0] = pts[0];
+  const items = [turn(Math.atan2(z0, x0)), seg(Math.hypot(x0, z0), 0, { width: 0 }), turn(-Math.atan2(z0, x0))];
+  let h = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
+    const a = Math.atan2(by - ay, bx - ax);
+    items.push(turn(a - h), seg(Math.hypot(bx - ax, by - ay)));
+    h = a;
+  }
+  return seq(...items);
+}
 
 const bottom = spine(ringOutline, flangeCross(-3, 3, 0, 2), { hl, wmin: 0.5, wmax: 1.0, z0: 0, z1: 2 });
 centerOn(bottom, ringOutline);
 // sleeve: cone from the ring radius R at z 2 to R + 2 at z 10, wall 0.9 → 0.7 mm
 const sleeve = revolvedHelix((z) => R + 2 * (z - 2) / 8, 8, { z0: 2, hl, width: (z) => 0.9 - 0.2 * (z - 2) / 8 });
-const top = spine(ringOutline, flangeCross(-3, 3, 10, 12), { hl, wmin: 0.5, wmax: 1.0, z0: 10, z1: 12 });
+// v109c: the top flange starts on the sleeve's top bead (offsets 1.65…2.35 at z 10) and flares out at 45°
+// to offsets -1…3 at z 12.65 / 10.65, then straight up to the flat top at z 14 (no unsupported overhang)
+// (the spine mirrors the cross-section x, so the polygon is written with negated offsets)
+const topCross = polyCross([[-1.65, 10], [1, 12.65], [1, 14], [-3, 14], [-3, 10.65], [-2.35, 10]]);
+const top = spine(ringOutline, topCross, { hl, wmin: 0.5, wmax: 1.0, z0: 10, z1: 14 });
 centerOn(top, ringOutline);
 // the 3 parts placed in the ring's own frame (centres at (0, 0)); a seq of placeats is not placed again as a whole
 const ringPart = seq(placeat([0, 0, 0], bottom), placeat([0, 0, 0, 2], sleeve), placeat([0, 0, 0, 10], top));

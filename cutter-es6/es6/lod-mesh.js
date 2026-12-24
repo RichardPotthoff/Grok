@@ -632,12 +632,41 @@ function addSpokeMeshSurface(tri, block, pose, tol) {
   return true;
 }
 
+// v109c: RevolvedHelix surface — the closed wall profile (r(z) +/- w(z)/2, z) swept around the axis.
+// pose is the world start pose of the sleeve: (r(z0), 0) heading +pi/2 in its own frame, so the axis centre
+// lies r(z0) to the left of it. Side normals follow the profile slope; the flat top / bottom caps are creased
+// (cap normals +z / -z). Rings every <= 0.5 mm in z keep curved r(z) profiles accurate.
+function addRevolvedHelixSurface(tri, blk, pose, tol) {
+  const z0 = blk.z0, z1 = blk.z1;
+  const r0 = blk.r(z0);
+  const th = pose[2] || 0;
+  const cx = pose[0] - r0 * Math.sin(th), cy = pose[1] + r0 * Math.cos(th);
+  const R = Math.max(Math.abs(r0), 1e-6);
+  const n = Math.max(24, Math.min(360, Math.ceil(Math.PI / Math.acos(Math.max(-1, 1 - tol / R)))));
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = (2 * Math.PI * i) / n, c = Math.cos(a), sn = Math.sin(a);
+    pts.push({ x: cx + R * c, y: cy + R * sn, nx: c, ny: sn });
+  }
+  const nz = Math.max(1, Math.ceil((z1 - z0) / 0.5 - 1e-9));
+  const outer = [], inner = [];
+  for (let k = 0; k <= nz; k++) {
+    const z = z0 + ((z1 - z0) * k) / nz;
+    const r = blk.r(z), hw = Math.abs(blk.w(z)) / 2;
+    outer.push({ u: r + hw - R, z });
+    inner.push({ u: r - hw - R, z });
+  }
+  // CCW profile in (u, z): bottom inner -> bottom outer -> up the outside -> top inner -> down the inside
+  const cross = [inner[0], ...outer, ...inner.slice(1).reverse()];
+  tri.addSweep({ pts, closed: true }, cross);
+}
+
 // ---- "surface" mode: recursive block-tree walker --------------------------------------------
 
 function hasStructuredChild(block) {
   if (!block || typeof block !== "object") return false;
   const t = block.type;
-  if (t === "spine" || t === "helix" || t === "spokemesh" || t === "stack" || t === "placeat") return true;
+  if (t === "spine" || t === "helix" || t === "revolvedHelix" || t === "spokemesh" || t === "stack" || t === "placeat") return true;
   if (t === "seq" && Array.isArray(block.items)) return block.items.some(hasStructuredChild);
   return false;
 }
@@ -725,6 +754,12 @@ export function surfaceMesh(block, printer = {}) {
         { u: -wt, z: z1 },
       ];
       tri.addSweep(sample, cross);
+      return;
+    }
+
+    if (t === "revolvedHelix" && typeof blk.r === "function") {
+      counts.revolvedHelix = (counts.revolvedHelix || 0) + 1;
+      addRevolvedHelixSurface(tri, blk, pose, tol);
       return;
     }
 

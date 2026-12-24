@@ -1010,7 +1010,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v109b-20261224") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v109c-20261224") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1099,7 +1099,7 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v109b-20261224"), "v108p: SW cache name (v109b)");
+  ok(sw.includes("cutter-offline-v109c-20261224"), "v108p: SW cache name (v109c)");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
@@ -1142,7 +1142,7 @@ if (section("v109")) {
   }
   ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v109b-20261224"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v109c-20261224"), "v109: SW cache name");
 }
 
 
@@ -1184,7 +1184,7 @@ if (section("v109a")) {
   ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
   ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
   const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(swa.includes("cutter-offline-v109b-20261224"), "v109a: SW cache name (v109b)");
+  ok(swa.includes("cutter-offline-v109c-20261224"), "v109a: SW cache name (v109b)");
 }
 
 
@@ -1232,13 +1232,13 @@ if (section("v109b")) {
     "v109b: flangedRing = brickwork bottom flange + revolvedHelix sleeve + brickwork top flange (z0 10)");
   const zr = (b) => { const t = [0, 0, 0, 0]; let lo = Infinity, hi = -Infinity, n = 0; for (const a of b.arcs()) { t[3] = 0; trackRow(t, a); lo = Math.min(lo, t[3]); hi = Math.max(hi, t[3]); n++; } return [lo, hi, n]; };
   const zb = zr(fr.bottom), zt = zr(fr.top);
-  ok(Math.abs(zb[0] - 0.2) < 1e-9 && Math.abs(zb[1] - 2) < 1e-9 && Math.abs(zt[0] - 10.2) < 1e-9 && Math.abs(zt[1] - 12) < 1e-9 && zt[2] > 100,
-    "v109b: bottom flange z 0.2..2, top flange z 10.2..12 with z0 = 10 (" + JSON.stringify([zb, zt]) + ")");
+  ok(Math.abs(zb[0] - 0.2) < 1e-9 && Math.abs(zb[1] - 2) < 1e-9 && Math.abs(zt[0] - 10.2) < 1e-9 && Math.abs(zt[1] - 14) < 1e-9 && zt[2] > 100,
+    "v109b: bottom flange z 0.2..2, top flange z 10.2..14 (v109c) with z0 = 10 (" + JSON.stringify([zb, zt]) + ")");
   // plate: z never drops below the previous part, sleeve z 2..10 between them
   const tp = [0, 0, 0, 0];
   let sleeveMin = Infinity, sleeveMax = -Infinity, zmax = 0;
   for (const a of fr.plate.arcs()) { trackRow(tp, a); const ex = a[2] || {}; zmax = Math.max(zmax, tp[3]); if (ex.dz && ex.width) { sleeveMin = Math.min(sleeveMin, tp[3]); sleeveMax = Math.max(sleeveMax, tp[3]); } }
-  ok(Math.abs(zmax - 12) < 1e-9 && sleeveMin > 2 && sleeveMax <= 10 + 1e-9, "v109b: plate reaches z 12; sleeve rows rise between z 2 and 10 (" + sleeveMin.toFixed(2) + ".." + sleeveMax.toFixed(2) + ")");
+  ok(Math.abs(zmax - 14) < 1e-9 && sleeveMin > 2 && sleeveMax <= 10 + 1e-9, "v109b: plate reaches z 14 (v109c); sleeve rows rise between z 2 and 10 (" + sleeveMin.toFixed(2) + ".." + sleeveMax.toFixed(2) + ")");
   const xs = [];
   { const t = [0, 0, 0, 0]; for (const a of fr.plate.arcs()) { trackRow(t, a); const ex = a[2] || {}; if (ex.dz && ex.width) xs.push(Math.hypot(t[0] - 100, t[1] - 100)); } }
   ok(Math.min(...xs) > 7.5 && Math.max(...xs) < 10.5, "v109b: sleeve centred at (100, 100), radius 7.96 .. 9.96 (" + Math.min(...xs).toFixed(2) + ".." + Math.max(...xs).toFixed(2) + ")");
@@ -1272,6 +1272,77 @@ if (section("v109b")) {
   ok(typeof shape.flatten === "undefined", "v109b: Block.flatten removed");
   const tp2 = shape.turtlePath();
   ok(tp2.length === 5 && tp2[0][0] === 10, "v109b: turtlePath iterates arcs directly");
+}
+
+// ---- v109c: spokeCam loops, RevolvedHelix surface mesh, flangedRing top flange support ----
+if (section("v109c")) {
+  const B = await import("../../es6/blocks.js");
+  const { trackRow } = B;
+  const L = await import("../../es6/lod-mesh.js");
+  const runEx = async (p) => { const rr = new DrawingRepl(); rr.source = async (k) => EXAMPLES[k]; rr.consumeResult = false; await rr.run(EXAMPLES[p], { scriptName: p }); return rr.result; };
+  // (a) spokeCam / spokeCamPlate: no arcs turning more than 180 deg (Slice / Ata are reused and mutated, so not cached)
+  for (const key of ["Examples/spokeCam", "Examples/spokeCamPlate"]) {
+    const r = await runEx(key);
+    const blk = r.block || r.print3D(r.printer);
+    let big = 0, n = 0;
+    for (const a of blk.arcs()) { n++; if (Math.abs(a[1]) > Math.PI + 1e-6) big++; }
+    ok(n > 1000 && big === 0, "v109c: " + key + " has 0 arcs turning > 180 deg (" + big + " of " + n + ")");
+  }
+  ok(new B.Slice(new B.Arc(5, 0), 0, 1)._cacheable({}) === false && new B.Ata()._cacheable({}) === false, "v109c: Slice and Ata are not cached");
+
+  // (b) RevolvedHelix surface mesh
+  const fr = await runEx("Examples/flangedRing");
+  const R = 50 / (2 * Math.PI);
+  const tris = (m) => { const out = []; for (let t = 0; t < m.indices.length; t += 3) out.push([0, 1, 2].map((k) => { const o = m.indices[t + k] * 6; return [...m.vertices.slice(o, o + 6)]; })); return out; };
+  const ext = (m, C, lo, hi) => { const v = m.vertices; let a = [Infinity, -Infinity, Infinity, -Infinity]; for (let i = 0; i < v.length; i += 6) { const z = v[i + 2]; if (z >= lo - 1e-4 && z <= hi + 1e-4) { const rho = Math.hypot(v[i] - C[0], v[i + 1] - C[1]); a = [Math.min(a[0], rho), Math.max(a[1], rho), Math.min(a[2], z), Math.max(a[3], z)]; } } return a; };
+  const sl = L.surfaceMesh(fr.sleeve, fr.printer);
+  ok(sl.kind === "surface" && sl.counts.fallback === 0 && sl.counts.revolvedHelix === 1 && sl.indices.length / 3 > 100,
+    "v109c: surfaceMesh(sleeve) builds a RevolvedHelix surface (" + sl.indices.length / 3 + " tris, fallback " + sl.counts.fallback + ")");
+  let outer = 0, inner = 0, top = 0, bot = 0, bad = 0;
+  for (const P of tris(sl)) {
+    const c = [0, 1, 2].map((k) => (P[0][k] + P[1][k] + P[2][k]) / 3), n = P[0].slice(3);
+    const rho = Math.hypot(c[0], c[1] - R), zspan = Math.max(...P.map((p) => p[2])) - Math.min(...P.map((p) => p[2]));
+    if (zspan < 1e-6) { if (Math.abs(c[2] - 2) < 1e-4) { bot++; if (!(n[2] < -0.99)) bad++; } else { top++; if (!(n[2] > 0.99)) bad++; } continue; }
+    const rad = (n[0] * c[0] + n[1] * (c[1] - R)) / rho;
+    if (rho > fr.sleeve.r(c[2])) { outer++; if (!(rad > 0.9)) bad++; } else { inner++; if (!(rad < -0.9)) bad++; }
+  }
+  ok(outer > 0 && inner > 0 && top > 0 && bot > 0 && bad === 0,
+    "v109c: sleeve surface normals outward (outer " + outer + ", inner " + inner + ", top " + top + ", bottom " + bot + ", bad " + bad + ")");
+  const e0 = ext(sl, [0, R], 2, 10);
+  ok(Math.abs(e0[0] - (fr.sleeve.r(2) - fr.sleeve.w(2) / 2)) < 1e-3 && Math.abs(e0[1] - (fr.sleeve.r(10) + fr.sleeve.w(10) / 2)) < 1e-3,
+    "v109c: unplaced sleeve surface centred like the spine frame (centre (0, R))");
+  for (const [nm, blk, C] of [["ringPart", fr.ringPart, [0, 0]], ["plate", fr.plate, [100, 100]]]) {
+    const m = L.surfaceMesh(blk, fr.printer);
+    const want = nm === "ringPart" ? 0 : 1; // plate: the primer stays a line fallback
+    ok(m.kind === "surface" && m.counts.fallback === want && m.counts.revolvedHelix === 1 && m.counts.spine === 2,
+      "v109c: surfaceMesh(" + nm + ") has the sleeve surface, fallback " + m.counts.fallback + " (" + JSON.stringify(m.counts) + ")");
+    const mid = ext(m, C, 5.5, 6.5);
+    const lo = Math.min(fr.sleeve.r(5.5) - fr.sleeve.w(5.5) / 2, fr.sleeve.r(6.5) - fr.sleeve.w(6.5) / 2);
+    const hi = Math.max(fr.sleeve.r(5.5) + fr.sleeve.w(5.5) / 2, fr.sleeve.r(6.5) + fr.sleeve.w(6.5) / 2);
+    ok(Math.abs(mid[0] - lo) < 1e-3 && Math.abs(mid[1] - hi) < 1e-3, "v109c: " + nm + " sleeve surface aligned radially with the bead (" + mid[0].toFixed(4) + ".." + mid[1].toFixed(4) + ")");
+    const all = ext(m, C, -1, 99), bottom = ext(m, C, 0, 1.9);
+    ok(Math.abs(all[2]) < 1e-6 && Math.abs(all[3] - 14) < 1e-6, "v109c: " + nm + " surface z 0..14");
+    ok(Math.abs(bottom[0] - (R - 3)) < 1e-3 && Math.abs(bottom[1] - (R + 3)) < 1e-3, "v109c: " + nm + " bottom flange offsets -3..3");
+  }
+  const rp = L.surfaceMesh(fr.ringPart, fr.printer);
+  const topMid = ext(rp, [0, 0], 13, 14);
+  ok(Math.abs(topMid[0] - (R - 1)) < 1e-3 && Math.abs(topMid[1] - (R + 3)) < 1e-3, "v109c: top flange surface offsets -1..3 at the top (" + (topMid[0] - R).toFixed(3) + ".." + (topMid[1] - R).toFixed(3) + ")");
+
+  // (c) top flange first layer sits on the sleeve's top bead (offsets 1.65..2.35), 45 deg flares
+  const span = (blk, C, z) => { const t = [0, 0, 0, 0]; let a = [Infinity, -Infinity]; for (const row of blk.arcs()) { const s = [...t]; trackRow(t, row); const e = row[2] || {}; if (!(e.width > 0)) continue; for (let k = 0; k <= 6; k++) { const q = [...s]; trackRow(q, [row[0] * k / 6, row[1] * k / 6, e]); if (Math.abs(q[3] - z) > 1e-6) continue; const rho = Math.hypot(q[0] - C[0], q[1] - C[1]); a = [Math.min(a[0], rho - e.width / 2), Math.max(a[1], rho + e.width / 2)]; } } return a; };
+  const first = span(fr.top, [0, R], 10.2);
+  ok(first[0] - R < 1.65 && first[1] - R > 2.35 && Math.abs(first[0] - R - 1.55) < 0.02 && Math.abs(first[1] - R - 2.45) < 0.02,
+    "v109c: top flange first layer (z 10.2) covers the sleeve top bead 1.65..2.35 (" + (first[0] - R).toFixed(2) + ".." + (first[1] - R).toFixed(2) + ")");
+  const sleeveTop = span(fr.ringPart, [0, 0], 10);
+  ok(Math.abs(sleeveTop[0] - R - 1.65) < 0.05 && Math.abs(sleeveTop[1] - R - 2.35) < 0.02, "v109c: sleeve top bead offsets 1.65..2.35 (" + (sleeveTop[0] - R).toFixed(2) + ".." + (sleeveTop[1] - R).toFixed(2) + ")");
+  const zt14 = span(fr.top, [0, R], 14);
+  ok(Math.abs(zt14[0] - R + 1) < 0.05 && Math.abs(zt14[1] - R - 3) < 0.05, "v109c: top flange top layer offsets -1..3");
+  // primer clearance
+  { const t = [0, 0, 0, 0]; let primLo = Infinity;
+    for (const a of fr.plate.arcs()) { const s = [...t]; trackRow(t, a); const e = a[2] || {}; const hw = (e.width || 0) / 2; if (!(e.width > 0)) continue; for (let k = 0; k <= 4; k++) { const q = [...s]; trackRow(q, [a[0] * k / 4, a[1] * k / 4, e]); if (q[0] > 117) primLo = Math.min(primLo, q[0] - hw); } }
+    const gap = primLo - (100 + R + 3);
+    ok(gap > 10, "v109c: primer clearance to the ring outer edge > 10 mm (" + gap.toFixed(2) + ")");
+  }
 }
 
 console.log(ONLY ? "v108 --only " + ONLY + ": " + n + " checks passed" : "v108: all " + n + " checks passed");

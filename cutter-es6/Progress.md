@@ -681,3 +681,10 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 * Removed unused exports ataArcsBuf (ata.js), ctxKey (blocks.js), emptyPath and evalTurtle (turtle-cmd.js). encloseCircles is now used by the composed bounds.
 * Benchmark (area 2500, no primer, median of 3), XS arcs / G-code ms: duckPlate 26 / 214 -> 25 / 216; brickworkCutter 57 / 243 -> 54 / 241; flangedRing (old autoHelix) 56 / 105 -> new 3-part 7 / 58. XS live RAM unchanged (~0.65-0.67 MB).
 * SW cutter-offline-v109b-20261224. Tests: node esp32-stream/host/test-v108.js --only v109b.
+
+## v109c: spokeCam loops fix, RevolvedHelix surface mesh, flangedRing top flange support
+
+* blocks.js: Slice and Ata override _cacheable() to return false (both are reused and mutated in place, e.g. spoke-mesh.js changes Slice.from / to), which fixes the v109b lazy _iface cache returning a stale interface. Examples/spokeCam and Examples/spokeCamPlate are back to 0 arcs turning > 180 deg (1089 in v109b).
+* lod-mesh.js: "surface" LOD draws RevolvedHelix: the closed wall profile (r(z) +/- w(z)/2, z) is swept around the axis (rings every <= 0.5 mm in z). The axis centre is r(z0) to the left of the incoming start pose, so placed and unplaced sleeves line up with the spine flanges. Side normals follow the profile slope; top / bottom caps are flat (+z / -z). surfaceMesh(ringPart) fallback 0 (plate: only the primer lines).
+* Examples/flangedRing: the top flange (z 10..14, z0 10) starts on the sleeve's top bead (offsets 1.65..2.35 at z 10) and flares at 45 deg to offsets -1..3 (outer reaches 3 at z 10.65, inner reaches -1 at z 12.65), then straight up to z 14. The spine mirrors the cross-section x, so the polygon is written with negated offsets. First layer at z 10.2 spans 1.55..2.45.
+* SW cutter-offline-v109c-20261224. Tests: node esp32-stream/host/test-v108.js --only v109c.

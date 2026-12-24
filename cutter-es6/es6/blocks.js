@@ -1120,6 +1120,11 @@ export class Ata extends Seq {
     this.children = this.items;
   }
 
+  /** v109c: Ata is re-initialized in place (init) and reused, so its results must not be cached. */
+  _cacheable(_ctx) {
+    return false;
+  }
+
   /**
    * Arc, tangent, arc from pose 'from' to pose 'to' (written in the start frame). r0 and r1 are signed radii
    * (positive = left); rt curves the tangent (omitted or +/-Infinity: straight). Returns this, or a Paint of this
@@ -2034,6 +2039,11 @@ export class Slice extends Block {
     this.from = Number(from) || 0;
     this.to = Number(to);
     if (!Number.isFinite(this.to)) this.to = Infinity;
+  }
+
+  /** v109c: spoke meshes reuse one Slice and change from / to, so its results must not be cached. */
+  _cacheable(_ctx) {
+    return false;
   }
 
   computeLength(ctx) {
