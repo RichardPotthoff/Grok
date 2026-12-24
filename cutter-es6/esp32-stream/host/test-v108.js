@@ -1010,7 +1010,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v110-20261224") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v110a-20261224") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1099,7 +1099,7 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v110-20261224"), "v108p: SW cache name (v109c)");
+  ok(sw.includes("cutter-offline-v110a-20261224"), "v108p: SW cache name (v109c)");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
@@ -1142,7 +1142,7 @@ if (section("v109")) {
   }
   ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v110-20261224"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v110a-20261224"), "v109: SW cache name");
 }
 
 
@@ -1184,7 +1184,7 @@ if (section("v109a")) {
   ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
   ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
   const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(swa.includes("cutter-offline-v110-20261224"), "v109a: SW cache name (v109b)");
+  ok(swa.includes("cutter-offline-v110a-20261224"), "v109a: SW cache name (v109b)");
 }
 
 
@@ -1443,12 +1443,9 @@ if (section("v110")) {
     ok(b.n !== a.n && b2.shell.starts === 2 && Math.abs(b.rmax - 11) < 1e-6 && b2.params === r.params && typeof b2.build === "function", "v110: build(values) rebuilds the thread (" + a.n + " -> " + b.n + " rows, rTip 11)");
     const b3 = r.build({ height: 6 });
     ok(Math.abs(ext(b3.shell).zmax - 6) < 1e-9, "v110: build({height: 6}) gives a 6 mm shell");
-    // primer clearance
-    const tr = [0, 0, 0, 0]; let primLo = Infinity, shellHi = -Infinity;
-    for (const row of copyRows(r.plate)) { const s = [...tr]; trackRow(tr, row); const e = row[2] || {}; if (!(e.width > 0)) continue; for (let k = 0; k <= 4; k++) { const q = [...s]; trackRow(q, [row[0] * k / 4, row[1] * k / 4, e]); if (q[0] > 112) primLo = Math.min(primLo, q[0] - e.width / 2); else shellHi = Math.max(shellHi, q[0] + e.width / 2); } }
-    ok(primLo - shellHi > 5, "v110: primer clearance to the thread shell > 5 mm (" + (primLo - shellHi).toFixed(2) + ")");
-    const m = L.surfaceMesh(r.plate, r.printer);
-    ok(m.counts.threadShell === 1, "v110: example plate surface shows the thread (" + JSON.stringify(m.counts) + ")");
+    // v110a: primer-free part designer (use Add to Plate for printable plate with primer)
+    const m = L.surfaceMesh(r.block, r.printer);
+    ok(m.counts.threadShell === 1 && m.counts.fallback === 0, "v110: example surface shows the thread (" + JSON.stringify(m.counts) + ")");
   }
 
   // (f) Params pane in the app
@@ -1456,8 +1453,165 @@ if (section("v110")) {
     const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
     const css = readFileSync(new URL("../../drawing_anyui.css", import.meta.url), "utf8");
     ok(/"params", "log"/.test(main) && main.includes('mkRailBtn("Params", RAIL.params)') && main.includes("params: paramsPanel"), "v110: Params view on both side rails");
-    ok(main.includes("paramsChanged(name, result)") && main.includes("params-reset") && main.includes("No parameters for this script"), "v110: Params pane fills from a result's params / build, Reset, empty state");
+    ok(main.includes("paramsChanged(name, result)") && main.includes("btnParamsReset") && main.includes("No parameters for this script"), "v110: Params pane fills from a result's params / build, Reset, empty state");
     ok(css.includes(".params-view"), "v110: Params pane CSS");
+  }
+}
+
+// ---- v110a: Helical twist-extrusion mesh, trait-synced anyui controls, Copy & Add to Plate ----
+if (section("v110a")) {
+  const { readFileSync } = await import("node:fs");
+  const W = await import("../../es6/brickwork.js");
+  const L = await import("../../es6/lod-mesh.js");
+  const { trackRow } = await import("../../es6/blocks.js");
+  const PS = await import("../../es6/plate-snippet.js");
+  const FloatSlider = (await import("../../anyui/float-slider-cls.js")).default;
+  const IntSlider = (await import("../../anyui/int-slider-cls.js")).default;
+  const Checkbox = (await import("../../anyui/checkbox-cls.js")).default;
+  const TAU = 2 * Math.PI;
+
+  // (a) Helical twist-extrusion surface mesh: exact twisted normals, alignment with arcs(), compact verts
+  for (const opts of [
+    { pitch: 6, starts: 1, leftHand: false },
+    { pitch: 6, starts: 1, leftHand: true },
+    { pitch: 6, starts: 2, leftHand: false },
+    { rTip: 7 },
+  ]) {
+    const t = W.threadShell(opts);
+    const m = L.surfaceMesh(t, { tol: 0.02 });
+    const nVerts = m.vertices.length / 6, nTris = m.indices.length / 3;
+    ok(m.counts.fallback === 0 && m.counts.threadShell === 1, "v110a: twisted mesh fallback=0 for " + JSON.stringify(opts) + " (" + nVerts + " verts, " + nTris + " tris)");
+    ok(nVerts < 20000 && nTris < 40000, "v110a: shared-vertex twisted mesh is compact (" + nVerts + " verts, " + nTris + " tris)");
+
+    // Verify exact twisted side-wall normal orthogonality: |N · dX/dz| < 1e-6 and outward/inward radial sign
+    const v = m.vertices, C = [0, t.rValley];
+    const omega = t.cylinder ? 0 : (t.hand * TAU) / (t.starts * t.pitch);
+    let maxDzDot = 0, outerCount = 0, innerCount = 0, badUnit = 0;
+    for (let i = 0; i < v.length; i += 6) {
+      const nx = v[i + 3], ny = v[i + 4], nz = v[i + 5];
+      const nlen = Math.hypot(nx, ny, nz);
+      if (Math.abs(nlen - 1) > 1e-5) badUnit++;
+      if (Math.abs(nz) > 0.999) continue; // cap vertex
+      const dx = v[i] - C[0], dy = v[i + 1] - C[1];
+      // dX/dz at (dx, dy) around axis C is (-omega * dy, omega * dx, 1)
+      const dzDot = Math.abs(nx * (-omega * dy) + ny * (omega * dx) + nz);
+      if (dzDot > maxDzDot) maxDzDot = dzDot;
+      if (nx * dx + ny * dy > 0) outerCount++; else innerCount++;
+    }
+    ok(badUnit === 0 && maxDzDot < 1e-5 && outerCount > 0 && innerCount === outerCount,
+      "v110a: twisted side normals unit & orthogonal to dX/dz (maxDot=" + maxDzDot.toExponential(2) + ", outer=" + outerCount + ", inner=" + innerCount + ")");
+
+    // Verify bead-to-mesh alignment (right-hand, left-hand, multi-start) < 0.05 mm
+    const z0Outer = [];
+    for (let i = 0; i < v.length; i += 6) {
+      if (Math.abs(v[i + 2] - t.z0) < 1e-6 && Math.abs(v[i + 5]) < 0.99) {
+        const dx = v[i] - C[0], dy = v[i + 1] - C[1];
+        if (dx * v[i + 3] + dy * v[i + 4] > 0) {
+          const a = ((Math.atan2(dy, dx) + Math.PI / 2) % TAU + TAU) % TAU;
+          z0Outer.push({ a, r: Math.hypot(dx, dy) });
+        }
+      }
+    }
+    const rAtA = (a) => {
+      const aa = ((a % TAU) + TAU) % TAU;
+      let best = Infinity, br = 0;
+      for (const p of z0Outer) {
+        let d = Math.abs(p.a - aa); if (d > Math.PI) d = TAU - d;
+        if (d < best) { best = d; br = p.r; }
+      }
+      return br;
+    };
+    const tr = t.startPose();
+    let maxErr = 0, checked = 0;
+    for (const row of t.arcs()) {
+      trackRow(tr, row);
+      if (tr[3] > t.z0 + 1 && tr[3] < t.z1 - 1) {
+        const r = Math.hypot(tr[0], tr[1]);
+        const phi = Math.atan2(tr[1], tr[0]);
+        const rMesh = rAtA(phi - omega * (tr[3] - t.z0)) - t.width / 2;
+        maxErr = Math.max(maxErr, Math.abs(rMesh - r));
+        checked++;
+      }
+    }
+    ok(checked > 20 && maxErr < 0.05, "v110a: bead-to-mesh twist alignment < 0.05 mm for " + JSON.stringify(opts) + " (maxErr=" + maxErr.toFixed(4) + " mm)");
+  }
+
+  // (b) New trait-synced anyui widgets: FloatSlider, IntSlider, Checkbox
+  {
+    if (typeof globalThis.window === "undefined") globalThis.window = {};
+    const fs = new FloatSlider({ description: "Pitch", value: 6, min: 0.5, max: 12, step: 0.05, unit: "mm" });
+    const is = new IntSlider({ description: "Starts", value: 1, min: 1, max: 6, step: 1 });
+    const cb = new Checkbox({ description: "Left-hand", value: false });
+    let fsEvents = 0, isEvents = 0, cbEvents = 0;
+    fs.on("change:value", () => fsEvents++);
+    is.on("change:value", () => isEvents++);
+    cb.on("change:value", () => cbEvents++);
+    fs.set("value", 4.5); fs.save_changes();
+    is.set("value", 3); is.save_changes();
+    cb.set("value", true); cb.save_changes();
+    ok(fs.get("value") === 4.5 && fsEvents === 1 && is.get("value") === 3 && isEvents === 1 && cb.get("value") === true && cbEvents === 1,
+      "v110a: FloatSlider / IntSlider / Checkbox fire change:value on save_changes");
+    // Simulate Reset back to defaults
+    fs.set("value", 6); fs.save_changes();
+    is.set("value", 1); is.save_changes();
+    cb.set("value", false); cb.save_changes();
+    ok(fs.get("value") === 6 && fsEvents === 2 && is.get("value") === 1 && isEvents === 2 && cb.get("value") === false && cbEvents === 2,
+      "v110a: Reset via trait set + save_changes syncs all three widget types");
+  }
+
+  // (c) Primer-free Examples/NutsAndBolts/threadShell + snippet(values) + unclamped defaults
+  {
+    const runCode = async (src, name) => { const rr = new DrawingRepl(); rr.source = async (k) => EXAMPLES[k]; rr.consumeResult = false; await rr.run(src, { scriptName: name }); return rr.result; };
+    const r = await runCode(EXAMPLES["Examples/NutsAndBolts/threadShell"], "Examples/NutsAndBolts/threadShell");
+    ok(r.shell.flankInfo().clamped === false, "v110a: threadShell example default parameters do not clamp the 45° flank (pitch=" + r.shell.pitch + ")");
+    ok(r.plate === undefined && r.print3D === undefined && typeof r.snippet === "function", "v110a: threadShell example is primer-free designer with snippet(values)");
+    const custom = { pitch: 4.5, starts: 2, leftHand: true, rValley: 7, rTip: 8.5, height: 9 };
+    const snip = r.snippet(custom);
+    ok(snip.startsWith("threadShell({") && snip.includes("pitch: 4.5") && snip.includes("leftHand: true"), "v110a: snippet(values) produces paste-ready threadShell(...) call");
+    // Evaluate snippet and verify exact geometry match
+    const evalShell = new Function("threadShell", "return " + snip + ";")(W.threadShell);
+    const builtShell = r.build(custom).shell;
+    ok(evalShell.pitch === builtShell.pitch && evalShell.starts === builtShell.starts && evalShell.leftHand === builtShell.leftHand &&
+       evalShell.rTip === builtShell.rTip && evalShell.height === builtShell.height && Math.abs(evalShell.dPhiWave - builtShell.dPhiWave) < 1e-12,
+      "v110a: evaluated snippet produces identical ThreadShell geometry");
+  }
+
+  // (d) plate-snippet.js helpers + executing generated plate script in DrawingRepl
+  {
+    const def = PS.makeSnippet({ a: 1.5, b: true });
+    ok(def === "{ a: 1.5, b: true }", "v110a: defaultSnippet fallback formats object literal: " + def);
+    const snip = "threadShell({ pitch: 6, starts: 1, leftHand: false, rValley: 8, rTip: 10, height: 12 })";
+    const plateSrc = PS.buildNewPlateScript(snip, { name: "myThreadPlate", x: 100, y: 100 });
+    ok(plateSrc.includes("HotendPrimer") && plateSrc.includes("print3D:") && plateSrc.includes("placeat([100, 100, 0], part1)"),
+      "v110a: buildNewPlateScript creates printable plate with primer and placement");
+    // Run the generated plate script in DrawingRepl
+    const rr = new DrawingRepl(); rr.source = async (k) => EXAMPLES[k]; rr.consumeResult = false;
+    await rr.run(plateSrc, { scriptName: "myThreadPlate" });
+    const res = rr.result;
+    ok(res && typeof res.print3D === "function" && res.plate, "v110a: generated plate script runs cleanly in DrawingRepl");
+    const pm = L.surfaceMesh(res.plate, res.printer);
+    ok(pm.counts.threadShell === 1, "v110a: generated plate surface includes the threadShell (" + JSON.stringify(pm.counts) + ")");
+
+    // Existing-script insertion: before final return + non-colliding part name
+    const existing = 'const { placeat } = await load("blocks");\nconst part1 = null;\nreturn { name: "existing" };\n';
+    const inserted = PS.insertIntoPlateScript(existing, snip, { x: 120, y: 90 });
+    ok(inserted.includes("const part2 = threadShell(") && inserted.includes("placeat([120, 90, 0], part2)") &&
+       inserted.indexOf("const part2") < inserted.lastIndexOf("return {"),
+      "v110a: insertIntoPlateScript inserts part2 before final return and adds threadShell import");
+    const noRet = 'const a = 1;\n';
+    const appended = PS.insertIntoPlateScript(noRet, snip, { x: 80, y: 80 });
+    ok(appended.includes("const part1 = threadShell(") && appended.includes("placeat([80, 80, 0], part1)"),
+      "v110a: insertIntoPlateScript appends when script has no return");
+  }
+
+  // (e) App wiring checks for Copy & Add to Plate
+  {
+    const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../../drawing_anyui.css", import.meta.url), "utf8");
+    ok(main.includes("FloatSlider") && main.includes("IntSlider") && main.includes("Checkbox") &&
+       main.includes("btnParamsCopy") && main.includes("btnParamsPlate") && main.includes("openAddToPlateDialog"),
+      "v110a: drawing_anyui_main.js wires FloatSlider/IntSlider/Checkbox, Copy, and Add to Plate dialog");
+    ok(css.includes(".plate-dialog-overlay") && css.includes(".plate-dialog"), "v110a: plate dialog CSS present");
   }
 }
 

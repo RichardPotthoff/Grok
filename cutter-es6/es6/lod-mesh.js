@@ -662,57 +662,147 @@ function addRevolvedHelixSurface(tri, blk, pose, tol) {
 }
 
 
-// v110: ThreadShell surface. The wall centre line radius follows the thread profile r(phi, z); the axis lies
-// rValley to the left of the start pose (start (rValley, 0) heading +pi/2, as RevolvedHelix). Grid in phi and z,
-// wall outer / inner = r +- width/2 (radial), side normals from the surface derivatives, sharp top / bottom
-// cap normals (+-z).
+// v110a: ThreadShell helical twist-extrusion surface. Computes the closed z=0, hl=0 cross-section
+// once from the ThreadShell's symmetric half-wave arcs, offsets +-width/2 perpendicular to the 2D path,
+// and twist-extrudes upward along z with rotation dphi = omega * (z - z0), omega = hand * 2*pi / (starts * pitch).
+// Exact twisted side-wall vertex normals N = normalize(Rz(a) * (ty, -tx, omega * (tx*qx + ty*qy))),
+// shared vertices across rings, and sharp +-z cap normals.
 function addThreadShellSurface(tri, blk, pose, tol) {
-  const z0 = blk.z0, z1 = blk.z1, hw = Math.abs(blk.width) / 2;
+  const z0 = blk.z0, z1 = blk.z1, dzTotal = z1 - z0, hw = Math.abs(blk.width) / 2;
   const r0 = blk.rValley;
   const th = pose[2] || 0;
   const cx = pose[0] - r0 * Math.sin(th), cy = pose[1] + r0 * Math.cos(th);
-  const R = Math.max(Math.abs(blk.rTip), r0, 1e-6);
-  const n = Math.max(48, Math.min(720, Math.ceil((2 * Math.PI) / Math.acos(Math.max(-1, 1 - tol / R)))));
-  const nz = Math.max(2, Math.ceil((z1 - z0) / 0.1 - 1e-9));
-  const phis = [];
-  for (let i = 0; i <= n; i++) phis.push((2 * Math.PI * i) / n); // bead angle from the start
-  const rc = [];
-  for (let k = 0; k <= nz; k++) {
-    const z = z0 + ((z1 - z0) * k) / nz;
-    const row = [];
-    for (let i = 0; i <= n; i++) row.push(blk.radiusAt(phis[i], z));
-    rc.push(row);
-  }
   const base0 = th - Math.PI / 2; // world angle of bead angle 0
-  const dphi = (2 * Math.PI) / n, dz = (z1 - z0) / nz;
-  const side = (k, i, off) => {
-    const r = rc[k][i] + off;
-    const i0 = Math.max(0, i - 1), i1 = Math.min(n, i + 1), k0 = Math.max(0, k - 1), k1 = Math.min(nz, k + 1);
-    const rp = (rc[k][i1] - rc[k][i0]) / ((i1 - i0) * dphi);
-    const rz = (rc[k1][i] - rc[k0][i]) / ((k1 - k0) * dz || 1);
-    const a = base0 + phis[i], c = Math.cos(a), sn = Math.sin(a);
-    // outward (away from axis) normal of X(phi, z) = (r cos, r sin, z): (r cos + rp sin, r sin - rp cos, -r rz)
-    return [cx + r * c, cy + r * sn, z0 + k * dz, r * c + rp * sn, r * sn - rp * c, -r * rz];
-  };
-  const quad = (A, B, C, D, flip) => {
-    const base = tri.verts.length / 6;
-    for (const v of [A, B, C, D]) tri.addVert(v[0], v[1], v[2], v[3], v[4], v[5]);
-    if (!flip) tri.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    else tri.indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
-  };
-  for (let k = 0; k < nz; k++) {
+  const R = Math.max(Math.abs(blk.rTip), r0, 1e-6);
+  const TAU = 2 * Math.PI;
+
+  // 1. Sample closed z = 0, hl = 0 cross-section centerline (p_i, unit CCW tangent t_i)
+  const pts = [];
+  if (blk.cylinder) {
+    const maxAng = 2 * Math.acos(Math.max(-1, 1 - tol / R));
+    const n = Math.max(32, Math.min(360, Math.ceil(TAU / Math.max(maxAng, 1e-3))));
     for (let i = 0; i < n; i++) {
-      quad(side(k, i, hw), side(k, i + 1, hw), side(k + 1, i + 1, hw), side(k + 1, i, hw), false);
-      const a = side(k, i, -hw), b = side(k, i + 1, -hw), c = side(k + 1, i + 1, -hw), d = side(k + 1, i, -hw);
-      for (const v of [a, b, c, d]) { v[3] = -v[3]; v[4] = -v[4]; v[5] = -v[5]; }
-      quad(a, b, c, d, true);
+      const a = (TAU * i) / n, c = Math.cos(a), s = Math.sin(a);
+      pts.push([r0 * c, r0 * s, -s, c]);
+    }
+  } else {
+    const half0 = blk._halfWave(TAU / blk.starts);
+    const nh = half0.length, nwave = 2 * nh;
+    let px = r0, py = 0, pth = Math.PI / 2;
+    for (let st = 0; st < blk.starts; st++) {
+      for (let j = 0; j < nwave; j++) {
+        const arc = j < nh ? half0[j] : half0[nwave - 1 - j];
+        const s = arc[0], da = arc[1];
+        if (Math.abs(s) < 1e-12 && Math.abs(da) < 1e-12) continue;
+        let m = 1;
+        if (Math.abs(da) > 1e-9) {
+          const rArc = Math.abs(s / da);
+          const maxAng = 2 * Math.acos(Math.max(-1, 1 - tol / Math.max(rArc, 1e-6)));
+          m = Math.max(1, Math.min(64, Math.ceil(Math.abs(da) / Math.max(maxAng, 1e-3))));
+        }
+        const ds = s / m, dda = da / m;
+        const h = 0.5 * dda;
+        const chord = Math.abs(h) < 1e-12 ? ds : (ds * Math.sin(h)) / h;
+        for (let q = 0; q < m; q++) {
+          pts.push([px, py, Math.cos(pth), Math.sin(pth)]);
+          px += chord * Math.cos(pth + h);
+          py += chord * Math.sin(pth + h);
+          pth += dda;
+        }
+      }
     }
   }
-  for (const [k, sgn] of [[nz, 1], [0, -1]]) {
-    const z = z0 + k * dz;
-    for (let i = 0; i < n; i++) {
-      const pt = (ii, off) => { const r = rc[k][ii] + off, a = base0 + phis[ii]; return [cx + r * Math.cos(a), cy + r * Math.sin(a), z, 0, 0, sgn]; };
-      quad(pt(i, -hw), pt(i, hw), pt(i + 1, hw), pt(i + 1, -hw), sgn < 0);
+  const N = pts.length;
+  if (N < 3) return;
+
+  // 2. Offset +-width/2 perpendicular to the 2D path and precompute unrotated exact twisted normals
+  const omega = blk.cylinder ? 0 : (blk.hand * TAU) / (blk.starts * blk.pitch);
+  const qOut = new Array(N), qIn = new Array(N);
+  for (let i = 0; i < N; i++) {
+    const [x, y, tx, ty] = pts[i];
+    const n2x = ty, n2y = -tx; // outward 2D unit normal
+    const ox = x + hw * n2x, oy = y + hw * n2y;
+    const onzRaw = omega * (tx * ox + ty * oy);
+    const onLen = Math.hypot(ty, -tx, onzRaw) || 1;
+    qOut[i] = [ox, oy, ty / onLen, -tx / onLen, onzRaw / onLen];
+
+    const ix = x - hw * n2x, iy = y - hw * n2y;
+    const inzRaw = -omega * (tx * ix + ty * iy);
+    const inLen = Math.hypot(-ty, tx, inzRaw) || 1;
+    qIn[i] = [ix, iy, -ty / inLen, tx / inLen, inzRaw / inLen];
+  }
+
+  // 3. Choose helical twist steps nz
+  let nz = 1;
+  if (!blk.cylinder && Math.abs(omega * dzTotal) > 1e-9) {
+    const stepAng = Math.max(Math.PI / 16, Math.min(Math.PI / 8, 2 * Math.acos(Math.max(-1, 1 - (2 * tol) / R))));
+    nz = Math.max(2, Math.ceil(Math.abs(omega * dzTotal) / stepAng));
+  }
+
+  // 4. Shared-vertex outer wall
+  const outBase = tri.verts.length / 6;
+  for (let k = 0; k <= nz; k++) {
+    const z = z0 + (dzTotal * k) / nz;
+    const a = base0 + omega * (z - z0), ca = Math.cos(a), sa = Math.sin(a);
+    for (let i = 0; i < N; i++) {
+      const q = qOut[i];
+      tri.addVert(
+        cx + q[0] * ca - q[1] * sa,
+        cy + q[0] * sa + q[1] * ca,
+        z,
+        q[2] * ca - q[3] * sa,
+        q[2] * sa + q[3] * ca,
+        q[4],
+      );
+    }
+  }
+  for (let k = 0; k < nz; k++) {
+    const rA = outBase + k * N, rB = outBase + (k + 1) * N;
+    for (let i = 0; i < N; i++) {
+      const i1 = (i + 1) % N;
+      tri.indices.push(rA + i, rA + i1, rB + i1, rA + i, rB + i1, rB + i);
+    }
+  }
+
+  // 5. Shared-vertex inner wall (flipped winding, inward normals)
+  const inBase = tri.verts.length / 6;
+  for (let k = 0; k <= nz; k++) {
+    const z = z0 + (dzTotal * k) / nz;
+    const a = base0 + omega * (z - z0), ca = Math.cos(a), sa = Math.sin(a);
+    for (let i = 0; i < N; i++) {
+      const q = qIn[i];
+      tri.addVert(
+        cx + q[0] * ca - q[1] * sa,
+        cy + q[0] * sa + q[1] * ca,
+        z,
+        q[2] * ca - q[3] * sa,
+        q[2] * sa + q[3] * ca,
+        q[4],
+      );
+    }
+  }
+  for (let k = 0; k < nz; k++) {
+    const rA = inBase + k * N, rB = inBase + (k + 1) * N;
+    for (let i = 0; i < N; i++) {
+      const i1 = (i + 1) % N;
+      tri.indices.push(rA + i, rB + i1, rA + i1, rA + i, rB + i, rB + i1);
+    }
+  }
+
+  // 6. Sharp top (+z) and bottom (-z) caps
+  for (const [z, sgn] of [[z1, 1], [z0, -1]]) {
+    const a = base0 + omega * (z - z0), ca = Math.cos(a), sa = Math.sin(a);
+    const capBase = tri.verts.length / 6;
+    for (let i = 0; i < N; i++) {
+      const qi = qIn[i], qo = qOut[i];
+      tri.addVert(cx + qi[0] * ca - qi[1] * sa, cy + qi[0] * sa + qi[1] * ca, z, 0, 0, sgn);
+      tri.addVert(cx + qo[0] * ca - qo[1] * sa, cy + qo[0] * sa + qo[1] * ca, z, 0, 0, sgn);
+    }
+    for (let i = 0; i < N; i++) {
+      const i1 = (i + 1) % N;
+      const in0 = capBase + 2 * i, out0 = in0 + 1, in1 = capBase + 2 * i1, out1 = in1 + 1;
+      if (sgn > 0) tri.indices.push(in0, out0, out1, in0, out1, in1);
+      else tri.indices.push(in0, out1, out0, in0, in1, out1);
     }
   }
 }

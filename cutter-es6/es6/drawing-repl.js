@@ -745,54 +745,56 @@ return {
 `;
 
 
-export const THREAD_SHELL_SCRIPT = `// v110: parametric single-wall thread shell (threadShell): a vase-mode wall whose radius follows a
+export const THREAD_SHELL_SCRIPT = `// v110a: parametric single-wall thread shell designer (threadShell): a vase-mode wall whose radius follows a
 // symmetric thread profile (valley flat, flank with rounded corners, tip flat). Not a cookie cutter.
-// Thread axis at (100, 100); the 7 mm primer sits beside it. Tweak the parameters in the Params pane.
-const { placeat, seq } = await load("blocks");
+// Tweak parameters in the Params pane, then Copy or Add to Plate to make a printable plate script.
+const { placeat } = await load("blocks");
 const { printInfo, threadShell } = await load("brickwork");
-const { HotendPrimer } = await load("Examples/hotendPrimer");
 
-const DEFAULTS = { pitch: 3, starts: 1, leftHand: false, rValley: 8, rTip: 10, valleyFlat: 0.15, tipFlat: 0.15,
+const DEFAULTS = { pitch: 6, starts: 1, leftHand: false, rValley: 8, rTip: 10, valleyFlat: 0.15, tipFlat: 0.15,
   flankAngle: 45, height: 12, hl: 0.2, width: 0.75 };
 const params = {
-  pitch: { label: "Pitch", value: DEFAULTS.pitch, min: 0.5, max: 10, step: 0.05, unit: "mm" },
-  starts: { label: "Starts", value: DEFAULTS.starts, min: 1, max: 6, step: 1 },
+  pitch: { label: "Pitch", value: DEFAULTS.pitch, min: 0.5, max: 12, step: 0.05, unit: "mm" },
+  starts: { label: "Starts", value: DEFAULTS.starts, min: 1, max: 6, step: 1, type: "int" },
   leftHand: { label: "Left-hand thread", value: DEFAULTS.leftHand, type: "bool" },
   rValley: { label: "Valley radius", value: DEFAULTS.rValley, min: 2, max: 40, step: 0.1, unit: "mm" },
   rTip: { label: "Tip radius", value: DEFAULTS.rTip, min: 2, max: 40, step: 0.1, unit: "mm" },
   valleyFlat: { label: "Valley flat (fraction of pitch)", value: DEFAULTS.valleyFlat, min: 0, max: 0.45, step: 0.01 },
   tipFlat: { label: "Tip flat (fraction of pitch)", value: DEFAULTS.tipFlat, min: 0, max: 0.45, step: 0.01 },
-  flankAngle: { label: "Flank angle from radial (45 = 45° overhang, 30 = ISO 60°)", value: DEFAULTS.flankAngle, min: 10, max: 75, step: 1, unit: "°" },
+  flankAngle: { label: "Flank angle from radial (45 = 45° overhang, 30 = ISO 60°)", value: DEFAULTS.flankAngle, min: 10, max: 75, step: 1, unit: "°", type: "int" },
   height: { label: "Height", value: DEFAULTS.height, min: 1, max: 60, step: 0.2, unit: "mm" },
   hl: { label: "Layer height", value: DEFAULTS.hl, min: 0.08, max: 0.4, step: 0.01, unit: "mm" },
   width: { label: "Extrusion width", value: DEFAULTS.width, min: 0.3, max: 1.2, step: 0.01, unit: "mm" },
 };
 const PRINTER = { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 };
 
+function snippet(vals = {}) {
+  const o = { ...DEFAULTS, ...vals };
+  const keys = Object.keys(DEFAULTS);
+  const parts = keys.map((k) => k + ": " + (typeof o[k] === "boolean" ? String(o[k]) : String(Number(Number(o[k]).toPrecision(12)))));
+  return "threadShell({ " + parts.join(", ") + " })";
+}
+
 function build(vals = {}) {
   const o = { ...DEFAULTS, ...vals };
   const shell = threadShell(o);
-  const primer = new HotendPrimer(7, 1, 4);
-  const px = 100 + Math.max(o.rValley, o.rTip) + o.width / 2 + 7 + 10; // primer centre: >= 10 mm clearance
-  const plate = seq(placeat([px, 100, 0], primer), placeat([100, 100, 0], shell));
+  const part = placeat([100, 100, 0], shell);
   return {
     name: "threadShell",
     gallery: true,
     params,
     build,
+    snippet,
     shell,
-    plate,
-    block: plate,
+    block: part,
     printer: PRINTER,
-    print3D: (p) => plate,
-    render3D: (ui, p) => ui.show3D(plate, p),
+    render3D: (ui, p) => ui.show3D(part, p),
     render2D: (ui) => {
-      ui.show(placeat([px, 100, 0], primer), { stroke: "muted", width: 0.8 });
-      ui.show(placeat([100, 100, 0], shell), { name: "thread", stroke: "ink", width: 1.2 });
+      ui.show(part, { name: "thread", stroke: "ink", width: 1.2 });
     },
     // Gallery thumbnail: the thread shell as a small 3D "surface" rendering
     renderGalleryPreview: (ui) => ui.show3D(shell, { lod: "surface" }),
-    info: (p) => printInfo(plate, p),
+    info: (p) => printInfo(part, p),
   };
 }
 

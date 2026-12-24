@@ -1152,16 +1152,16 @@ export class ThreadShell extends Block {
     return this.rValley + ((this.rTip - this.rValley) * (u - a)) / dzf;
   }
 
-  _halfWave() {
-    const half = this.dPhiWave / 2;
+  _halfWave(dPhiWave = this.dPhiWave) {
+    const half = dPhiWave / 2;
     if (this.cylinder) return [[this.rValley * half, half]];
-    const phi1 = (this.valleyFlat * this.dPhiWave) / 2;
-    const phi2 = half - (this.tipFlat * this.dPhiWave) / 2;
+    const phi1 = (this.valleyFlat * dPhiWave) / 2;
+    const phi2 = half - (this.tipFlat * dPhiWave) / 2;
     const out = [];
     if (phi1 > 1e-12) out.push([this.rValley * phi1, phi1]);
     const phim = 0.5 * (phi1 + phi2), rm = 0.5 * (this.rValley + this.rTip);
     const dzf = this.flankInfo().used;
-    const drdphi = ((this.rTip - this.rValley) / dzf) * (this.pitch / this.dPhiWave);
+    const drdphi = ((this.rTip - this.rValley) / dzf) * (this.pitch / dPhiWave);
     const thm = phim + Math.PI / 2 - Math.atan2(drdphi, rm);
     const A = [this.rValley * Math.cos(phi1), this.rValley * Math.sin(phi1), phi1 + Math.PI / 2];
     const M = [rm * Math.cos(phim), rm * Math.sin(phim), thm];

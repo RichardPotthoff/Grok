@@ -697,3 +697,11 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 * Examples/NutsAndBolts/threadShell: gallery example with params + build for all thread parameters, primer beside it (>= 10 mm clearance), 2D preview and 3D Surface thumbnail.
 * Benchmark (no primer, median of 3): threadShell XS arcs 2 ms, G-code 24 ms, live 642 KB; Node arcs 0.2 ms, G-code 3.2 ms (revolvedHelix r 9: XS 0 / 16 ms).
 * SW cutter-offline-v110-20261224. Tests: node esp32-stream/host/test-v108.js --only v110.
+
+## v110a (2026-12-24) — Helical twist-extrusion mesh, trait-synced Params controls, Copy & Add to Plate
+
+- **Helical twist-extrusion `addThreadShellSurface` (`es6/lod-mesh.js`, `es6/brickwork.js`):** Computes the closed `z = 0, hl = 0` cross-section once from `ThreadShell._halfWave(2π / starts)`, offsets `±width/2` perpendicular to the 2D path, and twist-extrudes upward by `Δφ = ω·(z − z0)` (`ω = hand·2π / (starts·pitch)`) with shared vertices across rings and exact twisted side-wall vertex normals `N = normalize(Rz(a)·(ty, −tx, ω·(tx·qx + ty·qy)))`. Cuts `pitch: 6` mesh to 7,236 verts / 14,040 tris with `< 0.018 mm` bead alignment and `< 1e-5` normal orthogonality.
+- **Trait-synced `anyui` controls (`anyui/float-slider*`, `anyui/int-slider*`, `anyui/checkbox*`):** Adapted `FloatSlider` and `IntSlider` from `RichardPotthoff/anyui` to the current `anyui-model.js` / IIFE conventions and added `Checkbox`. Rebuilt the Params pane in `drawing_anyui_main.js` with real `anyui` widgets so **Reset** syncs sliders, numeric inputs, checkboxes, and preview via traits.
+- **Copy snippet & Add to Plate (`es6/plate-snippet.js`, `drawing_anyui_main.js`, `drawing_anyui.css`):** Added **Copy** (copies `snippet(values)` with `"Copied"` flash) and **Add to Plate** modal (creates a new printable plate script with `HotendPrimer` + `placeat([x, y, 0], part1)`, or inserts `partN` before the final `return` in an existing script).
+- **Primer-free `Examples/NutsAndBolts/threadShell` (`es6/drawing-repl.js`):** Pure part designer with `snippet(values)` and unclamped 45° default (`pitch: 6`).
+- **Tests & SW:** `test-v108.js` all 1,077 checks pass (30 new `--only v110a` checks); `sw.js` bumped to `cutter-offline-v110a-20261224`; `es6_iife_drawing_anyui.py` builds cleanly.

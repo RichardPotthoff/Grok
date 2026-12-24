@@ -11,6 +11,10 @@ import Button from "./anyui/button-cls.js";
 import Html from "./anyui/html-cls.js";
 import Tree from "./anyui/tree-cls.js";
 import Dropdown from "./anyui/dropdown-cls.js";
+import FloatSlider from "./anyui/float-slider-cls.js";
+import IntSlider from "./anyui/int-slider-cls.js";
+import Checkbox from "./anyui/checkbox-cls.js";
+import { makeSnippet, buildNewPlateScript, insertIntoPlateScript } from "./es6/plate-snippet.js";
 import {
   API_HELP,
   DEFAULT_SCRIPT,
@@ -2603,55 +2607,155 @@ function currentScript() {
 // ---- v105: Printable registry (scripts whose result has print3D), Download / Simulate G-code -------------------
 const PRINTABLE_KEY = "cutter.printableScripts";
 
-// ---- v110: Params pane (side rail). A script result may return {params, build(values)}: params maps a key to
-// {label, value, min, max, step, unit, type: "number" | "bool"}. Changing a control calls build(values) (debounced)
-// and refreshes the 2D / 3D preview and info. Values are kept until another script runs or Reset is pressed.
-const paramsView = new Html({ value: "" });
+// ---- v110a: Params pane (side rail) with trait-synced anyui controls, Copy snippet & Add to Plate ----
+// A script result may return {params, build(values), snippet?(values)}: params maps a key to
+// {label, value, min, max, step, unit, type: "number" | "int" | "bool"}. Changing a control calls build(values)
+// (debounced) and refreshes the 2D / 3D preview and info. Reset sets widget traits directly so sliders,
+// numeric inputs, checkboxes, and preview stay strictly in sync.
+const btnParamsCopy = new Button({ description: "Copy", disabled: true });
+const btnParamsPlate = new Button({ description: "Add to Plate", disabled: true });
+const btnParamsReset = new Button({ description: "Reset", disabled: true });
+const paramsPathHtml = new Html({ value: "" });
+const paramsEmptyHtml = new Html({ value: '<div class="params-empty">No parameters for this script</div>' });
+const paramsControlsBox = new VBox({
+  gap: "2px",
+  children: [paramsEmptyHtml],
+  layout: { width: "100%", flex: "1 1 auto", overflowY: "auto", padding: "4px 8px 8px", boxSizing: "border-box" },
+});
 const paramsPanel = new VBox({
   gap: "0px",
   children: [
     new HBox({
       gap: "6px",
-      children: [new Html({ value: '<span class="panel-label">Params</span>' })],
+      wrap: true,
+      children: [
+        new Html({ value: '<span class="panel-label">Params</span>' }),
+        btnParamsCopy,
+        btnParamsPlate,
+        btnParamsReset,
+      ],
       layout: { display: "flex", alignItems: "center", width: "100%", flex: "0 0 auto", padding: "4px 6px" },
     }),
-    paramsView,
+    paramsControlsBox,
   ],
   layout: { ...fill },
 });
-const paramsState = { path: null, spec: null, build: null, values: {}, timer: 0, seq: 0 };
+
+const paramsState = {
+  path: null,
+  spec: null,
+  build: null,
+  snippet: null,
+  values: {},
+  widgets: {},
+  syncing: false,
+  timer: 0,
+  copyTimer: 0,
+  seq: 0,
+};
 const paramsHas = (r) => !!r && typeof r === "object" && r.params && typeof r.params === "object" && typeof r.build === "function";
 const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
 function paramsDefaults() {
   const d = {};
-  for (const [k, p] of Object.entries(paramsState.spec || {})) if (p && typeof p === "object") d[k] = p.type === "bool" ? !!p.value : Number(p.value);
+  for (const [k, p] of Object.entries(paramsState.spec || {})) {
+    if (p && typeof p === "object") d[k] = p.type === "bool" ? !!p.value : Number(p.value);
+  }
   return d;
 }
+
+function isIntParam(p) {
+  if (!p || typeof p !== "object") return false;
+  if (p.type === "int") return true;
+  if (p.type === "bool" || p.type === "float") return false;
+  const step = p.step;
+  return Number.isInteger(step) && step >= 1 && Number.isInteger(Number(p.value)) &&
+    (p.min == null || Number.isInteger(Number(p.min))) &&
+    (p.max == null || Number.isInteger(Number(p.max)));
+}
+
+function setParamsButtonsDisabled(disabled) {
+  for (const b of [btnParamsCopy, btnParamsPlate, btnParamsReset]) {
+    b.set("disabled", disabled);
+    b.save_changes();
+  }
+}
+
 function renderParams() {
   const st = paramsState;
-  let html;
+  st.widgets = {};
   if (!st.spec) {
-    html = '<div class="params-view"><div class="params-empty">No parameters for this script</div></div>';
-  } else {
-    const rows = [];
-    for (const [k, p] of Object.entries(st.spec)) {
-      if (!p || typeof p !== "object") continue;
-      const label = escHtml(p.label || k), key = escHtml(k);
-      if (p.type === "bool") {
-        rows.push('<label class="params-row params-bool"><input type="checkbox" data-pk="' + key + '"' + (st.values[k] ? " checked" : "") + "> <span>" + label + "</span></label>");
-      } else {
-        const at = (n, d) => (Number.isFinite(Number(n)) ? Number(n) : d);
-        const v = st.values[k];
-        rows.push('<div class="params-row"><div class="params-label"><span>' + label + '</span><span class="params-val"><input type="number" data-pk="' + key + '" value="' + escHtml(v) + '"' +
-          (p.step != null ? ' step="' + escHtml(p.step) + '"' : "") + ">" + (p.unit ? " " + escHtml(p.unit) : "") + "</span></div>" +
-          '<input type="range" data-pk="' + key + '" min="' + at(p.min, 0) + '" max="' + at(p.max, 100) + '" step="' + at(p.step, "any") + '" value="' + escHtml(v) + '"></div>');
+    setParamsButtonsDisabled(true);
+    paramsControlsBox.set("children", [paramsEmptyHtml]);
+    paramsControlsBox.save_changes();
+    return;
+  }
+  setParamsButtonsDisabled(false);
+  paramsPathHtml.set("value", '<div class="params-path">' + escHtml(st.path || "") + "</div>");
+  paramsPathHtml.save_changes();
+  const kids = [paramsPathHtml];
+  for (const [k, p] of Object.entries(st.spec)) {
+    if (!p || typeof p !== "object") continue;
+    const label = p.label || k;
+    const at = (n, d) => (Number.isFinite(Number(n)) ? Number(n) : d);
+    let w;
+    if (p.type === "bool") {
+      w = new Checkbox({ description: label, value: !!st.values[k] });
+    } else if (isIntParam(p)) {
+      w = new IntSlider({
+        description: label,
+        value: Math.round(Number(st.values[k])),
+        min: at(p.min, 0),
+        max: at(p.max, 100),
+        step: Math.max(1, Math.round(at(p.step, 1))),
+        unit: p.unit || "",
+      });
+    } else {
+      w = new FloatSlider({
+        description: label,
+        value: Number(st.values[k]),
+        min: at(p.min, 0),
+        max: at(p.max, 100),
+        step: p.step != null ? at(p.step, 0.01) : 0.01,
+        unit: p.unit || "",
+      });
+    }
+    w.on("change:value", () => {
+      if (st.syncing) return;
+      st.values[k] = p.type === "bool" ? !!w.get("value") : Number(w.get("value"));
+      scheduleParamsBuild(80);
+    });
+    st.widgets[k] = w;
+    kids.push(w);
+  }
+  paramsControlsBox.set("children", kids);
+  paramsControlsBox.save_changes();
+}
+
+function resetParams() {
+  const st = paramsState;
+  if (!st.spec) return;
+  const defs = paramsDefaults();
+  st.values = { ...defs };
+  st.syncing = true;
+  try {
+    for (const [k, w] of Object.entries(st.widgets)) {
+      if (k in defs) {
+        w.set("value", defs[k]);
+        w.save_changes();
       }
     }
-    html = '<div class="params-view"><div class="params-head"><span class="params-path">' + escHtml(st.path || "") + '</span><button type="button" class="params-reset">Reset</button></div>' + rows.join("") + "</div>";
+  } finally {
+    st.syncing = false;
   }
-  paramsView.set("value", html);
-  paramsView.save_changes();
+  scheduleParamsBuild(0);
 }
+
+function currentParamsSnippet() {
+  const st = paramsState;
+  return makeSnippet(st.values, st.snippet);
+}
+
 function paramsChanged(scriptName, result) {
   const st = paramsState;
   const path = scriptName || currentPath();
@@ -2663,22 +2767,24 @@ function paramsChanged(scriptName, result) {
     }
     st.spec = result.params;
     st.build = result.build;
-    // fill missing keys (script changed its parameter list)
+    st.snippet = typeof result.snippet === "function" ? result.snippet : null;
     for (const [k, v] of Object.entries(paramsDefaults())) if (!(k in st.values)) st.values[k] = v;
     renderParams();
     const same = JSON.stringify(st.values) === JSON.stringify(paramsDefaults());
     if (!same) scheduleParamsBuild(0); // re-running the same script keeps the chosen values
   } else if (path === currentPath() || !scriptName) {
     if (st.spec) {
-      st.path = null; st.spec = null; st.build = null; st.values = {};
+      st.path = null; st.spec = null; st.build = null; st.snippet = null; st.values = {}; st.widgets = {};
       renderParams();
     }
   }
 }
+
 function scheduleParamsBuild(ms = 80) {
   clearTimeout(paramsState.timer);
   paramsState.timer = setTimeout(applyParams, ms);
 }
+
 async function applyParams() {
   const st = paramsState;
   if (!st.build) return;
@@ -2702,29 +2808,164 @@ async function applyParams() {
     publishLog();
   }
 }
-function paramsInput(e) {
-  const t = e.target;
-  if (!t || !t.dataset || t.dataset.pk == null || !t.closest(".params-view")) return;
-  const k = t.dataset.pk;
-  const st = paramsState;
-  if (t.type === "checkbox") st.values[k] = t.checked;
-  else {
-    const v = Number(t.value);
-    if (!Number.isFinite(v) || t.value === "") return;
-    st.values[k] = v;
-    for (const o of t.closest(".params-view").querySelectorAll('[data-pk="' + CSS.escape(k) + '"]')) if (o !== t) o.value = String(v);
+
+btnParamsReset.onClick(() => resetParams());
+
+btnParamsCopy.onClick(async () => {
+  if (!paramsState.spec) return;
+  const snip = currentParamsSnippet();
+  const okCopy = await copyText(snip);
+  if (okCopy) {
+    clearTimeout(paramsState.copyTimer);
+    btnParamsCopy.set("description", "Copied");
+    btnParamsCopy.save_changes();
+    paramsState.copyTimer = setTimeout(() => {
+      btnParamsCopy.set("description", "Copy");
+      btnParamsCopy.save_changes();
+    }, 1200);
+    repl.note("copied parameter snippet");
+  } else {
+    repl.note("err clipboard unavailable");
   }
-  scheduleParamsBuild(t.type === "number" && e.type === "input" ? 300 : 80);
-}
-document.addEventListener("input", paramsInput);
-document.addEventListener("change", paramsInput);
-document.addEventListener("click", (e) => {
-  const b = e.target && e.target.closest ? e.target.closest(".params-reset") : null;
-  if (!b || !paramsState.spec) return;
-  paramsState.values = paramsDefaults();
-  renderParams();
-  scheduleParamsBuild(0);
+  publishLog();
 });
+
+function revealEditorPane() {
+  if (leftViews.has("editor")) leftOpen = true;
+  else if (rightViews.has("editor")) rightOpen = true;
+  else {
+    leftViews.add("editor");
+    leftOpen = true;
+  }
+  applyLayout();
+}
+
+function openAddToPlateDialog() {
+  if (!paramsState.spec) return;
+  const existing = document.getElementById("plate-dialog-overlay");
+  if (existing) existing.remove();
+
+  const snip = currentParamsSnippet();
+  const baseName = (paramsState.path || "part").split("/").pop().replace(/[^A-Za-z0-9_-]/g, "") || "part";
+  const defaultNewName = baseName + "Plate";
+
+  const overlay = document.createElement("div");
+  overlay.id = "plate-dialog-overlay";
+  overlay.className = "plate-dialog-overlay";
+
+  const box = document.createElement("div");
+  box.className = "plate-dialog";
+
+  const title = document.createElement("div");
+  title.className = "plate-dialog-title";
+  title.textContent = "Add to Build Plate";
+
+  const targetLabel = document.createElement("label");
+  targetLabel.className = "plate-dialog-field";
+  targetLabel.innerHTML = "<span>Target script</span>";
+  const select = document.createElement("select");
+  for (let i = 0; i < scripts.length; i++) {
+    const opt = document.createElement("option");
+    opt.value = String(i);
+    opt.textContent = scriptName(i);
+    select.appendChild(opt);
+  }
+  const newOpt = document.createElement("option");
+  newOpt.value = "__new__";
+  newOpt.textContent = "New script…";
+  select.appendChild(newOpt);
+  select.value = "__new__";
+  targetLabel.appendChild(select);
+
+  const nameLabel = document.createElement("label");
+  nameLabel.className = "plate-dialog-field";
+  nameLabel.innerHTML = "<span>New script name</span>";
+  const nameInput = document.createElement("input");
+  nameInput.type = "text";
+  nameInput.value = defaultNewName;
+  nameLabel.appendChild(nameInput);
+
+  const posRow = document.createElement("div");
+  posRow.className = "plate-dialog-pos";
+  const xLabel = document.createElement("label");
+  xLabel.className = "plate-dialog-field";
+  xLabel.innerHTML = "<span>X (mm)</span>";
+  const xInput = document.createElement("input");
+  xInput.type = "number";
+  xInput.value = "100";
+  xInput.step = "1";
+  xLabel.appendChild(xInput);
+
+  const yLabel = document.createElement("label");
+  yLabel.className = "plate-dialog-field";
+  yLabel.innerHTML = "<span>Y (mm)</span>";
+  const yInput = document.createElement("input");
+  yInput.type = "number";
+  yInput.value = "100";
+  yInput.step = "1";
+  yLabel.appendChild(yInput);
+  posRow.appendChild(xLabel);
+  posRow.appendChild(yLabel);
+
+  const toggleNameRow = () => {
+    nameLabel.style.display = select.value === "__new__" ? "" : "none";
+  };
+  select.addEventListener("change", toggleNameRow);
+  toggleNameRow();
+
+  const actions = document.createElement("div");
+  actions.className = "plate-dialog-actions";
+  const btnCancel = document.createElement("button");
+  btnCancel.type = "button";
+  btnCancel.textContent = "Cancel";
+  const btnInsert = document.createElement("button");
+  btnInsert.type = "button";
+  btnInsert.className = "plate-dialog-primary";
+  btnInsert.textContent = "Insert";
+  actions.appendChild(btnCancel);
+  actions.appendChild(btnInsert);
+
+  box.appendChild(title);
+  box.appendChild(targetLabel);
+  box.appendChild(nameLabel);
+  box.appendChild(posRow);
+  box.appendChild(actions);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+
+  const close = () => overlay.remove();
+  btnCancel.addEventListener("click", close);
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+
+  btnInsert.addEventListener("click", async () => {
+    const x = Number.isFinite(Number(xInput.value)) ? Number(xInput.value) : 100;
+    const y = Number.isFinite(Number(yInput.value)) ? Number(yInput.value) : 100;
+    if (select.value === "__new__") {
+      const newName = (nameInput.value || defaultNewName).trim() || defaultNewName;
+      const code = buildNewPlateScript(snip, { name: newName, x, y });
+      close();
+      addScript(newName, code);
+      revealEditorPane();
+      await runScript();
+    } else {
+      const idx = parseInt(select.value, 10);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= scripts.length) { close(); return; }
+      const src = editorText(idx);
+      const nextCode = insertIntoPlateScript(src, snip, { x, y });
+      editors[idx].set("value", nextCode);
+      editors[idx].save_changes();
+      scripts[idx].text = nextCode;
+      close();
+      await openEditor(idx);
+      persist();
+      revealEditorPane();
+      repl.note("inserted snippet into " + scriptName(idx));
+      publishLog();
+    }
+  });
+}
+
+btnParamsPlate.onClick(() => openAddToPlateDialog());
 renderParams();
 
 const PRINT_PICK_KEY = "cutter.printPick";

@@ -9,4 +9,7 @@ export { default as FloatText } from "./float-text-cls.js";
 export { default as IntText } from "./int-text-cls.js";
 export { default as Text } from "./text-cls.js";
 export { default as Tab } from "./tab-cls.js";
+export { default as FloatSlider } from "./float-slider-cls.js";
+export { default as IntSlider } from "./int-slider-cls.js";
+export { default as Checkbox } from "./checkbox-cls.js";
 export { AnyuiWidget, widgetManager } from "./anyui-model.js";
