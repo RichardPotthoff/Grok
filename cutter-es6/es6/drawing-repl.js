@@ -610,7 +610,7 @@ export const CROSS_ONE_PIECE_SCRIPT = `// v109: one-piece cookie-cutter cross-se
 // Reuse: const { onePieceCross, makeOnePieceCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/onePiece")
 const { brickPreview, onePieceCross, onePieceCutter } = await load("brickwork");
 
-// One-piece cutter on an outline. autoHelix: false = all brickwork layers, true = single-walled blade as a helix.
+// One-piece cutter on an outline (regular brickwork layers).
 function makeOnePieceCutter(outline, o = {}) {
   const cross = o.cross || onePieceCross(o);
   return onePieceCutter(outline, { area: 2500, hs: 5.0, H: 10, hl: 0.2, ...o, cross });
@@ -631,39 +631,8 @@ return {
 };
 `;
 
-export const AUTO_HELIX_SCRIPT = `// v109: duck cookie cutter from the one-piece cross-section.
-// autoHelix: false = all brickwork layers; true = brickwork base + helical blade (like the 2-piece spine + blade).
-const { seq, placeat } = await load("blocks");
-const { printInfo } = await load("brickwork");
-const { duckOutline } = await load("Examples/CookieCutters/Outlines/duck");
-const { makeOnePieceCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/onePiece");
-const { HotendPrimer } = await load("Examples/hotendPrimer");
-
-const autoHelix = true; // switch to false for all-brickwork layers
-
-const primer = new HotendPrimer(7, 1, 4);
-const cutter = makeOnePieceCutter(duckOutline(), { area: 2500, autoHelix });
-const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], cutter));
-
-return {
-  name: "autoHelixCutter",
-  gallery: true,
-  cutter,
-  plate,
-  block: plate,
-  printer: PRINTER,
-  print3D: (p) => plate,
-  render3D: (ui, p) => ui.show3D(plate, p),
-  render2D: (ui) => {
-    ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
-    ui.show(placeat([100, 100, 0], cutter.preview), { name: "autoHelix", stroke: "ink", width: 2.5 });
-  },
-  info: (p) => printInfo(plate, p),
-};
-`;
-
 export const BRICKWORK_CUTTER_SCRIPT = `// v109a: duck cookie cutter from the one-piece cross-section, regular brickwork layers all the way up
-// (autoHelix: false), for comparison with autoHelixCutter and the 2-piece duckPlate.
+// for comparison with the 2-piece duckPlate.
 const { seq, placeat } = await load("blocks");
 const { printInfo } = await load("brickwork");
 const { duckOutline } = await load("Examples/CookieCutters/Outlines/duck");
@@ -671,7 +640,7 @@ const { makeOnePieceCutter, PRINTER } = await load("Examples/CookieCutters/Cross
 const { HotendPrimer } = await load("Examples/hotendPrimer");
 
 const primer = new HotendPrimer(7, 1, 4);
-const cutter = makeOnePieceCutter(duckOutline(), { area: 2500, autoHelix: false });
+const cutter = makeOnePieceCutter(duckOutline(), { area: 2500 });
 const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], cutter));
 
 return {
@@ -691,26 +660,55 @@ return {
 };
 `;
 
-export const FLANGED_SCRIPT = `// v109: flanged ring, autoHelix: brickwork base -> helical leaning single wall -> brickwork rim on top.
-// v109a: ring centred at (100, 100); the 7 mm primer sits beside it (the ring hole is too small for it).
-const { seq, placeat } = await load("blocks");
-const { centerOn } = await load("blocks");
-const { printInfo, spine, flangedCross } = await load("brickwork");
+export const FLANGED_SCRIPT = `// v109b: flanged ring from 3 stacked parts (not a cookie cutter): brickwork bottom flange (z 0…2),
+// revolvedHelix sleeve (z 2…10, radius and wall width vary with z), brickwork top flange (z 10…12).
+// Ring centred at (100, 100); the 7 mm primer sits beside it (the ring hole is too small for it).
+const blocks = await load("blocks");
+const { seq, placeat, centerOn, seg, turn } = blocks;
+const { printInfo, spine, revolvedHelix } = await load("brickwork");
 const { circleOutline } = await load("Examples/CookieCutters/Outlines/circle");
 const { HotendPrimer } = await load("Examples/hotendPrimer");
 
-const primer = new HotendPrimer(7, 1, 4);
+const hl = 0.2;
 const ringOutline = circleOutline();
-const ringPart = spine(ringOutline, flangedCross(), { autoHelix: true, hl: 0.2, wmin: 0.5, wmax: 1.0 });
-centerOn(ringPart, ringOutline);
+const R = 50 / (2 * Math.PI); // radius of the circle outline (circumference 50)
+
+// rectangular flange cross-section: x = offset from the outline, y = z (absolute)
+function flangeCross(x0, x1, z0, z1) {
+  const pts = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+  // start at the origin: pen-up move to the first corner (absolute x, z), so y = z can start above 0
+  const items = [turn(Math.atan2(z0, x0)), seg(Math.hypot(x0, z0), 0, { width: 0 }), turn(-Math.atan2(z0, x0))];
+  let h = 0;
+  for (let i = 0; i < 4; i++) {
+    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % 4];
+    const a = Math.atan2(by - ay, bx - ax);
+    items.push(turn(a - h), seg(Math.hypot(bx - ax, by - ay)));
+    h = a;
+  }
+  return seq(...items);
+}
+
+const bottom = spine(ringOutline, flangeCross(-3, 3, 0, 2), { hl, wmin: 0.5, wmax: 1.0, z0: 0, z1: 2 });
+centerOn(bottom, ringOutline);
+// sleeve: cone from the ring radius R at z 2 to R + 2 at z 10, wall 0.9 → 0.7 mm
+const sleeve = revolvedHelix((z) => R + 2 * (z - 2) / 8, 8, { z0: 2, hl, width: (z) => 0.9 - 0.2 * (z - 2) / 8 });
+const top = spine(ringOutline, flangeCross(-3, 3, 10, 12), { hl, wmin: 0.5, wmax: 1.0, z0: 10, z1: 12 });
+centerOn(top, ringOutline);
+// the 3 parts placed in the ring's own frame (centres at (0, 0)); a seq of placeats is not placed again as a whole
+const ringPart = seq(placeat([0, 0, 0], bottom), placeat([0, 0, 0, 2], sleeve), placeat([0, 0, 0, 10], top));
 const ringPreview = seq(ringOutline); // centred 2D outline
-ringPreview.start = ringPart.start;
-const plate = seq(placeat([128, 100, 0], primer), placeat([100, 100, 0], ringPart));
+ringPreview.start = bottom.start;
+
+const primer = new HotendPrimer(7, 1, 4);
+const plate = seq(placeat([128, 100, 0], primer), placeat([100, 100, 0], bottom), placeat([100, 100, 0, 2], sleeve), placeat([100, 100, 0, 10], top));
 const PRINTER = { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 };
 
 return {
   name: "flangedRing",
   gallery: true,
+  bottom,
+  sleeve,
+  top,
   ringPart,
   ringPreview,
   plate,
@@ -740,9 +738,7 @@ export const EXAMPLES = {
   "Examples/CookieCutters/Outlines/football": OUTLINE_FOOTBALL_SCRIPT, // v108o
   "Examples/CookieCutters/CrossSections/standard": CROSS_STANDARD_SCRIPT,
   "Examples/CookieCutters/CrossSections/onePiece": CROSS_ONE_PIECE_SCRIPT, // v109
-  "Examples/CookieCutters/autoHelixCutter": AUTO_HELIX_SCRIPT, // v109
   "Examples/CookieCutters/brickworkCutter": BRICKWORK_CUTTER_SCRIPT, // v109a
-  "Examples/CookieCutters/flangedRing": FLANGED_SCRIPT, // v109
   "Examples/CookieCutters/duckPlate": DUCK_PLATE_SCRIPT,
   "Examples/CookieCutters/footballPlate": PLATE_FOOTBALL_SCRIPT, // v108o
   "Examples/CookieCutters/starPlate": STAR_PLATE_SCRIPT,
@@ -754,6 +750,7 @@ export const EXAMPLES = {
   "Examples/hotendPrimer": HOTEND_PRIMER_SCRIPT,
   "Examples/spokeCam": SPOKE_CAM_SCRIPT,
   "Examples/spokeCamPlate": SPOKE_CAM_PLATE_SCRIPT, // v108j
+  "Examples/flangedRing": FLANGED_SCRIPT, // v109b: 3 stacked parts, not a cookie cutter
   "Examples/cxfBrickwork": CXF_BRICKWORK_SCRIPT,
 };
 
@@ -1117,7 +1114,9 @@ export class DrawingRepl {
   }
 
   flattenUse(use) {
-    const tagged = use.root.flatten({ paint: usePaint(use) });
+    // v109b: Block.flatten removed; copy the reused rows (and their extra) while iterating
+    const tagged = [];
+    for (const r of use.root.arcs({ paint: usePaint(use) })) tagged.push([r[0], r[1], r[2] ? { ...r[2] } : r[2]]);
     return {
       id: use.id,
       name: use.name,

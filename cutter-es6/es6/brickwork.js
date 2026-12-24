@@ -22,7 +22,6 @@
 import { Arc, Block, PlaceAt, Helix, Mirror, Repeat, Reverse, Seq, Paint, asBlock, pose3 } from "./blocks.js";
 import { place, arrange, stack, scaleToArea, centerOn } from "./place.js";
 import { ata } from "./ata.js";
-import { biarc } from "./connector.js";
 import { printerDefaults } from "./gcode.js";
 
 const TAU = 2 * Math.PI;
@@ -224,16 +223,19 @@ export function cutsY(x, y, th, s, d, h, buf) {
  * @param {number} h
  * @param {{unmatched:number}} [stats] |winding count| left at the end of the scanline
  */
-export function* spansAt(block, h, stats) {
+export function* spansAt(block, h, stats, scratch) {
   // Scratch buffers must be created at call time. Module-level arrays and
   // typed arrays in a preloaded module are frozen in flash (Moddable XS on
   // ESP32), and writing them throws TypeError: not extensible or not writable.
   // cutsY writes into `cut`; that was the first on-device failure in
   // esp32-bench (buildDuck -> plan -> brickGenerator -> spansAt).
-  const cut = new Float64Array(6);
-  const enter = new MinHeap();
-  const leave = new MinHeap();
-  const span = [0, 0];
+  // v109b: brickGenerator passes one scratch set reused across its layers (the heaps are empty
+  // again when a scanline ends); other callers get their own.
+  const cut = scratch ? scratch.cut : new Float64Array(6);
+  const enter = scratch ? scratch.enter : new MinHeap();
+  const leave = scratch ? scratch.leave : new MinHeap();
+  const span = scratch ? scratch.span : [0, 0];
+  if (scratch) { enter.clear(); leave.clear(); }
   const addCuts = (x, y, th, s, d) => {
     const n = cutsY(x, y, th, s, d, h, cut);
     for (let i = 0; i < n; i++) {
@@ -309,20 +311,14 @@ function topOf(block) {
  * right; inside a span the bricks follow extrusionOrder(n).
  * A span is split into n0 = ceil(span / wmax) equal bricks (a span narrower
  * than wmin gets one narrow brick). With stagger (default), n0+1 is used
- * when that keeps width >= wmin and the extra brick flips the count to the
- * opposite parity of the overlapping span in the layer below (or of the
- * layer index, if there is no overlap). A span that already fills with one
+ * when that keeps width >= wmin and n0 has the same parity as the layer index
+ * (v109b: even layers prefer an odd brick count, odd layers an even one, so beads
+ * are less likely to line up vertically). A span that already fills with one
  * brick (n0 == 1) is never split. stagger:false keeps the unstaggered n0
  * (and the old n0-1 fallback when n0 would be narrower than wmin).
  * @param {Block} outline whole arrangement: outer outline, voids, beams
  * @param {{hl?:number, wmin?:number, wmax?:number, z0?:number, z1?:number, stagger?:boolean, stats?:object}} [o]
  */
-// Previous/current-layer span tables used to live at module scope (reused
-// across layers, growing only). They are now locals of brickGenerator: the
-// same preload freeze that broke _cut would also make writing into these
-// typed arrays fail (and _growSpans would be unable to replace them if they
-// were `const`).
-
 /** Brick count for a span of length `len`. See brickGenerator. */
 function brickCount(len, wmin, wmax, stagger, wantOdd) {
   let n0 = Math.max(1, Math.ceil(len / wmax - 1e-9));
@@ -351,44 +347,16 @@ export function* brickGenerator(outline, o = {}) {
   const stagger = o.stagger !== false;
   const stats = o.stats;
   const row = [0, 0, 0, 0, 0, 0];
-  // Span tables for stagger: previous layer (p*) and current layer (c*).
-  // Allocated here so they are writable when this module is preloaded.
-  let pa = new Float64Array(16), pb = new Float64Array(16), pn = new Int16Array(16), pm = 0;
-  let ca = new Float64Array(16), cb = new Float64Array(16), cn = new Int16Array(16);
-  const growSpans = (need) => {
-    if (need <= ca.length) return;
-    let cap = ca.length;
-    while (cap < need) cap *= 2;
-    const na = new Float64Array(cap); na.set(ca); ca = na;
-    const nb = new Float64Array(cap); nb.set(cb); cb = nb;
-    const nn = new Int16Array(cap); nn.set(cn); cn = nn;
-  };
-  const overlappingPrev = (a, b) => {
-    let best = -1, bestOv = 0;
-    for (let i = 0; i < pm; i++) {
-      const ov = Math.min(b, pb[i]) - Math.max(a, pa[i]);
-      if (ov > bestOv) {
-        bestOv = ov;
-        best = i;
-      }
-    }
-    return best;
-  };
+  const scratch = { cut: new Float64Array(6), enter: new MinHeap(), leave: new MinHeap(), span: [0, 0] };
   for (let k = 0; ; k++) {
     const h = z0 + (k + 0.5) * hl;
     if (!(h < z1)) break;
     let sp = 0;
-    for (const [a, b] of spansAt(outline, h, stats)) {
+    for (const [a, b] of spansAt(outline, h, stats, scratch)) {
       const len = b - a;
       if (len < 1e-9) continue;
-      let wantOdd = (k & 1) === 0; // even layer prefers odd n, if no overlap
-      const prev = stagger ? overlappingPrev(a, b) : -1;
-      if (prev >= 0) wantOdd = (pn[prev] & 1) === 0;
+      const wantOdd = (k & 1) === 0; // v109b: even layer prefers odd n
       const n = brickCount(len, wmin, wmax, stagger, wantOdd);
-      growSpans(sp + 1);
-      ca[sp] = a;
-      cb[sp] = b;
-      cn[sp] = n;
       const w = len / n;
       for (const i of extrusionOrder(n)) {
         row[0] = a + (i + 0.5) * w;
@@ -401,11 +369,6 @@ export function* brickGenerator(outline, o = {}) {
       }
       sp++;
     }
-    // swap current span table into "previous" for the next layer
-    const ta = pa, tb = pb, tn = pn;
-    pa = ca; pb = cb; pn = cn;
-    ca = ta; cb = tb; cn = tn;
-    pm = sp;
   }
 }
 
@@ -549,14 +512,6 @@ export class SpineBrickwork extends Block {
       transition: Number(opts.transition ?? 5),
       seam0: Number(opts.seam0 ?? 0),
       speed: opts.speed == null ? undefined : Number(opts.speed),
-      // v109: autoHelix (default false: unchanged brickwork). Single-walled runs of at least
-      // minHelixLayers layers are printed as a helix; offset steps every stepFrac of a turn.
-      autoHelix: opts.autoHelix === true,
-      minHelixLayers: Math.max(1, Math.round(opts.minHelixLayers ?? 3)),
-      helixSteps: Math.max(1, Math.round(opts.helixSteps ?? 4)),
-      stepFrac: opts.stepFrac,
-      gapLen: opts.gapLen,
-      overhang: opts.overhang,
     };
     // v97: a one-shot iterable of brick rows is kept as an array (the bricks are walked twice)
     if (!isBlockLike(crossSection) && crossSection != null && !Array.isArray(crossSection)) {
@@ -655,24 +610,9 @@ export class SpineBrickwork extends Block {
 
   /** v98: extruded volume (mm³): Σ width · hl · offset length over the bricks (no G-code walk). */
   volume() {
-    if (this.opts.autoHelix) return this._volumeRows();
     const hl = this.opts.hl, P = this.table();
     let v = 0;
     for (const r of this.bricks()) v += r[2] * hl * this.offsetLength(r[0], P);
-    return v;
-  }
-
-  /** v109: extruded volume from the arc rows (autoHelix: brick beads and helix), same integral as gcodeStats. */
-  _volumeRows() {
-    let v = 0;
-    for (const [s, , ex] of this.arcs()) {
-      const len = Math.abs(s);
-      if (len < 1e-9 || !ex || ex.width === 0) continue;
-      const w = ex.width, dw = ex.dw || 0, hl = ex.hl || 0, dhl = ex.dhl || 0;
-      const h0 = Math.max(0, hl - 0.5 * dhl), h1 = Math.max(0, hl + 0.5 * dhl);
-      const w0 = w - 0.5 * dw, w1 = w + 0.5 * dw;
-      v += len * ((w0 * h0 + w1 * h1) / 3 + (w0 * h1 + w1 * h0) / 6);
-    }
     return v;
   }
 
@@ -695,14 +635,19 @@ export class SpineBrickwork extends Block {
     if (Ln > 0) {
       let aa = ((a % Ln) + Ln) % Ln;
       if (aa >= Ln - 1e-11) aa = 0; // v109a: same boundary rule as _helixAlong
-      i0 = n - 1;
+      // v109b: first arc that contains aa; if none does (rounding), the last arc with length
+      i0 = -1;
+      let lastLen = -1;
       for (let i = 0; i < n; i++) {
-        if (S[i] > SEAM_EPS && C[i + 1] > aa + 1e-11 && aa >= C[i] - SEAM_EPS) {
+        if (!(S[i] > SEAM_EPS)) continue;
+        lastLen = i;
+        if (C[i + 1] > aa + 1e-11 && aa >= C[i] - SEAM_EPS) {
           i0 = i;
           break;
         }
       }
-      f0 = Math.min(1, Math.max(0, (aa - C[i0]) / S[i0]));
+      if (i0 < 0) i0 = Math.max(0, lastLen);
+      f0 = S[i0] > SEAM_EPS ? Math.min(1, Math.max(0, (aa - C[i0]) / S[i0])) : 0;
     }
     const pose = [0, d, 0];
     for (let i = 0; i < i0; i++) stepArc(pose, Math.max(0, offsetLength(S[i], T[i], d)), T[i]);
@@ -767,340 +712,7 @@ export class SpineBrickwork extends Block {
   }
 
 
-  // ---------------------------------------------------------------------------------------------
-  // v109: autoHelix — brickwork layers, with single-walled runs printed as a helix (vase mode).
-  // ---------------------------------------------------------------------------------------------
-
-  /** Spans of the cross-section at height h: count, and first / last x. */
-  _spans(h) {
-    let count = 0, a = 0, b = 0;
-    for (const s of spansAt(this.cross, h)) {
-      if (count === 0) a = s[0];
-      b = s[1];
-      count++;
-    }
-    return { count, a, b };
-  }
-
-  /** One span no wider than wmax. */
-  _single(h) {
-    const s = this._spans(h);
-    return s.count === 1 && s.b - s.a <= this.opts.wmax + 1e-9;
-  }
-
-  /** Wall centre offset and width at height h (single span expected). */
-  _wall(h, out) {
-    const s = this._spans(h);
-    if (s.count >= 1) {
-      out.d = 0.5 * (s.a + s.b);
-      out.w = Math.max(0.05, s.b - s.a);
-    }
-    return out;
-  }
-
-  /**
-   * Layers [k0, k1) of a helical section starting at k0: the run of single-walled layers, shortened to
-   * the last layer boundary before the wall stops being single anywhere inside (checked helixSteps
-   * times per layer). 0 when fewer than minHelixLayers remain.
-   */
-  _helixRun(k0, nLayers, single) {
-    const o = this.opts, hl = o.hl;
-    let k1 = k0;
-    while (k1 < nLayers && single[k1]) k1++;
-    if (k1 - k0 < o.minHelixLayers) return 0;
-    const zS = o.z0 + k0 * hl;
-    const steps = Math.max(1, o.helixSteps | 0);
-    for (let k = k0; k < k1; k++) {
-      for (let j = 0; j < steps; j++) {
-        const h = o.z0 + (k + (j + 0.5) / steps) * hl;
-        if (!this._single(Math.min(h, o.z0 + k1 * hl - 1e-6))) {
-          const kk = h <= zS + hl ? k0 : k; // boundary before h
-          return kk - k0 >= o.minHelixLayers ? kk - k0 : 0;
-        }
-      }
-    }
-    return k1 - k0;
-  }
-
-  *_arcsAuto() {
-    const P = this.table();
-    const o = this.opts;
-    const { Ln } = P;
-    if (!(P.n > 0) || !(Ln > 0) || !isBlockLike(this.cross)) return;
-    const hl = o.hl, z0 = o.z0, z1 = this.zTop();
-    let nLayers = 0;
-    while (z0 + (nLayers + 0.5) * hl < z1) nLayers++;
-    const single = new Uint8Array(nLayers);
-    for (let k = 0; k < nLayers; k++) single[k] = this._single(z0 + (k + 0.5) * hl) ? 1 : 0;
-    // brick rows per layer (same rows and order as the plain brickwork)
-    const layers = [];
-    for (let k = 0; k < nLayers; k++) layers.push([]);
-    for (const r of this.bricks()) if (r[3] < nLayers) layers[r[3]].push([r[0], r[1], r[2]]);
-
-    const extra = { width: 0, dw: 0, hl: 0, dhl: 0, dz: 0, z: 0, speed: undefined };
-    const row = [0, 0, extra];
-    const st = { cur: [0, 0, 0], zNow: 0, seam: ((o.seam0 % Ln) + Ln) % Ln, wLast: o.wmin, P };
-    let k = 0;
-    while (k < nLayers) {
-      const m = single[k] ? this._helixRun(k, nLayers, single) : 0;
-      if (m > 0) {
-        yield* this._helixSection(st, z0 + k * hl, z0 + (k + m) * hl, extra, row);
-        k += m;
-      } else {
-        for (const b of layers[k]) yield* this._bead(st, b[0], b[1], b[2], extra, row);
-        k++;
-      }
-    }
-    yield* this._endRun(st, extra, row);
-  }
-
-  /** One plain brickwork bead at offset d, top bz, width bw (same as the loop in arcs()). */
-  *_bead(st, d, bz, bw, extra, row) {
-    const o = this.opts, P = st.P, Ln = P.Ln, n = P.n, cur = st.cur, hl = o.hl;
-    const adv = this.seamAdvance();
-    const start = [0, 0, 0];
-    this.seamPose(d, st.seam, start, P);
-    st.seam = (st.seam + adv) % Ln;
-    yield* this._travel(cur, start, st.zNow, bz, extra, row);
-    st.zNow = bz;
-    st.wLast = bw;
-    const Lo = this.offsetLength(d, P);
-    if (!(Lo > 0)) return;
-    const R = Math.min(Math.max(0, o.rampLen), 0.5 * Lo);
-    const Ro = Math.min(Math.max(0, o.overlap), 0.5 * Lo);
-    const W = Math.max(0, o.wipe);
-    const total = Lo + Ro + W;
-    const hlAt = (u) => {
-      if (u <= 0) return R > 0 ? 0 : hl;
-      if (u < R) return (hl * u) / R;
-      if (u <= Lo) return hl;
-      if (u < Lo + Ro) return (hl * (Lo + Ro - u)) / Ro;
-      return 0;
-    };
-    const marks = [R, Lo, Lo + Ro];
-    const { i0, f0 } = start;
-    let u = 0, j = 0, guard = 0;
-    while (u < total - 1e-9 && guard++ < 1e7) {
-      const m = j % (n + 1);
-      j++;
-      let idx, g0, g1;
-      if (m === 0) { idx = i0; g0 = f0; g1 = 1; }
-      else if (m === n) { idx = i0; g0 = 0; g1 = f0; }
-      else { idx = (i0 + m) % n; g0 = 0; g1 = 1; }
-      const gl = g1 - g0;
-      if (!(gl > 1e-12)) continue;
-      const th = P.T[idx] * gl;
-      let s = offsetLength(P.S[idx] * gl, th, d);
-      if (s < 0) { s = 0; P.clamped++; }
-      if (s <= 1e-12 && Math.abs(th) < 1e-12) continue;
-      let ua = u;
-      const u1 = Math.min(u + s, total);
-      const cuts = [];
-      for (const mk of marks) if (mk > ua + 1e-9 && mk < u1 - 1e-9) cuts.push(mk);
-      cuts.push(u1);
-      for (const ub of cuts) {
-        const frac = s > 1e-12 ? (ub - ua) / s : 1;
-        const ss = s > 1e-12 ? s * frac : 0;
-        const tt = th * frac;
-        const h0 = hlAt(ua), h1 = hlAt(ub);
-        extra.width = bw; extra.dw = 0; extra.hl = 0.5 * (h0 + h1); extra.dhl = h1 - h0;
-        extra.dz = 0; extra.z = bz; extra.speed = o.speed;
-        row[0] = ss; row[1] = tt;
-        yield row;
-        stepArc(cur, ss, tt);
-        ua = ub;
-      }
-      u = u1;
-    }
-  }
-
-  /** v98 end: step in to offset 0 at z1, follow the neutral outline to its end. */
-  *_endRun(st, extra, row) {
-    const o = this.opts, P = st.P, Ln = P.Ln, n = P.n, cur = st.cur, hl = o.hl;
-    const hs = this.zTop();
-    const to = this.seamPose(0, st.seam, [0, 0, 0], P);
-    yield* this._travel(cur, to, st.zNow, hs, extra, row);
-    const seam = st.seam;
-    if (seam > SEAM_EPS && seam < Ln - SEAM_EPS) {
-      const i0 = to.i0, f0 = to.f0;
-      for (let i = i0; i < n; i++) {
-        const gl = i === i0 ? 1 - f0 : 1;
-        if (!(gl > 1e-12)) continue;
-        const ss = P.S[i] * gl, tt = P.T[i] * gl;
-        if (ss <= 1e-12 && Math.abs(tt) < 1e-12) continue;
-        extra.width = st.wLast; extra.dw = 0; extra.hl = 0; extra.dhl = 0;
-        extra.dz = 0; extra.z = hs; extra.speed = o.speed;
-        row[0] = ss; row[1] = tt;
-        yield row;
-        stepArc(cur, ss, tt);
-      }
-    }
-  }
-
-  /**
-   * Helical section zS → zE (m layers): travel to the seam on the wall centre, one entry turn
-   * zS → zS + hl with the bead height 0 → hl, rising turns up to zE, one flat closing turn at zE
-   * with the bead height hl → 0. The offset follows the wall centre in steps of stepFrac·Ln
-   * (irrational fraction of a turn), each change bridged by a biarc across a short gap.
-   */
-  *_helixSection(st, zS, zE, extra, row) {
-    const o = this.opts, P = st.P, Ln = P.Ln, hl = o.hl, cur = st.cur;
-    const m = Math.max(1, Math.round((zE - zS) / hl));
-    const wall = this._wall(Math.min(zS + 0.5 * hl, zE - 1e-6), { d: 0, w: o.wmax });
-    const start = this.seamPose(wall.d, st.seam, [0, 0, 0], P);
-    yield* this._travel(cur, start, st.zNow, zS, extra, row);
-    st.zNow = zS;
-    const H = { zS, zE, m, s: 0, total: (m + 1) * Ln, d: wall.d, w: wall.w, u: st.seam, P };
-    const phi = (Math.sqrt(5) - 1) / 2;
-    const stepLen = Math.max(1e-3, Math.min(0.5, o.stepFrac ?? 1 / (2 + phi)) * Ln);
-    let gap = Math.max(0.5, o.gapLen ?? 3);
-    if (gap > 0.5 * stepLen) gap = 0.5 * stepLen;
-    const maxDD = (o.overhang ?? 1) * hl * (stepLen / Ln); // 45°: one layer height per turn
-    const next = { d: 0, w: 0 };
-    let since = 0; // neutral length since the last adjustment point
-    let guard = 0;
-    while (H.s < H.total - 1e-9 && guard++ < 1e6) {
-      const toAdj = stepLen - since;
-      const left = H.total - H.s;
-      if (toAdj >= left - 1e-9) {
-        yield* this._helixAlong(st, H, left, extra, row);
-        break;
-      }
-      // adjustment point at H.s + toAdj: new offset from the wall there
-      const sAdj = H.s + toAdj;
-      this._wall(this._helixZ(H, Math.min(sAdj, m * Ln) - (sAdj > m * Ln ? 1e-6 : 0)), next);
-      let dN = next.d;
-      if (dN > H.d + maxDD) dN = H.d + maxDD;
-      if (dN < H.d - maxDD) dN = H.d - maxDD;
-      if (Math.abs(dN - H.d) <= 1e-4 || toAdj < gap + 1e-6) {
-        yield* this._helixAlong(st, H, toAdj, extra, row);
-        if (Math.abs(dN - H.d) <= 1e-4) H.w = next.w;
-        since = 0;
-        continue;
-      }
-      yield* this._helixAlong(st, H, toAdj - gap, extra, row);
-      // biarc connector across the gap, from offset H.d to dN
-      const uB = H.u + gap;
-      const to = this.seamPose(dN, uB, [0, 0, 0], P);
-      const pieces = [];
-      let len = 0;
-      for (const a of biarc([cur[0], cur[1], cur[2]], [to[0], to[1], to[2]]).arcs()) {
-        pieces.push([a[0], a[1] || 0]);
-        len += Math.abs(a[0]);
-      }
-      const s0 = H.s, s1 = H.s + gap;
-      const z0 = st.zNow, w0 = H.w, h0 = this._helixHl(H, s0);
-      const z1 = this._helixZ(H, s1), w1 = next.w, h1 = this._helixHl(H, s1);
-      let acc = 0;
-      for (const [ss, tt] of pieces) {
-        const ta = len > 0 ? acc / len : 0;
-        acc += Math.abs(ss);
-        const tb = len > 0 ? acc / len : 1;
-        if (ss <= 1e-12 && Math.abs(tt) < 1e-12) continue;
-        extra.width = 0.5 * (w0 + (w1 - w0) * ta + w0 + (w1 - w0) * tb);
-        extra.dw = (w1 - w0) * (tb - ta);
-        extra.hl = 0.5 * (h0 + (h1 - h0) * ta + h0 + (h1 - h0) * tb);
-        extra.dhl = (h1 - h0) * (tb - ta);
-        extra.dz = (z1 - z0) * (tb - ta);
-        extra.z = undefined;
-        extra.speed = o.speed;
-        row[0] = ss; row[1] = tt;
-        yield row;
-        stepArc(cur, ss, tt);
-      }
-      st.zNow = z1;
-      H.s = s1;
-      H.u = uB;
-      H.d = dN;
-      H.w = w1;
-      since = 0;
-    }
-    st.zNow = zE;
-    st.wLast = H.w;
-  }
-
-  /** Nozzle height at helix distance s (neutral). */
-  _helixZ(H, s) {
-    const hl = this.opts.hl;
-    return s >= H.m * H.P.Ln ? H.zE : H.zS + (hl * s) / H.P.Ln;
-  }
-
-  /** Bead height at helix distance s: 0 → hl over the entry turn, hl → 0 over the closing turn. */
-  _helixHl(H, s) {
-    const hl = this.opts.hl, Ln = H.P.Ln;
-    if (s <= 0) return 0;
-    if (s < Ln) return (hl * s) / Ln;
-    if (s <= H.m * Ln) return hl;
-    if (s < H.total) return (hl * (H.total - s)) / Ln;
-    return 0;
-  }
-
-  /** Follow the outline offset by H.d for neutral length len, splitting at arc ends and helix phase marks. */
-  *_helixAlong(st, H, len, extra, row) {
-    const o = this.opts, P = H.P, Ln = P.Ln, n = P.n, cur = st.cur, d = H.d;
-    const end = Math.min(H.total, H.s + len);
-    let guard = 0;
-    while (H.s < end - 1e-9 && guard++ < 1e7) {
-      // v109a: uu within 1e-11 below an arc end (or Ln) belongs to the next arc (wrapping Ln -> 0);
-      // the old SEAM_EPS window fell through to the last arc and emitted its bogus remainder.
-      let uu = ((H.u % Ln) + Ln) % Ln;
-      if (uu >= Ln - 1e-11) uu = 0;
-      // zero-length hinges at uu (corner turns), emitted once per position like the brickwork beads
-      if (H.hingeAt !== H.u) {
-        H.hingeAt = H.u;
-        for (let q = 0; q < n; q++) {
-          if (!(P.S[q] <= SEAM_EPS && Math.abs(P.T[q]) > 1e-12)) continue;
-          const at = P.C[q] >= Ln - 1e-11 ? 0 : P.C[q];
-          if (Math.abs(at - uu) > 1e-9) continue;
-          const tt = P.T[q];
-          let ss = offsetLength(0, tt, d);
-          if (ss < 0) ss = 0;
-          if (ss > 1e-12 || Math.abs(tt) > 1e-12) {
-            const hh = this._helixHl(H, H.s);
-            extra.width = H.w; extra.dw = 0; extra.hl = hh; extra.dhl = 0; extra.dz = 0;
-            extra.z = undefined; extra.speed = o.speed;
-            row[0] = ss; row[1] = tt;
-            yield row;
-            stepArc(cur, ss, tt);
-          }
-        }
-      }
-      let i = -1;
-      for (let q = 0; q < n; q++) {
-        if (P.S[q] > SEAM_EPS && P.C[q + 1] > uu + 1e-11) { i = q; break; }
-      }
-      if (i < 0) break;
-      const arcLeft = P.C[i + 1] - uu;
-      let ds = Math.min(end - H.s, arcLeft);
-      // phase marks
-      for (const mk of [Ln, H.m * Ln]) if (mk > H.s + 1e-9 && mk < H.s + ds - 1e-9) ds = mk - H.s;
-      const f = P.S[i] > SEAM_EPS ? ds / P.S[i] : 0;
-      const tt = P.T[i] * f;
-      let ss = offsetLength(P.S[i] * f, tt, d);
-      if (ss < 0) ss = 0;
-      const s0 = H.s, s1 = H.s + ds;
-      if (ss > 1e-12 || Math.abs(tt) > 1e-12) {
-        const h0 = this._helixHl(H, s0), h1 = this._helixHl(H, s1);
-        extra.width = H.w; extra.dw = 0;
-        extra.hl = 0.5 * (h0 + h1); extra.dhl = h1 - h0;
-        extra.dz = this._helixZ(H, s1) - this._helixZ(H, s0);
-        extra.z = undefined;
-        extra.speed = o.speed;
-        row[0] = ss; row[1] = tt;
-        yield row;
-        stepArc(cur, ss, tt);
-      }
-      st.zNow = this._helixZ(H, s1);
-      H.s = s1;
-      H.u += ds;
-    }
-  }
-
   *arcs(_ctx = {}) {
-    if (this.opts.autoHelix) {
-      yield* this._arcsAuto();
-      return;
-    }
     const P = this.table();
     const o = this.opts;
     const { n, S, T, Ln } = P;
@@ -1274,6 +886,15 @@ export function printInfo(block, printer = {}) {
     if (!b) return;
     if (b.type === "spine" && typeof b.volume === "function") volume += b.volume();
     else if (b.type === "helix" && b.outline) volume += b.outline.length() * b.H * 0.5 * (b.ew_bottom + b.ew_top);
+    else if (b.type === "revolvedHelix") { // v109b: from the rows (entry / closing ramps included)
+      for (const [s, , ex] of b.arcs()) {
+        const len = Math.abs(s);
+        if (len < 1e-9 || !ex || ex.width === 0) continue;
+        const w = ex.width, dw = ex.dw || 0, h = ex.hl || 0, dh = ex.dhl || 0;
+        const h0 = Math.max(0, h - 0.5 * dh), h1 = Math.max(0, h + 0.5 * dh), w0 = w - 0.5 * dw, w1 = w + 0.5 * dw;
+        volume += len * ((w0 * h0 + w1 * h1) / 3 + (w0 * h1 + w1 * h0) / 6);
+      }
+    }
     else if (b.type === "stack") b.parts.forEach(visit);
     else if (b.type === "seq") b.items.forEach(visit); // v107: placement is seq + placeat
     else if (b.type === "placeat") visit(b.of);
@@ -1328,7 +949,7 @@ export function cookieCutter(outline, o = {}) {
  * v109: one-piece cookie-cutter cross-section: the spine (same outer profile, void and centre beam as
  * spineCross) whose outer wall continues above hs as the tapered blade, from width wst at hs to wb mm
  * (default 0.5 = ew_top) at hs + H. Solid, so brickwork fills the base with several beads and the blade
- * is one bead; with autoHelix the blade becomes a helix. Frame: x = offset sideways, y = z.
+ * is one bead. Frame: x = offset sideways, y = z.
  */
 export function onePieceCross({ hs = 5.0, wst = 1.2, w = 0.71, H = 10, wb = 0.5, wb0 = 1.0 } = {}) {
   const deg = Math.PI / 180, oo = Infinity;
@@ -1359,26 +980,8 @@ export function onePieceCross({ hs = 5.0, wst = 1.2, w = 0.71, H = 10, wb = 0.5,
 }
 
 /**
- * v109: test cross-section brickwork → helix → brickwork: a wide base (width 4, z 0…2), a thin wall
- * (width 0.8) that leans sideways by 1.5 mm between z 3 and 8, and a wider rim on top (z 9…11,
- * x −1…2). The leaning wall makes the helix change its offset in steps.
- */
-export function flangedCross() {
-  const pts = [[-2, 0], [2, 0], [2, 2], [0.4, 3], [1.9, 8], [2, 9], [2, 11], [-1, 11], [-1, 9], [1.1, 8], [-0.4, 3], [-2, 2]];
-  const items = [];
-  let h = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const [x0, y0] = pts[i], [x1, y1] = pts[(i + 1) % pts.length];
-    const a = Math.atan2(y1 - y0, x1 - x0);
-    items.push(new Arc(0, wrapAngle(a - h)), new Arc(Math.hypot(x1 - x0, y1 - y0), 0));
-    h = a;
-  }
-  return new Seq(items, { name: "flangedCross" });
-}
-
-/**
- * v109: a one-piece cookie cutter (onePieceCross on the scaled outline) printed by SpineBrickwork;
- * opts.autoHelix false (default) = all brickwork layers, true = single-walled blade as a helix.
+ * v109: a one-piece cookie cutter (onePieceCross on the scaled outline) printed by SpineBrickwork
+ * (regular brickwork layers; v109b removed autoHelix).
  * Centred like cookieCutter: placeat([x, y, θ], cutter) puts the cookie centroid at (x, y).
  */
 export function onePieceCutter(outline, o = {}) {
@@ -1396,4 +999,82 @@ export function onePieceCutter(outline, o = {}) {
   preview.start = cutter.start;
   cutter.preview = preview;
   return cutter;
+}
+
+/**
+ * v109b: RevolvedHelix — a single-wall helical (vase) wall on a surface of revolution, centred at (0, 0).
+ * The radius r(z) and the wall width w(z) are numbers or functions of the absolute height z.
+ * The path is a series of half circles between the points (+r, 0) and (−r, 0) on the surface: the half
+ * circle from radius r0 to r1 has radius (r0 + r1) / 2 and its centre shifted to ((r0 − r1) / 2, 0), so
+ * position and tangent match exactly at every seam (no connectors).
+ * Starts at (+r(z0), 0) heading +π/2 (like the primer spiral). m = round(height / hl) layers:
+ *   entry turn   z0 → z0 + hl, 2 half turns, dz = hl/2, bead height 0 → hl/2 → hl
+ *   rising turns z0 + hl → z1, 2·(m − 1) half turns, dz = hl/2, bead height hl
+ *   closing turn at z1, 2 half turns, dz = 0, bead height hl → hl/2 → 0
+ * z1 = z0 + m·hl, so brickwork stacked on top sits flush. Rows carry extra.dz (relative), so the part
+ * starts at the z it is given; startPose() reports z0 for stack().
+ */
+export class RevolvedHelix extends Block {
+  constructor(r, height, opts = {}, fields = {}) {
+    super("revolvedHelix", fields);
+    this.r = typeof r === "function" ? r : () => Number(r);
+    this.height = Number(height);
+    this.hl = Number(opts.hl ?? 0.2);
+    const w = opts.width ?? 0.75;
+    this.w = typeof w === "function" ? w : () => Number(w);
+    this.z0 = Number(opts.z0 ?? 0);
+    this.speed = opts.speed == null ? undefined : Number(opts.speed);
+    this.layers = Math.max(1, Math.round(this.height / this.hl));
+    this.z1 = this.z0 + this.layers * this.hl;
+  }
+
+  startPose() {
+    return [this.r(this.z0), 0, Math.PI / 2, this.z0];
+  }
+
+  endPose() {
+    return [this.r(this.z1), 0, Math.PI / 2, this.z1];
+  }
+
+  zRange() {
+    return [this.z0, this.z1];
+  }
+
+  computeInterface(_ctx) {
+    return { dx: this.r(this.z1) - this.r(this.z0), dy: 0, dtheta: 0, dz: this.z1 - this.z0 };
+  }
+
+  *arcs(_ctx = {}) {
+    const hl = this.hl, z0 = this.z0, m = this.layers, z1 = this.z1;
+    const extra = { width: 0, dw: 0, hl: 0, dhl: 0, dz: 0, speed: this.speed };
+    const row = [0, 0, extra];
+    // half turns j = 0 .. 2m+1: j < 2m rising (z0 + j·hl/2 → z0 + (j+1)·hl/2), then 2 closing half turns at z1
+    for (let j = 0; j < 2 * m + 2; j++) {
+      const closing = j >= 2 * m;
+      const za = closing ? z1 : z0 + j * hl / 2;
+      const zb = closing ? z1 : Math.min(z1, z0 + (j + 1) * hl / 2);
+      const R = closing ? this.r(z1) : 0.5 * (this.r(za) + this.r(zb));
+      const w0 = this.w(za), w1 = this.w(zb);
+      // bead height at the start / end of this half turn
+      let h0, h1;
+      if (j === 0) { h0 = 0; h1 = hl / 2; }
+      else if (j === 1) { h0 = hl / 2; h1 = hl; }
+      else if (j === 2 * m) { h0 = hl; h1 = hl / 2; }
+      else if (j === 2 * m + 1) { h0 = hl / 2; h1 = 0; }
+      else { h0 = hl; h1 = hl; }
+      extra.width = 0.5 * (w0 + w1);
+      extra.dw = w1 - w0;
+      extra.hl = 0.5 * (h0 + h1);
+      extra.dhl = h1 - h0;
+      extra.dz = zb - za;
+      row[0] = Math.PI * R;
+      row[1] = Math.PI;
+      yield row;
+    }
+  }
+}
+
+/** v109b: revolvedHelix(r, height, {hl = 0.2, width = 0.75, z0 = 0, speed}) — see RevolvedHelix. */
+export function revolvedHelix(r, height, opts = {}) {
+  return new RevolvedHelix(r, height, opts);
 }

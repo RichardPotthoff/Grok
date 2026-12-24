@@ -34,9 +34,6 @@ export function asPath(x, paint = {}) {
   throw new Error("not a path");
 }
 
-export function emptyPath(paint = {}) {
-  return normalizeStroke({ startPoint: [0, 0], startAngle: 0, turtlePath: [], ...paint });
-}
 
 /** Python AH(w, l) — yields (s, Δθ rad), converted to degrees. */
 export function arrowhead(w, l) {
@@ -372,8 +369,3 @@ export const TAPE_PAN = `1 0 seg
 2.2 thick
 emit`;
 
-export function evalTurtle(src, opts = {}) {
-  const st = new TurtleStack(opts);
-  st.eval(src);
-  return st;
-}

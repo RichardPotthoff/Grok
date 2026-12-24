@@ -89,8 +89,9 @@ add("brickwork/spineCross", brickwork.spineCross, "spineCross({hs=5, wst=1.2, w=
 add("brickwork/cookieCutter", brickwork.cookieCutter,
   "cookieCutter(outline, {area=2000 mm², hs, wst, w, hl, H, ew_bottom, ew_top}) — spine + blade, start = centroid: placeat([x, y, θ], cutter) (v106)");
 add("brickwork/onePieceCross", brickwork.onePieceCross, "onePieceCross({hs=5, wst=1.2, w=0.71, H=10, wb0=1.0, wb=0.5}) — v109: one-piece cookie-cutter cross-section, spine + tapered blade");
-add("brickwork/onePieceCutter", brickwork.onePieceCutter, "onePieceCutter(outline, {area, autoHelix=false, …}) — v109: one-piece cutter; autoHelix prints the single-walled blade as a helix");
-add("brickwork/flangedCross", brickwork.flangedCross, "flangedCross() — v109: wide base, leaning single wall, wider rim (brickwork → helix → brickwork with autoHelix)");
+add("brickwork/onePieceCutter", brickwork.onePieceCutter, "onePieceCutter(outline, {area, …}) — v109: one-piece cutter printed as regular brickwork layers");
+add("brickwork/revolvedHelix", brickwork.revolvedHelix, "revolvedHelix(r, height, {hl=0.2, width=0.75, z0=0, speed}) — v109b: single-wall helix on a surface of revolution, r(z) and width(z) numbers or functions; shifted half circles");
+add("brickwork/RevolvedHelix", brickwork.RevolvedHelix, "RevolvedHelix — class of revolvedHelix (v109b)");
 add("brickwork/printInfo", brickwork.printInfo, "printInfo(block, printer) — {volume mm³, minutes, rate} without walking the rows (v98)");
 
 /** Module bag for load("brickwork") */
@@ -113,7 +114,8 @@ site.set("brickwork", {
   spineCross: brickwork.spineCross,
   onePieceCross: brickwork.onePieceCross,
   onePieceCutter: brickwork.onePieceCutter,
-  flangedCross: brickwork.flangedCross,
+  revolvedHelix: brickwork.revolvedHelix,
+  RevolvedHelix: brickwork.RevolvedHelix,
   cookieCutter: brickwork.cookieCutter,
 });
 

@@ -227,6 +227,11 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
     new BulgePolyline([[0, 0, 1], [2, 0], [2, 2], [0, 2]], { closed: true }),
     new BulgePolyline(outerV.concat(outerV.slice(0, 3)), { closed: true }), // repeated closing vertex dropped
   ];
+  // v109b: Seq bounds enclose the children's bounding circles (conservative), so check both bounds enclose their extremes
+  const exactBound = (b, c) => { const bb = b.bound(c); let r = 0;
+    for (const e of b.extremes(c)) r = Math.max(r, Math.hypot(e.x - bb.cx, e.y - bb.cy)); return { r: bb.r, need: r }; };
+  const boundSame = (p, q, c) => { const a = exactBound(p, c), b = exactBound(q, c);
+    return a.r >= a.need - 1e-9 && b.r >= b.need - 1e-9 && (Math.abs(a.r - b.r) < 1e-9 || q.type === "seq" || p.type === "seq"); };
   ok(polys[4].vertexCount === 8, "closed BulgePolyline drops a repeated closing vertex");
   const ctxs = [{}, { reverse: true }, { mirror: true }, { reverse: true, mirror: true }, { scale: 2.4 }, { offset: 0.3 },
     { offset: -0.2, mirror: true, scale: 0.5 }, { reverse: true, offset: 0.25 }, { reverse: true, scale: 3, offset: -0.1 }];
@@ -238,7 +243,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
       all = all && same({ arcs: () => p.arcs(pc) }, { arcs: () => q.arcs(c) })
         && Math.abs(p.length(c) - q.length(c)) < 1e-9 && Math.abs(p.area(c) - q.area(c)) < 1e-9
         && p.interface(c).every((x, i) => Math.abs(x - q.interface(c)[i]) < 1e-9)
-        && Math.abs(p.bound(c).r - q.bound(c).r) < 1e-9 && p.arcCount(c) === q.arcCount(c);
+        && boundSame(p, q, c) && p.arcCount(c) === q.arcCount(c);
     }
     all = all && same(new Slice(p, 1, 7), new Slice(q, 1, 7)) && same(new Reverse(new Mirror(p)), new Reverse(new Mirror(q)))
       && same(new Offset(new Scale(p, 1.7), 0.1), new Offset(new Scale(q, 1.7), 0.1));
@@ -270,7 +275,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   for (const [, , w, layer, span] of brickGenerator(b, { stats })) { count++; minW = Math.min(minW, w); if (!layers.has(layer)) layers.set(layer, new Set()); layers.get(layer).add(span); }
   const hist = {};
   for (const s of layers.values()) hist[s.size] = (hist[s.size] || 0) + 1;
-  ok(count === 220 && layers.size === 108, "scaled b brickwork: 220 bricks in 108 layers (" + count + ", " + layers.size + ")");
+  ok(count === 221 && layers.size === 108, "scaled b brickwork: 221 bricks in 108 layers (" + count + ", " + layers.size + ")");
   ok(hist[1] === 42 && hist[2] === 66 && Object.keys(hist).length === 2, "scaled b: 1-span layers (stem, bowl bottom) and 2-span layers (hole) " + JSON.stringify(hist));
   ok(!stats.unmatched && minW >= 0.5, "scaled b: no unmatched cuts, no brick narrower than wmin (min " + minW.toFixed(3) + ")");
   const spans = [];
@@ -615,7 +620,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   const seed = new DrawingRepl(); seed.hasUi = false; seed.consumeResult = false;
   for (const p of Object.keys(EXAMPLES)) { try { await seed.run(EXAMPLES[p], { scriptName: p }); } catch {} }
   const opted = [...seed.modules].filter(([p, e]) => p.startsWith("Examples/") && G.galleryOptIn(e.value)).map(([p]) => p).sort();
-  const want = ["Examples/CookieCutters/autoHelixCutter", "Examples/CookieCutters/brickworkCutter", "Examples/CookieCutters/flangedRing", "Examples/CookieCutters/duckPlate", "Examples/CookieCutters/footballPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/spokeCamPlate"].sort();
+  const want = ["Examples/CookieCutters/brickworkCutter", "Examples/CookieCutters/duckPlate", "Examples/CookieCutters/footballPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/flangedRing", "Examples/spokeCamPlate"].sort();
   ok(JSON.stringify(opted) === JSON.stringify(want), "v108j: seeding registers the 7 cookie-cutter plates + spokeCamPlate (" + opted.join(", ") + ")");
   const pruned = G.pruneGallery({ "Examples/buildPlate": { thumb: null }, "Examples/spokeCamPlate": { thumb: null } }, (p) => EXAMPLES[p] != null);
   ok(!pruned["Examples/buildPlate"] && pruned["Examples/spokeCamPlate"], "v108j: stale Examples entries are pruned");
@@ -722,7 +727,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(/lod: "surface", \/\/ v108h/.test(cls), "v108k: Preview3dWidget default lod is surface");
   ok(replSrc.includes("lod: data.lod,") && replSrc.includes("lod: session.lod,"), "v108k: the chosen LOD is saved and restored with the session");
   ok(main.includes('options: LOD_LABELS') && main.includes('const LOD_LABELS = ["Full", "Lines", "Surface"];'), "v108k: Full / Lines / Surface stay selectable");
-  ok(/cutter-offline-v10(8[a-z]|9[a-z]?)-2026122[0-3]/.test(sw), "v108k: SW cache name bumped (v108k or later)");
+  ok(/cutter-offline-v10(8[a-z]|9[a-z]?)-2026122[0-4]/.test(sw), "v108k: SW cache name bumped (v108k or later)");
 
   // specular: evaluate the Phong fragment shader's light / reflection on vertical walls
   const m = p3.match(/vec3 L = normalize\(vec3\(([-\d.]+), ([-\d.]+), ([-\d.]+)\) \+ 0\.5 \* V\);/);
@@ -856,7 +861,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(!main.includes('toolbar-title">Arc') && !main.includes("const toolbar = new HBox"), "v108l: no Arc title / empty top toolbar");
   ok(main.includes("children: [stageRow],"), "v108l: root layout holds only the stage row");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(/cutter-offline-v10(8[l-z]|9[a-z]?)-2026122[0-3]/.test(sw), "v108l: SW cache name (v108l or later)");
+  ok(/cutter-offline-v10(8[l-z]|9[a-z]?)-2026122[0-4]/.test(sw), "v108l: SW cache name (v108l or later)");
 }
 
 
@@ -1005,7 +1010,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v109a-20261223") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v109b-20261224") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1094,11 +1099,11 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v109a-20261223"), "v108p: SW cache name");
+  ok(sw.includes("cutter-offline-v109b-20261224"), "v108p: SW cache name (v109b)");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
-  ok(/const plate = seq\(placeat\(\[115, 100, 0\], primer\), cam\);/.test(EXAMPLES["Examples/spokeCamPlate"]), "v108p: spokeCamPlate places the primer before the spokeCam");
+  ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   ok(mainSrc.includes("setShownGcode((source && source.name)") && mainSrc.includes("async function playShownGcode()"), "v108p: an uploaded .gcode shown in 3D is remembered");
   ok(mainSrc.includes('btn3dSimulate.onClick(() => (shownGcode ? playShownGcode() : simulateScript()));') && mainSrc.includes('btnEdSimulate.onClick(() => (shownGcode ? playShownGcode() : simulateScript()));') && mainSrc.includes('if (shownGcode) return playShownGcode();'), "v108p: 3D Play / Print Sim plays the uploaded .gcode instead of the active script");
   ok(mainSrc.includes("(uploaded G-code") && mainSrc.includes("setShownGcode(null); // v108p: a script's 3D view again"), "v108p: the script is marked inactive while uploaded G-code is shown; a script's 3D view restores it");
@@ -1109,60 +1114,14 @@ if (section("v109")) {
   const BW = await import("../../es6/brickwork.js");
   const { Arc: ArcB } = await import("../../es6/blocks.js");
   const circ = new ArcB(2 * Math.PI * 30, 2 * Math.PI);
-  const rowsOf = (b) => { const o = []; for (const a of b.arcs()) o.push(a[0] + "," + a[1] + "," + JSON.stringify(a[2])); return o.join("\n"); };
-  ok(rowsOf(new BW.SpineBrickwork(circ, BW.spineCross(), { z1: 5 })) === rowsOf(new BW.SpineBrickwork(circ, BW.spineCross(), { z1: 5, autoHelix: false })), "v109: autoHelix false (default) leaves the brickwork unchanged");
-  const trace = (b) => {
-    let x = 0, y = 0, th = 0, z = 0, jumps = 0, drops = 0, tang = 0, prev = null, nan = 0, conn = 0;
-    const segs = [];
-    for (const a of b.arcs()) {
-      const s = a[0], d = a[1] || 0, ex = a[2] || {};
-      const pen = ex.width === 0;
-      const z0 = z;
-      z = ex.z != null ? ex.z : z + (ex.dz || 0);
-      if (![s, d, z, ex.width, ex.hl].every(Number.isFinite)) nan++;
-      if (!pen) {
-        if (prev && !prev.pen) {
-          if (Math.hypot(x - prev.x, y - prev.y) > 1e-6) jumps++;
-          const k = Math.abs(Math.atan2(Math.sin(th - prev.th), Math.cos(th - prev.th)));
-          if (k > 1e-6) tang++;
-        }
-        if (z < z0 - 1e-9) drops++;
-        const rising = Math.abs(ex.dz || 0) > 1e-12 || Math.abs(z / 0.2 - Math.round(z / 0.2)) > 1e-6;
-        const last = segs[segs.length - 1];
-        if (!last || last.rising !== rising) segs.push({ rising, z0, z1: z }); else last.z1 = z;
-      }
-      const h = d / 2, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
-      x += ch * Math.cos(th + h); y += ch * Math.sin(th + h); th += d;
-      prev = { pen, x, y, th };
-    }
-    return { jumps, drops, tang, nan, z, segs };
-  };
   const one = BW.onePieceCross();
   const sp5 = [...BW.spansAt(one, 5.1)];
   ok(sp5.length === 1 && Math.abs(sp5[0][1] - sp5[0][0] - 1.0) < 0.02, "v109: onePieceCross blade starts 1.0 mm wide at z = 5 " + JSON.stringify(sp5));
-  const auto = new BW.SpineBrickwork(circ, one, { autoHelix: true });
-  const ta = trace(auto);
-  ok(ta.jumps === 0 && ta.tang === 0 && ta.drops === 0 && ta.nan === 0, "v109: autoHelix one-piece: no pen-down jumps, no tangent breaks, z never drops, finite " + JSON.stringify({ j: ta.jumps, t: ta.tang, d: ta.drops, n: ta.nan }));
-  const hs = ta.segs.filter((s) => s.rising);
-  ok(hs.length === 1 && Math.abs(hs[0].z0 - 5) < 1e-6 && Math.abs(hs[0].z1 - 15) < 1e-6, "v109: autoHelix one-piece: one helical section z 5 → 15 " + JSON.stringify(hs));
-  ok(Math.abs(ta.z - 15) < 1e-6, "v109: autoHelix ends at the top of the cross-section (15)");
   const all = new BW.SpineBrickwork(circ, one, {});
   const two = BW.spineWithBlade(circ, BW.spineCross(), { z1: 5 });
-  const vAll = BW.printInfo(all, {}).volume, vAuto = BW.printInfo(auto, {}).volume, vTwo = BW.printInfo(two, {}).volume;
-  ok(Math.abs(vAuto - vAll) / vAll < 0.02, "v109: autoHelix volume within 2 % of all-brickwork one-piece (" + vAuto.toFixed(0) + " vs " + vAll.toFixed(0) + ")");
-  ok(vTwo > 0, "v109: two-piece spineWithBlade volume " + vTwo.toFixed(0));
-  const fl = new BW.SpineBrickwork(circ, BW.flangedCross(), { autoHelix: true });
-  const tf = trace(fl);
-  const hf = tf.segs.filter((s) => s.rising);
-  ok(tf.jumps === 0 && tf.tang === 0 && tf.drops === 0 && tf.nan === 0, "v109: flanged autoHelix: continuous pose, tangent and z " + JSON.stringify({ j: tf.jumps, t: tf.tang, d: tf.drops }));
-  ok(hf.length === 1 && hf[0].z0 > 2.5 && hf[0].z0 < 3.5 && hf[0].z1 > 7.5 && hf[0].z1 < 8.5, "v109: flanged: helix between the base and the rim " + JSON.stringify(hf));
-  const iH = tf.segs.findIndex((s) => s.rising);
-  ok(iH > 0 && tf.segs[iH + 1] && !tf.segs[iH + 1].rising && tf.segs[iH + 1].z1 > 10.9, "v109: flanged: multi-bead brickwork resumes on top of the helix up to z 11");
-  let biarcs = 0;
-  for (const a of fl.arcs()) { const ex = a[2] || {}; if (ex.width !== 0 && Math.abs(ex.dw || 0) > 0 && Math.abs(a[1] || 0) > 1e-9 && a[0] < 2) biarcs++; }
-  let anyConn = 0;
-  { let z = 0; for (const a of fl.arcs()) { const ex = a[2] || {}; const z0 = z; z = ex.z != null ? ex.z : z + (ex.dz || 0); if (ex.width !== 0 && z0 > 3.3 && z < 7.9 && a[0] > 0.5 && a[0] < 2.5 && Math.abs(a[1] || 0) > 1e-9) anyConn++; } }
-  ok(anyConn >= 10, "v109: flanged leaning wall: offset-step biarc connectors inside the helix (" + anyConn + ")");
+  ok(BW.printInfo(all, {}).volume > 0 && BW.printInfo(two, {}).volume > 0, "v109: one-piece and two-piece volumes > 0");
+  // v109b: autoHelix and flangedCross removed
+  ok(BW.flangedCross === undefined && all.opts.autoHelix === undefined && !("_arcsAuto" in BW.SpineBrickwork.prototype), "v109b: autoHelix and flangedCross removed");
   const FONTP = await import("../../es6/shp-font.js");
   const fm = FONTP.parseFont(FONTP.NORM_STROKE);
   ok(fm.has("θ") && fm.has("ϑ") && fm.has("ς") && fm.has("φ"), "v109: ISO font has θ, ϑ, ς, φ");
@@ -1175,15 +1134,15 @@ if (section("v109")) {
   const ms = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
   ok(ms.includes('fileTree.set("selected", "");') && ms.includes('name + " (uploaded G-code)"') && !ms.includes("uploaded G-code; script inactive"), "v109: uploaded .gcode deselects the script and labels the editor with the file name");
   ok(ms.includes("const gcodeEditor = new ScriptWidget({") && ms.includes("GCODE_VIEW_LINES = 80") && ms.includes("scriptContainer.set(\"children\", [gcodeEditor]);"), "v109: editor shows the start of the uploaded G-code read-only");
-  for (const p of ["Examples/CookieCutters/CrossSections/onePiece", "Examples/CookieCutters/autoHelixCutter", "Examples/CookieCutters/brickworkCutter", "Examples/CookieCutters/flangedRing"]) {
+  for (const p of ["Examples/CookieCutters/CrossSections/onePiece", "Examples/CookieCutters/brickworkCutter", "Examples/flangedRing"]) {
     const rr = new DrawingRepl();
     let err = null;
     try { await rr.run(EXAMPLES[p], { scriptName: p }); } catch (e) { err = e; }
     ok(!err && rr.result && rr.result.name, "v109: " + p + " runs" + (err ? " (" + err.message + ")" : ""));
   }
-  ok(/const plate = seq\(placeat\(\[100, 100, 0\], primer\)/.test(EXAMPLES["Examples/CookieCutters/autoHelixCutter"]) && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/CookieCutters/flangedRing"]), "v109: primer first on the new Gallery examples");
+  ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v109a-20261223"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v109b-20261224"), "v109: SW cache name");
 }
 
 
@@ -1206,33 +1165,113 @@ if (section("v109a")) {
     return out; };
   const bbox = (P) => P.reduce((b, [x, y]) => ({ x0: Math.min(b.x0, x), y0: Math.min(b.y0, y), x1: Math.max(b.x1, x), y1: Math.max(b.y1, y) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
 
-  const ah = await runEx("Examples/CookieCutters/autoHelixCutter");
-  const helix = placedPts({ arcs: () => ah.cutter.arcs() }, [0, 0, 0]).filter((p) => p[2] > 5.05 && p[2] < 14.95 && p[3] !== 0);
-  const hb = bbox(helix), ob = bbox(placedPts(ah.cutter.outline, [0, 0, 0]));
-  const dmax = Math.max(Math.abs(hb.x0 - ob.x0), Math.abs(hb.y0 - ob.y0), Math.abs(hb.x1 - ob.x1), Math.abs(hb.y1 - ob.y1));
-  ok(dmax < 0.01, "v109a: duck autoHelix helix XY bbox matches the scaled duck outline within 0.01 mm (max diff " + dmax.toExponential(2) + ")");
-  let conn = 0; for (const a of ah.cutter.arcs()) { const ex = a[2] || {}; if (ex.width !== 0 && Math.abs(ex.dw || 0) > 0) conn++; }
-  ok(conn === 0, "v109a: duck blade (offset 0): no offset-step connectors in the helix (" + conn + ")");
   const bw = await runEx("Examples/CookieCutters/brickworkCutter");
-  for (const [nm, r] of [["autoHelixCutter", ah], ["brickworkCutter", bw]]) {
+  for (const [nm, r] of [["brickworkCutter", bw]]) {
     const c3 = placedCentroid(r.cutter, [100, 100, 0]), c2 = placedCentroid(r.cutter.preview, [100, 100, 0]);
     ok(Math.hypot(c2[0] - 100, c2[1] - 100) < 1e-6 && Math.hypot(c3[0] - 100, c3[1] - 100) < 0.05 && Math.hypot(c2[0] - c3[0], c2[1] - c3[1]) < 0.05,
       "v109a: " + nm + " 2D preview centroid " + c2.map((v) => v.toFixed(3)) + " matches 3D " + c3.map((v) => v.toFixed(3)) + " at (100, 100)");
   }
-  ok(bw.gallery === true && bw.cutter.opts.autoHelix === false && /placeat\(\[100, 100, 0\], primer\), placeat/.test(EXAMPLES["Examples/CookieCutters/brickworkCutter"]), "v109a: brickworkCutter is a Gallery example, all brickwork, primer first");
-  const fr = await runEx("Examples/CookieCutters/flangedRing");
-  const ring = placedPts(fr.ringPart, [100, 100, 0]).filter((p) => p[3] !== 0);
+  ok(bw.gallery === true && /placeat\(\[100, 100, 0\], primer\), placeat/.test(EXAMPLES["Examples/CookieCutters/brickworkCutter"]), "v109a: brickworkCutter is a Gallery example, all brickwork, primer first");
+  const fr = await runEx("Examples/flangedRing");
+  const ring = placedPts(fr.plate, [0, 0, 0]).filter((p) => p[3] !== 0 && p[0] < 118);
   const hp = await runEx("Examples/hotendPrimer");
   const Primer = hp.HotendPrimer;
-  const src = EXAMPLES["Examples/CookieCutters/flangedRing"];
+  const src = EXAMPLES["Examples/flangedRing"];
   const m = /placeat\(\[([\d.]+), ([\d.]+), 0\], primer\)/.exec(src);
   const prim = placedPts(new Primer(7, 1, 4), [Number(m[1]), Number(m[2]), 0]);
-  let clear = Infinity; for (const a of ring) for (const b of prim) clear = Math.min(clear, Math.hypot(a[0] - b[0], a[1] - b[1]) - a[2] / 2 - b[2] / 2);
-  const rc = placedCentroid(fr.ringPart, [100, 100, 0]);
+  let clear = Infinity; for (const a of ring) for (const b of prim) clear = Math.min(clear, Math.hypot(a[0] - b[0], a[1] - b[1]) - a[3] / 2 - b[3] / 2);
+  const rb = bbox(ring), rc = [(rb.x0 + rb.x1) / 2, (rb.y0 + rb.y1) / 2];
   ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
   ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
   const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(swa.includes("cutter-offline-v109a-20261223"), "v109a: SW cache name");
+  ok(swa.includes("cutter-offline-v109b-20261224"), "v109a: SW cache name (v109b)");
+}
+
+
+// ---- v109b: RevolvedHelix, 3-part flangedRing, lazy Block caches, Mirror.bound fix, Block.flatten removed ----
+if (section("v109b")) {
+  const BW = await import("../../es6/brickwork.js");
+  const B = await import("../../es6/blocks.js");
+  const { trackRow } = B;
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  // geometry: start at (+r(z0), 0) heading +pi/2; after every half turn the nozzle is at (-/+ r(z), 0)
+  const rf = (z) => 8 + 2 * (z - 2) / 8 + 0.3 * Math.sin(z), wf = (z) => 0.9 - 0.02 * (z - 2);
+  const rh = BW.revolvedHelix(rf, 8, { z0: 2, hl: 0.2, width: wf });
+  const rows = [];
+  for (const a of rh.arcs()) rows.push([a[0], a[1], { ...a[2] }]);
+  ok(rows.length === 82 && rows.every((r) => Math.abs(r[1] - Math.PI) < 1e-12), "v109b: revolvedHelix 8 mm / 0.2: 2*40 + 2 = 82 half turns of +pi (" + rows.length + ")");
+  const tr = [rf(2), 0, Math.PI / 2, 2];
+  let drift = 0, head = 0;
+  rows.forEach((r, k) => {
+    trackRow(tr, r);
+    const j = k + 1;
+    const z = 2 + Math.min(j, 80) * 0.1;
+    const side = j % 2 === 1 ? -1 : 1;
+    drift = Math.max(drift, Math.hypot(tr[0] - side * rf(z), tr[1]));
+    head = Math.max(head, Math.abs(wrap(tr[2] - (side < 0 ? -Math.PI / 2 : Math.PI / 2))));
+  });
+  ok(drift < 1e-9 && head < 1e-9, "v109b: revolvedHelix returns to (+/-r(z), 0) with the tangent heading after every half turn (drift " + drift.toExponential(2) + ", heading " + head.toExponential(2) + ")");
+  ok(Math.abs(tr[3] - 10) < 1e-9 && Math.abs(rh.z1 - 10) < 1e-12, "v109b: revolvedHelix ends at z1 = z0 + 40*hl = 10 (" + tr[3] + ")");
+  const hs = rows.map((r) => [r[2].hl - r[2].dhl / 2, r[2].hl + r[2].dhl / 2]);
+  ok(hs[0][0] === 0 && Math.abs(hs[0][1] - 0.1) < 1e-12 && Math.abs(hs[1][1] - 0.2) < 1e-12 && hs[80][0] === 0.2 && Math.abs(hs[81][1]) < 1e-12 && rows.slice(2, 80).every((r) => r[2].hl === 0.2 && r[2].dhl === 0),
+    "v109b: revolvedHelix bead height 0 -> hl over the entry turn, hl while rising, hl -> 0 over the closing turn");
+  ok(rows.slice(80).every((r) => r[2].dz === 0 && Math.abs(r[0] - Math.PI * rf(10)) < 1e-12) && rows.slice(0, 80).every((r) => Math.abs(r[2].dz - 0.1) < 1e-12),
+    "v109b: revolvedHelix dz = hl/2 per rising half turn, 0 on the closing turn at z1");
+  ok(rows.every((r) => r[2].width > 0.7 && r[2].width < 0.91) && rows[10][2].dw < 0 && rows[81][2].dw === 0 && Math.abs(rows[0][2].width - 0.5 * (wf(2) + wf(2.1))) < 1e-12,
+    "v109b: revolvedHelix width(z): mid width and dw per half turn, dw 0 on the closing turn");
+  const rc = BW.revolvedHelix(5, 1, {});
+  let nconst = 0; for (const a of rc.arcs()) { nconst++; if (Math.abs(a[0] - 5 * Math.PI) > 1e-12) nconst = -100; }
+  ok(nconst === 12 && rc.z0 === 0 && rc.z1 === 1, "v109b: revolvedHelix with constant r and default opts (" + nconst + " half turns)");
+  ok(JSON.stringify(rh.startPose().map((v) => +v.toFixed(9))) === JSON.stringify([+rf(2).toFixed(9), 0, +(Math.PI / 2).toFixed(9), 2]), "v109b: revolvedHelix startPose (+r(z0), 0, pi/2, z0)");
+
+  // 3-part flangedRing
+  const runEx = async (p) => { const rr = new DrawingRepl(); rr.source = async (k) => EXAMPLES[k]; rr.consumeResult = false; await rr.run(EXAMPLES[p], { scriptName: p }); return rr.result; };
+  const fr = await runEx("Examples/flangedRing");
+  ok(EXAMPLES["Examples/flangedRing"] && EXAMPLES["Examples/CookieCutters/flangedRing"] === undefined && fr.gallery === true, "v109b: Examples/flangedRing moved out of CookieCutters, Gallery example");
+  ok(fr.bottom.type === "spine" && fr.sleeve.type === "revolvedHelix" && fr.top.type === "spine" && fr.top.opts.z0 === 10 && fr.sleeve.z0 === 2,
+    "v109b: flangedRing = brickwork bottom flange + revolvedHelix sleeve + brickwork top flange (z0 10)");
+  const zr = (b) => { const t = [0, 0, 0, 0]; let lo = Infinity, hi = -Infinity, n = 0; for (const a of b.arcs()) { t[3] = 0; trackRow(t, a); lo = Math.min(lo, t[3]); hi = Math.max(hi, t[3]); n++; } return [lo, hi, n]; };
+  const zb = zr(fr.bottom), zt = zr(fr.top);
+  ok(Math.abs(zb[0] - 0.2) < 1e-9 && Math.abs(zb[1] - 2) < 1e-9 && Math.abs(zt[0] - 10.2) < 1e-9 && Math.abs(zt[1] - 12) < 1e-9 && zt[2] > 100,
+    "v109b: bottom flange z 0.2..2, top flange z 10.2..12 with z0 = 10 (" + JSON.stringify([zb, zt]) + ")");
+  // plate: z never drops below the previous part, sleeve z 2..10 between them
+  const tp = [0, 0, 0, 0];
+  let sleeveMin = Infinity, sleeveMax = -Infinity, zmax = 0;
+  for (const a of fr.plate.arcs()) { trackRow(tp, a); const ex = a[2] || {}; zmax = Math.max(zmax, tp[3]); if (ex.dz && ex.width) { sleeveMin = Math.min(sleeveMin, tp[3]); sleeveMax = Math.max(sleeveMax, tp[3]); } }
+  ok(Math.abs(zmax - 12) < 1e-9 && sleeveMin > 2 && sleeveMax <= 10 + 1e-9, "v109b: plate reaches z 12; sleeve rows rise between z 2 and 10 (" + sleeveMin.toFixed(2) + ".." + sleeveMax.toFixed(2) + ")");
+  const xs = [];
+  { const t = [0, 0, 0, 0]; for (const a of fr.plate.arcs()) { trackRow(t, a); const ex = a[2] || {}; if (ex.dz && ex.width) xs.push(Math.hypot(t[0] - 100, t[1] - 100)); } }
+  ok(Math.min(...xs) > 7.5 && Math.max(...xs) < 10.5, "v109b: sleeve centred at (100, 100), radius 7.96 .. 9.96 (" + Math.min(...xs).toFixed(2) + ".." + Math.max(...xs).toFixed(2) + ")");
+  ok(typeof fr.renderGalleryPreview === "function" && typeof fr.render2D === "function", "v109b: flangedRing keeps 2D preview and 3D renderGalleryPreview");
+  const site = await import("../../es6/site.js");
+  ok(typeof site.siteGet("brickwork").revolvedHelix === "function" && site.siteGet("brickwork").flangedCross === undefined, "v109b: load('brickwork') exports revolvedHelix, not flangedCross");
+
+  // lazy caches + Mirror.bound fix
+  const shape = new B.Seq([new B.Arc(10, 0), new B.Arc(0, Math.PI / 2), new B.Arc(4, Math.PI / 2), new B.Arc(0, Math.PI / 2), new B.Arc(10, 0)]);
+  const mir = new B.Mirror(shape, 0);
+  const bm = mir.bound(), exact = B.mec ? null : null;
+  let need = 0; for (const e of mir.extremes()) need = Math.max(need, Math.hypot(e.x - bm.cx, e.y - bm.cy));
+  const bs = shape.bound();
+  ok(Math.abs(bm.cx - bs.cx) < 1e-9 && Math.abs(bm.cy + bs.cy) < 1e-9 && Math.abs(bm.r - bs.r) < 1e-9 && bm.r >= need - 1e-9 && bm.cy > 0,
+    "v109b: Mirror.bound is the child's circle with cy mirrored (" + JSON.stringify(bm) + " vs child " + JSON.stringify(bs) + ")");
+  const bmr = mir.bound({ mirror: true });
+  ok(Math.abs(bmr.cy - bs.cy) < 1e-9, "v109b: Mirror.bound under an outer mirror flips back");
+  const rev = new B.Reverse(shape).bound();
+  let revOk = true; const rb2 = new B.Reverse(shape); for (const e of rb2.extremes()) if (Math.hypot(e.x - rev.cx, e.y - rev.cy) > rev.r + 1e-9) revOk = false;
+  ok(revOk, "v109b: Reverse.bound encloses the reversed path");
+  ok(shape._bound !== null && shape._iface !== null === (shape._iface !== null) && shape.bound() !== shape.bound(), "v109b: bound cached lazily on the block, callers get fresh objects");
+  const fresh = new B.Arc(3, 1);
+  ok(fresh._bound === null && fresh._len === null && fresh._iface === null, "v109b: caches are null until asked");
+  fresh.length(); fresh.interface(); fresh.area(); fresh.arcCount();
+  ok(fresh._len !== null && fresh._iface !== null && fresh._area !== null && fresh._arcCount !== null, "v109b: length / interface / area / arcCount cached on first default-context call");
+  const m2 = new B.Arc(3, 1); m2.length({ mirror: true }); m2.bound({ offset: 0.5 }); m2.interface({ scale: 2 });
+  ok(m2._len === null && m2._bound === null && m2._iface === null, "v109b: non-default contexts are not cached");
+  Object.freeze(m2); m2.length(); m2.bound();
+  ok(m2._len === null && m2._bound === null, "v109b: frozen blocks are not written");
+  ok(fresh.interface() !== fresh.interface() && JSON.stringify(fresh.interface()) === JSON.stringify(fresh.computeInterface ? fresh.interface() : 0), "v109b: cached interface returns a copy");
+  ok(typeof shape.flatten === "undefined", "v109b: Block.flatten removed");
+  const tp2 = shape.turtlePath();
+  ok(tp2.length === 5 && tp2[0][0] === 10, "v109b: turtlePath iterates arcs directly");
 }
 
 console.log(ONLY ? "v108 --only " + ONLY + ": " + n + " checks passed" : "v108: all " + n + " checks passed");

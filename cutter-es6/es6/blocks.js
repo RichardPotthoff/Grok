@@ -4,7 +4,7 @@
  *
  * The stored model is the tree. `arcs(ctx)` is a restartable generator of
  * leaf [s, Δθ, extra]. Reverse, mirror, scale, and offset are walk flags,
- * not baked copies. `flatten` drains the generator; it is not the model.
+ * not baked copies. (v109b: `flatten` removed; iterate `arcs(ctx)` and copy rows to keep them.)
  *
  * `interface`, `length`, and `area` are lazy and keyed by the walk context.
  * Shortcuts stay on the node: a repeat does not expand to count its length.
@@ -211,11 +211,6 @@ export function walkCtx(ctx = {}, out) {
   o.paint = ctx.paint || null;
   o.z0 = Number(ctx.z0) || 0; // v107: nozzle z where the enclosing placeat-seq stands (see Seq._walkPlaced)
   return o;
-}
-
-export function ctxKey(ctx) {
-  const c = walkCtx(ctx);
-  return `${c.reverse ? 1 : 0}${c.mirror ? 1 : 0}:${c.scale}:${c.offset}`;
 }
 
 /** Leaf row after the walk flags. A hinge (s = 0, Δθ ≠ 0) is kept.
@@ -429,23 +424,43 @@ export class Block {
     this.type = type;
     this.id = fields.id || uid(type);
     this.name = fields.name || "";
+    // v109b: lazy caches of the default context (null until asked), see _cacheable
+    this._bound = null;
+    this._iface = null;
+    this._len = null;
+    this._area = null;
+    this._arcCount = null;
   }
 
-  /** v107h: nothing is memoized any more (memory over speed); kept so callers need not change. */
-  invalidate() {}
+  /** v107h: nothing is memoized any more; v109b: clears the lazy caches (call after changing a block's content). */
+  invalidate() {
+    if (Object.isFrozen(this)) return;
+    this._bound = null;
+    this._iface = null;
+    this._len = null;
+    this._area = null;
+    this._arcCount = null;
+  }
 
-  /** v107h: computes every time (was a per-block Map memo of interface / length / area / count / bound). */
-  _remember(kind, ctx, compute) {
-    return compute(ctx);
+  /** v109b: cache only default-context results, and never write into a frozen (preloaded) block. */
+  _cacheable(ctx) {
+    return !ctx.reverse && !ctx.mirror && ctx.scale === 1 && ctx.offset === 0 && !ctx.paint && !Object.isFrozen(this);
+  }
+
+  /** v109b: is ctx (possibly undefined / partial) the default walk context? */
+  static _isDefault(ctx) {
+    return !ctx || (!ctx.reverse && !ctx.mirror && (ctx.scale === undefined || ctx.scale === 1) && !ctx.offset && !ctx.paint);
   }
 
   /** @returns {[number, number, number, number]} [dx, dy, Δθ, Δz] in radians / mm */
   interface(ctx = {}) {
+    if (this._iface !== null && Block._isDefault(ctx)) { const f = this._iface; return [f[0], f[1], f[2], f[3]]; }
     ctxDepth++;
     try {
       const c = ownCtx(ctx);
       return withPose((o) => {
         this.ifaceInto(c, o);
+        if (this._iface === null && this._cacheable(c)) this._iface = [o.x, o.y, o.th, o.z];
         return [o.x, o.y, o.th, o.z];
       });
     } finally { ctxDepth--; }
@@ -453,18 +468,28 @@ export class Block {
 
   /** Interface written into `out` (Pose); ctx must be owned/normalized. Returns out. */
   ifaceInto(ctx, out) {
+    const f = this._iface;
+    if (f !== null && !ctx.reverse && !ctx.mirror && ctx.scale === 1 && ctx.offset === 0 && !ctx.paint) return out.init(f[0], f[1], f[2], f[3]);
     if (posePool === null) posePool = [];
     poseDepth++;
     try {
       const o = this.computeInterface(ctx, out);
-      return o === out ? out : out.init(o);
+      const r = o === out ? out : out.init(o);
+      if (this._iface === null && this._cacheable(ctx)) this._iface = [r.x, r.y, r.th, r.z];
+      return r;
     } finally { poseDepth--; }
   }
 
   /** Length with an owned ctx copy (wrappers mutate it). */
   length(ctx = {}) {
+    if (this._len !== null && Block._isDefault(ctx)) return this._len;
     ctxDepth++;
-    try { return this.computeLength(ownCtx(ctx)); } finally { ctxDepth--; }
+    try {
+      const c = ownCtx(ctx);
+      const v = this.computeLength(c);
+      if (this._len === null && this._cacheable(c)) this._len = v;
+      return v;
+    } finally { ctxDepth--; }
   }
 
   /**
@@ -539,7 +564,11 @@ export class Block {
    * a closed repeat contributes n times. Not asked for on every paint.
    */
   area(ctx = {}) {
-    return this._remember("A", ctx, (c) => this.computeArea(c));
+    if (this._area !== null && Block._isDefault(ctx)) return this._area;
+    const c = walkCtx(ctx);
+    const v = this.computeArea(c);
+    if (this._area === null && this._cacheable(c)) this._area = v;
+    return v;
   }
 
   computeArea(_ctx) {
@@ -548,7 +577,11 @@ export class Block {
 
   /** Leaf count without retaining the rows. */
   arcCount(ctx = {}) {
-    return this._remember("n", ctx, (c) => this.computeArcCount(c));
+    if (this._arcCount !== null && Block._isDefault(ctx)) return this._arcCount;
+    const c = walkCtx(ctx);
+    const v = this.computeArcCount(c);
+    if (this._arcCount === null && this._cacheable(c)) this._arcCount = v;
+    return v;
   }
 
   computeArcCount(_ctx) {
@@ -618,7 +651,12 @@ export class Block {
 
   /** Enclosing circle in this block's frame. `{ cx, cy, r }`. */
   bound(ctx = {}) {
-    return this._remember("C", ctx, (c) => this.computeBound(c));
+    const k = this._bound;
+    if (k !== null && Block._isDefault(ctx)) return { cx: k.cx, cy: k.cy, r: k.r };
+    const c = walkCtx(ctx);
+    const b = this.computeBound(c);
+    if (this._bound === null && this._cacheable(c)) this._bound = { cx: b.cx, cy: b.cy, r: b.r };
+    return b;
   }
 
   computeBound(ctx) {
@@ -669,12 +707,10 @@ export class Block {
     }
     return best;
   }
-  flatten(ctx = {}) {
-    return [...this.arcs(ctx)];
-  }
-
   turtlePath(ctx = {}) {
-    return this.flatten(ctx).map(([s, da]) => [s, da]);
+    const out = [];
+    for (const [s, da] of this.arcs(ctx)) out.push([s, da]);
+    return out;
   }
 
   extra() {
@@ -1019,6 +1055,16 @@ export class Seq extends Block {
   }
 
   computeBound(ctx) {
+    // v109b: without offset, enclose the children's (cached) bounding circles instead of all leaf points
+    if (!ctx.reverse && !ctx.mirror && ctx.scale === 1 && ctx.offset === 0 && !this._hasAtaTo()) {
+      let acc = null;
+      let pose = { ...IFACE0 };
+      for (const child of this._kids(ctx)) {
+        acc = encloseCircles(acc, placeCircle(child.bound(ctx), pose));
+        pose = composeIface(pose, child.interface(ctx));
+      }
+      return acc || { cx: 0, cy: 0, r: 0 };
+    }
     const pts = [];
     let pose = { ...IFACE0 };
     for (const child of this._kids(ctx)) {
@@ -1399,6 +1445,19 @@ export class Repeat extends Block {
   }
 
   computeBound(ctx) {
+    // v109b: without offset, enclose the placed copies of the child's bounding circle
+    if (!ctx.reverse && !ctx.mirror && ctx.scale === 1 && ctx.offset === 0) {
+      const cb = this.of.bound(ctx);
+      if (this.n <= 1) return cb;
+      const one = pose3(this.of.interface(ctx));
+      let acc = null;
+      let pose = { ...IFACE0 };
+      for (let k = 0; k < this.n; k++) {
+        acc = encloseCircles(acc, placeCircle(cb, pose));
+        pose = composeIface(pose, one);
+      }
+      return acc;
+    }
     const one = pose3(this.of.interface(ctx));
     const childPts = this.of.extremes(ctx);
     if (this.n <= 1) return mec(childPts);
@@ -1485,6 +1544,11 @@ export class Scale extends Block {
   }
 
   computeBound(ctx) {
+    // v109b: without offset, scale the child's bounding circle
+    if (!ctx.reverse && !ctx.mirror && ctx.scale === 1 && ctx.offset === 0) {
+      const b = this.of.bound(ctx), k = this.k;
+      return { cx: k * b.cx, cy: k * b.cy, r: Math.abs(k) * b.r };
+    }
     try { return this.of.computeBound(this._scaled(ctx)); } finally { ctxDepth--; }
   }
 }
@@ -1544,9 +1608,14 @@ export class Mirror extends Block {
 
   computeBound(ctx) {
     if (Math.abs(this.axisDeg) < 1e-12) {
+      // v109b: without offset, mirror the child's bounding circle (flip back if ctx is already mirrored)
+      if (!ctx.reverse && ctx.scale === 1 && ctx.offset === 0) {
+        const b = this.of.bound();
+        return { cx: b.cx, cy: ctx.mirror ? b.cy : -b.cy, r: b.r };
+      }
       let b;
       try { b = this.of.computeBound(this._mirrored(ctx)); } finally { ctxDepth--; }
-      return { cx: b.cx, cy: -b.cy, r: b.r };
+      return b; // v109b fix: b is already in the mirrored frame (cy was flipped a second time before)
     }
     return new Seq([new Arc(0, this.axisDeg), new Mirror(this.of, 0), new Arc(0, -this.axisDeg)]).bound(ctx);
   }

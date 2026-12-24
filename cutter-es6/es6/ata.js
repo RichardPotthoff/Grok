@@ -243,18 +243,6 @@ export function ataBest(from, to, ...rest) {
   return best;
 }
 
-export function ataArcsBuf(from, to, r0, rt, r1, buf) {
-  const block = ataSigned(from, to, r0, rt, r1);
-  if (!block) return 0;
-  let i = 0;
-  for (const [s, da] of block.arcs()) {
-    if (i + 1 >= (buf.length || 6)) break;
-    buf[i++] = s;
-    buf[i++] = da;
-  }
-  return i / 2;
-}
-
 /**
  * v99: arc – tangent line – arc with SIGNED radii (+ left, − right; 0 is a point). The line is tangent to both
  * circles with the circle centres on the sides the signs say: (c − P)·left = r for both circles, which gives
