@@ -661,12 +661,68 @@ function addRevolvedHelixSurface(tri, blk, pose, tol) {
   tri.addSweep({ pts, closed: true }, cross);
 }
 
+
+// v110: ThreadShell surface. The wall centre line radius follows the thread profile r(phi, z); the axis lies
+// rValley to the left of the start pose (start (rValley, 0) heading +pi/2, as RevolvedHelix). Grid in phi and z,
+// wall outer / inner = r +- width/2 (radial), side normals from the surface derivatives, sharp top / bottom
+// cap normals (+-z).
+function addThreadShellSurface(tri, blk, pose, tol) {
+  const z0 = blk.z0, z1 = blk.z1, hw = Math.abs(blk.width) / 2;
+  const r0 = blk.rValley;
+  const th = pose[2] || 0;
+  const cx = pose[0] - r0 * Math.sin(th), cy = pose[1] + r0 * Math.cos(th);
+  const R = Math.max(Math.abs(blk.rTip), r0, 1e-6);
+  const n = Math.max(48, Math.min(720, Math.ceil((2 * Math.PI) / Math.acos(Math.max(-1, 1 - tol / R)))));
+  const nz = Math.max(2, Math.ceil((z1 - z0) / 0.1 - 1e-9));
+  const phis = [];
+  for (let i = 0; i <= n; i++) phis.push((2 * Math.PI * i) / n); // bead angle from the start
+  const rc = [];
+  for (let k = 0; k <= nz; k++) {
+    const z = z0 + ((z1 - z0) * k) / nz;
+    const row = [];
+    for (let i = 0; i <= n; i++) row.push(blk.radiusAt(phis[i], z));
+    rc.push(row);
+  }
+  const base0 = th - Math.PI / 2; // world angle of bead angle 0
+  const dphi = (2 * Math.PI) / n, dz = (z1 - z0) / nz;
+  const side = (k, i, off) => {
+    const r = rc[k][i] + off;
+    const i0 = Math.max(0, i - 1), i1 = Math.min(n, i + 1), k0 = Math.max(0, k - 1), k1 = Math.min(nz, k + 1);
+    const rp = (rc[k][i1] - rc[k][i0]) / ((i1 - i0) * dphi);
+    const rz = (rc[k1][i] - rc[k0][i]) / ((k1 - k0) * dz || 1);
+    const a = base0 + phis[i], c = Math.cos(a), sn = Math.sin(a);
+    // outward (away from axis) normal of X(phi, z) = (r cos, r sin, z): (r cos + rp sin, r sin - rp cos, -r rz)
+    return [cx + r * c, cy + r * sn, z0 + k * dz, r * c + rp * sn, r * sn - rp * c, -r * rz];
+  };
+  const quad = (A, B, C, D, flip) => {
+    const base = tri.verts.length / 6;
+    for (const v of [A, B, C, D]) tri.addVert(v[0], v[1], v[2], v[3], v[4], v[5]);
+    if (!flip) tri.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    else tri.indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
+  };
+  for (let k = 0; k < nz; k++) {
+    for (let i = 0; i < n; i++) {
+      quad(side(k, i, hw), side(k, i + 1, hw), side(k + 1, i + 1, hw), side(k + 1, i, hw), false);
+      const a = side(k, i, -hw), b = side(k, i + 1, -hw), c = side(k + 1, i + 1, -hw), d = side(k + 1, i, -hw);
+      for (const v of [a, b, c, d]) { v[3] = -v[3]; v[4] = -v[4]; v[5] = -v[5]; }
+      quad(a, b, c, d, true);
+    }
+  }
+  for (const [k, sgn] of [[nz, 1], [0, -1]]) {
+    const z = z0 + k * dz;
+    for (let i = 0; i < n; i++) {
+      const pt = (ii, off) => { const r = rc[k][ii] + off, a = base0 + phis[ii]; return [cx + r * Math.cos(a), cy + r * Math.sin(a), z, 0, 0, sgn]; };
+      quad(pt(i, -hw), pt(i, hw), pt(i + 1, hw), pt(i + 1, -hw), sgn < 0);
+    }
+  }
+}
+
 // ---- "surface" mode: recursive block-tree walker --------------------------------------------
 
 function hasStructuredChild(block) {
   if (!block || typeof block !== "object") return false;
   const t = block.type;
-  if (t === "spine" || t === "helix" || t === "revolvedHelix" || t === "spokemesh" || t === "stack" || t === "placeat") return true;
+  if (t === "spine" || t === "helix" || t === "revolvedHelix" || t === "threadShell" || t === "spokemesh" || t === "stack" || t === "placeat") return true;
   if (t === "seq" && Array.isArray(block.items)) return block.items.some(hasStructuredChild);
   return false;
 }
@@ -760,6 +816,12 @@ export function surfaceMesh(block, printer = {}) {
     if (t === "revolvedHelix" && typeof blk.r === "function") {
       counts.revolvedHelix = (counts.revolvedHelix || 0) + 1;
       addRevolvedHelixSurface(tri, blk, pose, tol);
+      return;
+    }
+
+    if (t === "threadShell" && typeof blk.radiusAt === "function") {
+      counts.threadShell = (counts.threadShell || 0) + 1;
+      addThreadShellSurface(tri, blk, pose, tol);
       return;
     }
 

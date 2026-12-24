@@ -265,3 +265,18 @@ html.drawing-anyui textarea {
   border: 1px solid rgba(42, 36, 28, 0.25);
   height: 26px;
 }
+
+/* v110: Params pane (side rail) */
+.params-view { padding: 4px 8px 8px; overflow-y: auto; font-size: 13px; color: #3a352c; -webkit-overflow-scrolling: touch; }
+.params-empty { opacity: 0.6; padding: 8px 0; }
+.params-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+.params-path { opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.params-reset { font: inherit; padding: 4px 10px; min-height: 30px; }
+.params-row { margin: 6px 0; }
+.params-label { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.params-label > span:first-child { overflow-wrap: anywhere; }
+.params-val { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.params-val input[type="number"] { width: 64px; font: inherit; text-align: right; padding: 2px 4px; }
+.params-row input[type="range"] { width: 100%; height: 28px; margin: 0; touch-action: pan-y; }
+.params-bool { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.params-bool input { width: 20px; height: 20px; }

@@ -1654,3 +1654,10 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * lod-mesh.js: "surface" LOD draws RevolvedHelix: the closed wall profile (r(z) +/- w(z)/2, z) is swept around the axis (rings every <= 0.5 mm in z). The axis centre is r(z0) to the left of the incoming start pose, so placed and unplaced sleeves line up with the spine flanges. Side normals follow the profile slope; top / bottom caps are flat (+z / -z). surfaceMesh(ringPart) fallback 0 (plate: only the primer lines).
 * Examples/flangedRing: the top flange (z 10..14, z0 10) starts on the sleeve's top bead (offsets 1.65..2.35 at z 10) and flares at 45 deg to offsets -1..3 (outer reaches 3 at z 10.65, inner reaches -1 at z 12.65), then straight up to z 14. The spine mirrors the cross-section x, so the polygon is written with negated offsets. First layer at z 10.2 spans 1.55..2.45.
 * SW cutter-offline-v109c-20261224. Tests: node esp32-stream/host/test-v108.js --only v109c.
+
+## v110: parametric ThreadShell, side-rail Params pane, Examples/NutsAndBolts/threadShell
+
+* brickwork.js: threadShell(opts) / ThreadShell: symmetric single-wall thread (pitch, starts, leftHand, rValley, rTip, valleyFlat, tipFlat, flankAngle from radial, height, hl, width). Half wave = flats + 2 biarcs, reversed for the second half, repeated; wave angle 2 pi / |hand*starts - hl/pitch|. flankInfo() reports flank clamping.
+* lod-mesh.js: ThreadShell surface mesh.
+* App: Params rail view for scripts returning {params, build(values)}; Examples/NutsAndBolts/threadShell uses it.
+* SW cutter-offline-v110-20261224. Tests: node esp32-stream/host/test-v108.js --only v110.

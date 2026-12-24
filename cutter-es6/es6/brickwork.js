@@ -19,9 +19,10 @@
  * if you want to keep it.
  */
 
-import { Arc, Block, PlaceAt, Helix, Mirror, Repeat, Reverse, Seq, Paint, asBlock, pose3 } from "./blocks.js";
+import { Arc, Block, PlaceAt, Helix, Mirror, Repeat, Reverse, Seq, Paint, asBlock, pose3, trackRow } from "./blocks.js";
 import { place, arrange, stack, scaleToArea, centerOn } from "./place.js";
 import { ata } from "./ata.js";
+import { biarc } from "./connector.js"; // v110: ThreadShell flank biarcs
 import { printerDefaults } from "./gcode.js";
 
 const TAU = 2 * Math.PI;
@@ -886,7 +887,7 @@ export function printInfo(block, printer = {}) {
     if (!b) return;
     if (b.type === "spine" && typeof b.volume === "function") volume += b.volume();
     else if (b.type === "helix" && b.outline) volume += b.outline.length() * b.H * 0.5 * (b.ew_bottom + b.ew_top);
-    else if (b.type === "revolvedHelix") { // v109b: from the rows (entry / closing ramps included)
+    else if (b.type === "revolvedHelix" || b.type === "threadShell") { // v109b, v110: from the rows (entry / closing ramps included)
       for (const [s, , ex] of b.arcs()) {
         const len = Math.abs(s);
         if (len < 1e-9 || !ex || ex.width === 0) continue;
@@ -1077,4 +1078,198 @@ export class RevolvedHelix extends Block {
 /** v109b: revolvedHelix(r, height, {hl = 0.2, width = 0.75, z0 = 0, speed}) — see RevolvedHelix. */
 export function revolvedHelix(r, height, opts = {}) {
   return new RevolvedHelix(r, height, opts);
+}
+
+/**
+ * v110: ThreadShell — a single-wall helical (vase) shell whose radius follows a symmetric thread profile,
+ * centred at (0, 0) like RevolvedHelix. Options (all optional):
+ *   pitch 3 mm, starts 1, leftHand false, rValley 8, rTip 10 (rTip <= rValley: plain cylinder rValley),
+ *   valleyFlat / tipFlat 0.15 (fraction of the pitch, <= 0.45; a value > 0.45 is an axial length in mm),
+ *   flankAngle 45° (angle between the flank and the radial direction: 45° = 45° overhang from vertical,
+ *     30° = 60° ISO metric thread), height 12, hl 0.2, width 0.75, z0 0, speed, p 1 (biarc parameter).
+ * The bead rises hl per turn, so one thread wave (valley → tip → valley) spans
+ *   dPhiWave = 2π / |h·starts − hl / pitch| of bead rotation (h = ±1 hand). The wave is symmetric:
+ *   the half wave valley centre → tip centre is valley half-flat (exact arc), two biarcs through the
+ *   flank midpoint (exact flank tangent there), tip half-flat (exact arc); the second half is the same
+ *   arcs in reverse order. The half wave is computed once; arcs() repeats it.
+ *   If the straight flank needs more axial space than P/2·(1 − valleyFlat − tipFlat), its axial length is
+ *   clamped to that space (the flank gets steeper), so the profile never overlaps itself.
+ * m = round(height / hl) layers: entry turn (bead height 0 → hl), m − 1 rising turns, closing turn at
+ * z1 = z0 + m·hl (bead height hl → 0). startPose() is [rValley, 0, π/2, z0].
+ */
+export class ThreadShell extends Block {
+  constructor(opts = {}, fields = {}) {
+    super("threadShell", fields);
+    const num = (v, d) => (v == null || !Number.isFinite(Number(v)) ? d : Number(v));
+    this.pitch = Math.max(1e-3, num(opts.pitch, 3));
+    this.starts = Math.max(1, Math.round(num(opts.starts, 1)));
+    this.leftHand = !!opts.leftHand;
+    this.hand = this.leftHand ? -1 : 1;
+    this.rValley = Math.max(1e-3, num(opts.rValley, 8));
+    this.rTip = num(opts.rTip, 10);
+    this.cylinder = !(this.rTip > this.rValley + 1e-9);
+    if (this.cylinder) this.rTip = this.rValley;
+    const flat = (v, d) => { let f = num(v, d); if (f > 0.45) f = f / this.pitch; return Math.min(0.45, Math.max(0, f)); };
+    this.valleyFlat = flat(opts.valleyFlat, 0.15);
+    this.tipFlat = flat(opts.tipFlat, 0.15);
+    this.flankAngle = Math.min(89, Math.max(1, num(opts.flankAngle, 45)));
+    this.height = num(opts.height, 12);
+    this.hl = Math.max(1e-3, num(opts.hl, 0.2));
+    this.width = num(opts.width, 0.75);
+    this.z0 = num(opts.z0, 0);
+    this.speed = opts.speed == null ? undefined : Number(opts.speed);
+    this.p = num(opts.p, 1);
+    this.layers = Math.max(1, Math.round(this.height / this.hl));
+    this.z1 = this.z0 + this.layers * this.hl;
+    // thread phase ψ (mm, axial) at bead angle φ and height z: ψ = z − h·starts·pitch·φ / 2π
+    let denom = Math.abs(this.hand * this.starts - this.hl / this.pitch);
+    if (denom < 1e-6) denom = 1e-6;
+    this.dPhiWave = TAU / denom;
+    this.half = this._halfWave();
+  }
+
+  /** Axial flank length actually used (mm) and whether the requested flank angle had to be clamped. */
+  flankInfo() {
+    const avail = (this.pitch / 2) * (1 - this.valleyFlat - this.tipFlat);
+    const want = (this.rTip - this.rValley) * Math.tan((this.flankAngle * Math.PI) / 180);
+    return { available: avail, wanted: want, used: Math.min(want, avail), clamped: want > avail + 1e-12 };
+  }
+
+  /** Radius of the (sharp-cornered) thread profile at bead angle φ and absolute height z. */
+  radiusAt(phi, z) {
+    if (this.cylinder) return this.rValley;
+    const P = this.pitch;
+    let u = (z - this.z0 - (this.hand * this.starts * P * phi) / TAU) % P;
+    if (u < 0) u += P;
+    if (u > P / 2) u = P - u; // symmetric about the tip centre at P/2
+    const hv = (this.valleyFlat * P) / 2, ht = P / 2 - (this.tipFlat * P) / 2;
+    if (u <= hv) return this.rValley;
+    if (u >= ht) return this.rTip;
+    const dzf = this.flankInfo().used;
+    const c = 0.5 * (hv + ht), a = c - dzf / 2, b = c + dzf / 2;
+    if (u <= a) return this.rValley; // root fillet zone: kept at the valley radius (the arcs round it)
+    if (u >= b) return this.rTip;
+    return this.rValley + ((this.rTip - this.rValley) * (u - a)) / dzf;
+  }
+
+  _halfWave() {
+    const half = this.dPhiWave / 2;
+    if (this.cylinder) return [[this.rValley * half, half]];
+    const phi1 = (this.valleyFlat * this.dPhiWave) / 2;
+    const phi2 = half - (this.tipFlat * this.dPhiWave) / 2;
+    const out = [];
+    if (phi1 > 1e-12) out.push([this.rValley * phi1, phi1]);
+    const phim = 0.5 * (phi1 + phi2), rm = 0.5 * (this.rValley + this.rTip);
+    const dzf = this.flankInfo().used;
+    const drdphi = ((this.rTip - this.rValley) / dzf) * (this.pitch / this.dPhiWave);
+    const thm = phim + Math.PI / 2 - Math.atan2(drdphi, rm);
+    const A = [this.rValley * Math.cos(phi1), this.rValley * Math.sin(phi1), phi1 + Math.PI / 2];
+    const M = [rm * Math.cos(phim), rm * Math.sin(phim), thm];
+    const C = [this.rTip * Math.cos(phi2), this.rTip * Math.sin(phi2), phi2 + Math.PI / 2];
+    for (const [from, to] of [[A, M], [M, C]]) {
+      for (const [s, da] of biarc(from, to, this.p).arcs()) out.push([s, da]);
+    }
+    if (half - phi2 > 1e-12) out.push([this.rTip * (half - phi2), half - phi2]);
+    return out;
+  }
+
+  startPose() {
+    return [this.rValley, 0, Math.PI / 2, this.z0];
+  }
+
+  endPose() {
+    return this.interfacePose();
+  }
+
+  zRange() {
+    return [this.z0, this.z1];
+  }
+
+  computeInterface(_ctx) {
+    const e = this.interfacePose();
+    return { dx: e[0] - this.rValley, dy: e[1], dtheta: e[2] - Math.PI / 2, dz: this.z1 - this.z0 };
+  }
+
+  /** End pose from the (relative) rows, in the start frame's world: cached lazily on the instance. */
+  interfacePose() {
+    if (!this._end) {
+      const tr = this.startPose();
+      for (const row of this.arcs()) trackRow(tr, row);
+      this._end = tr;
+    }
+    return this._end.slice();
+  }
+
+  *arcs(_ctx = {}) {
+    const hl = this.hl, m = this.layers;
+    const total = (m + 1) * TAU;
+    const extra = { width: this.width, dw: 0, hl: 0, dhl: 0, dz: 0, speed: this.speed };
+    const row = [0, 0, extra];
+    const half = this.half, nh = half.length, nwave = 2 * nh;
+    // scratch poses [x, y, heading] reused for every arc (no per-arc allocations)
+    const tr = [this.rValley, 0, Math.PI / 2], e = [0, 0, 0], q = [0, 0, 0];
+    let phi = 0;
+    for (let k = 0; phi < total - 1e-12; k++) {
+      const j = k % nwave;
+      const a = j < nh ? half[j] : half[nwave - 1 - j];
+      const s = a[0], da = a[1];
+      e[0] = tr[0]; e[1] = tr[1]; e[2] = tr[2];
+      trackRow(e, a);
+      let phiEnd = Math.atan2(e[1], e[0]);
+      while (phiEnd <= phi + 1e-12) phiEnd += TAU;
+      let t0 = 0, p0 = phi;
+      // piece [t0, 1] of this arc, split at the turn boundaries TAU, m·TAU and at the end (m + 1)·TAU
+      while (t0 < 1 - 1e-12) {
+        const nextB = p0 < TAU - 1e-12 ? TAU : p0 < m * TAU - 1e-12 ? m * TAU : total;
+        let pb = phiEnd, t1 = 1;
+        if (phiEnd > nextB + 1e-12) {
+          pb = nextB;
+          let lo = t0, hi = 1;
+          for (let it = 0; it < 50; it++) {
+            const tm = 0.5 * (lo + hi);
+            q[0] = tr[0]; q[1] = tr[1]; q[2] = tr[2];
+            threadStep(q, s * tm, da * tm);
+            let pq = Math.atan2(q[1], q[0]);
+            while (pq <= phi + 1e-12) pq += TAU;
+            if (pq < pb) lo = tm; else hi = tm;
+          }
+          t1 = 0.5 * (lo + hi);
+        } else if (phiEnd >= total - 1e-12) {
+          pb = total;
+        }
+        const h0 = threadBead(p0, hl, m, total), h1 = threadBead(pb, hl, m, total);
+        extra.hl = 0.5 * (h0 + h1);
+        extra.dhl = h1 - h0;
+        extra.dz = p0 >= m * TAU - 1e-12 ? 0 : (hl * (pb - p0)) / TAU;
+        row[0] = s * (t1 - t0);
+        row[1] = da * (t1 - t0);
+        yield row;
+        t0 = t1;
+        p0 = pb;
+        if (pb >= total - 1e-12) { phi = total; break; }
+      }
+      if (phi >= total - 1e-12) break;
+      tr[0] = e[0]; tr[1] = e[1]; tr[2] = e[2];
+      phi = phiEnd;
+    }
+  }
+}
+
+/** Bead height of a ThreadShell at bead angle q: entry 0 → hl, full hl, closing hl → 0. */
+function threadBead(q, hl, m, total) {
+  return q <= TAU ? (hl * q) / TAU : q <= m * TAU ? hl : Math.max(0, (hl * (total - q)) / TAU);
+}
+
+/** trackRow for an arc without extras (ThreadShell binary search scratch). */
+function threadStep(tr, s, d) {
+  const h = 0.5 * d;
+  const chord = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+  tr[0] += chord * Math.cos(tr[2] + h);
+  tr[1] += chord * Math.sin(tr[2] + h);
+  tr[2] += d;
+}
+
+/** v110: threadShell(opts) — see ThreadShell. */
+export function threadShell(opts = {}) {
+  return new ThreadShell(opts);
 }

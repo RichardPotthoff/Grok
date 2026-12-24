@@ -91,6 +91,8 @@ add("brickwork/cookieCutter", brickwork.cookieCutter,
 add("brickwork/onePieceCross", brickwork.onePieceCross, "onePieceCross({hs=5, wst=1.2, w=0.71, H=10, wb0=1.0, wb=0.5}) — v109: one-piece cookie-cutter cross-section, spine + tapered blade");
 add("brickwork/onePieceCutter", brickwork.onePieceCutter, "onePieceCutter(outline, {area, …}) — v109: one-piece cutter printed as regular brickwork layers");
 add("brickwork/revolvedHelix", brickwork.revolvedHelix, "revolvedHelix(r, height, {hl=0.2, width=0.75, z0=0, speed}) — v109b: single-wall helix on a surface of revolution, r(z) and width(z) numbers or functions; shifted half circles");
+add("brickwork/threadShell", brickwork.threadShell, "threadShell({pitch=3, starts=1, leftHand=false, rValley=8, rTip=10, valleyFlat=0.15, tipFlat=0.15, flankAngle=45, height=12, hl=0.2, width=0.75, z0=0, speed, p=1}) — v110: single-wall symmetric thread shell; half wave = flats + 2 biarcs, repeated and reversed");
+add("brickwork/ThreadShell", brickwork.ThreadShell, "ThreadShell — class of threadShell (v110)");
 add("brickwork/RevolvedHelix", brickwork.RevolvedHelix, "RevolvedHelix — class of revolvedHelix (v109b)");
 add("brickwork/printInfo", brickwork.printInfo, "printInfo(block, printer) — {volume mm³, minutes, rate} without walking the rows (v98)");
 
@@ -115,6 +117,8 @@ site.set("brickwork", {
   onePieceCross: brickwork.onePieceCross,
   onePieceCutter: brickwork.onePieceCutter,
   revolvedHelix: brickwork.revolvedHelix,
+  threadShell: brickwork.threadShell,
+  ThreadShell: brickwork.ThreadShell,
   RevolvedHelix: brickwork.RevolvedHelix,
   cookieCutter: brickwork.cookieCutter,
 });

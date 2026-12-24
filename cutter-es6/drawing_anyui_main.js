@@ -77,7 +77,7 @@ const scripts = session.scripts.length ? session.scripts : [newScript("mixedPlat
 let active = Math.max(0, Math.min(scripts.length - 1, session.active || 0));
 
 // v101: symmetric side rails. Each view is on at most one side; a closed side remembers its views.
-const VIEW_ORDER = ["files", "editor", "preview", "3d", "gallery", "log", "printer"];
+const VIEW_ORDER = ["files", "editor", "preview", "3d", "gallery", "params", "log", "printer"]; // v110: Params
 const savedLayout = session.layout && typeof session.layout === "object" ? session.layout : {};
 const cleanViews = (a, fb) => (Array.isArray(a) ? VIEW_ORDER.filter((v) => a.includes(v === "objects" ? "gallery" : v)) : fb.slice()); // v108g: saved "objects" -> gallery
 let leftOpen = savedLayout.leftOpen !== false;
@@ -253,8 +253,8 @@ const btnPrinter = new Button({ description: "Printer", icon: RAIL.printer });
 const btnHideRight = new Button({ description: "Hide right", icon: RAIL.hideRight });
 // v101: the other rail gets its own copy of every view button
 const mkRailBtn = (description, icon) => new Button({ description, icon });
-const L = { files: btnFiles, editor: mkRailBtn("Editor", RAIL.editor), preview: mkRailBtn("Preview", RAIL.preview), "3d": mkRailBtn("3D", RAIL.preview3d), gallery: mkRailBtn("Gallery", RAIL.gallery), log: mkRailBtn("Log", RAIL.log), printer: mkRailBtn("Printer", RAIL.printer) };
-const R = { files: mkRailBtn("Files", RAIL.files), editor: mkRailBtn("Editor", RAIL.editor), preview: btnPreview, "3d": btn3d, gallery: btnGallery, log: btnLog, printer: btnPrinter };
+const L = { files: btnFiles, editor: mkRailBtn("Editor", RAIL.editor), preview: mkRailBtn("Preview", RAIL.preview), "3d": mkRailBtn("3D", RAIL.preview3d), gallery: mkRailBtn("Gallery", RAIL.gallery), log: mkRailBtn("Log", RAIL.log), params: mkRailBtn("Params", RAIL.params), printer: mkRailBtn("Printer", RAIL.printer) };
+const R = { files: mkRailBtn("Files", RAIL.files), editor: mkRailBtn("Editor", RAIL.editor), preview: btnPreview, "3d": btn3d, gallery: btnGallery, params: mkRailBtn("Params", RAIL.params), log: btnLog, printer: btnPrinter };
 
 const scriptNameLabel = new Html({ value: `<span class="panel-label">script</span>` });
 
@@ -1400,7 +1400,7 @@ async function showFiles() {
   refreshFilesList();
 }
 
-const VIEW_PANELS = () => ({ files: filesView, editor: editorView, preview: previewPanel, "3d": preview3dPanel, gallery: galleryPanel, log: logPanel, printer: printerPanel });
+const VIEW_PANELS = () => ({ files: filesView, editor: editorView, preview: previewPanel, "3d": preview3dPanel, gallery: galleryPanel, log: logPanel, printer: printerPanel, params: paramsPanel });
 
 function applyLayout() {
   // Collapsed side is icons only and must not take a flex share.
@@ -2071,7 +2071,7 @@ fileTree.on("msg:custom", (msg) => {
 // The open rail gets rail-fullscreen while the other side is closed.
 // Pane content boxes get pane-stack; their panel elements get view-panel (+ view-stacked below the first,
 // view-printer, view-alone). Stacked panels share the height evenly (CSS).
-const RAIL_LABELS = ["Files", "Editor", "Preview", "3D", "Gallery", "Log", "Printer"];
+const RAIL_LABELS = ["Files", "Editor", "Preview", "3D", "Gallery", "Params", "Log", "Printer"];
 const railLabel = (b) => b.getAttribute("aria-label") || b.textContent.trim();
 function decorateLayout() {
   const buttons = [...document.querySelectorAll("button.anyui-btn")];
@@ -2602,6 +2602,131 @@ function currentScript() {
 }
 // ---- v105: Printable registry (scripts whose result has print3D), Download / Simulate G-code -------------------
 const PRINTABLE_KEY = "cutter.printableScripts";
+
+// ---- v110: Params pane (side rail). A script result may return {params, build(values)}: params maps a key to
+// {label, value, min, max, step, unit, type: "number" | "bool"}. Changing a control calls build(values) (debounced)
+// and refreshes the 2D / 3D preview and info. Values are kept until another script runs or Reset is pressed.
+const paramsView = new Html({ value: "" });
+const paramsPanel = new VBox({
+  gap: "0px",
+  children: [
+    new HBox({
+      gap: "6px",
+      children: [new Html({ value: '<span class="panel-label">Params</span>' })],
+      layout: { display: "flex", alignItems: "center", width: "100%", flex: "0 0 auto", padding: "4px 6px" },
+    }),
+    paramsView,
+  ],
+  layout: { ...fill },
+});
+const paramsState = { path: null, spec: null, build: null, values: {}, timer: 0, seq: 0 };
+const paramsHas = (r) => !!r && typeof r === "object" && r.params && typeof r.params === "object" && typeof r.build === "function";
+const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+function paramsDefaults() {
+  const d = {};
+  for (const [k, p] of Object.entries(paramsState.spec || {})) if (p && typeof p === "object") d[k] = p.type === "bool" ? !!p.value : Number(p.value);
+  return d;
+}
+function renderParams() {
+  const st = paramsState;
+  let html;
+  if (!st.spec) {
+    html = '<div class="params-view"><div class="params-empty">No parameters for this script</div></div>';
+  } else {
+    const rows = [];
+    for (const [k, p] of Object.entries(st.spec)) {
+      if (!p || typeof p !== "object") continue;
+      const label = escHtml(p.label || k), key = escHtml(k);
+      if (p.type === "bool") {
+        rows.push('<label class="params-row params-bool"><input type="checkbox" data-pk="' + key + '"' + (st.values[k] ? " checked" : "") + "> <span>" + label + "</span></label>");
+      } else {
+        const at = (n, d) => (Number.isFinite(Number(n)) ? Number(n) : d);
+        const v = st.values[k];
+        rows.push('<div class="params-row"><div class="params-label"><span>' + label + '</span><span class="params-val"><input type="number" data-pk="' + key + '" value="' + escHtml(v) + '"' +
+          (p.step != null ? ' step="' + escHtml(p.step) + '"' : "") + ">" + (p.unit ? " " + escHtml(p.unit) : "") + "</span></div>" +
+          '<input type="range" data-pk="' + key + '" min="' + at(p.min, 0) + '" max="' + at(p.max, 100) + '" step="' + at(p.step, "any") + '" value="' + escHtml(v) + '"></div>');
+      }
+    }
+    html = '<div class="params-view"><div class="params-head"><span class="params-path">' + escHtml(st.path || "") + '</span><button type="button" class="params-reset">Reset</button></div>' + rows.join("") + "</div>";
+  }
+  paramsView.set("value", html);
+  paramsView.save_changes();
+}
+function paramsChanged(scriptName, result) {
+  const st = paramsState;
+  const path = scriptName || currentPath();
+  if (paramsHas(result)) {
+    if (st.path !== path || !st.spec) {
+      st.path = path;
+      st.spec = result.params;
+      st.values = paramsDefaults();
+    }
+    st.spec = result.params;
+    st.build = result.build;
+    // fill missing keys (script changed its parameter list)
+    for (const [k, v] of Object.entries(paramsDefaults())) if (!(k in st.values)) st.values[k] = v;
+    renderParams();
+    const same = JSON.stringify(st.values) === JSON.stringify(paramsDefaults());
+    if (!same) scheduleParamsBuild(0); // re-running the same script keeps the chosen values
+  } else if (path === currentPath() || !scriptName) {
+    if (st.spec) {
+      st.path = null; st.spec = null; st.build = null; st.values = {};
+      renderParams();
+    }
+  }
+}
+function scheduleParamsBuild(ms = 80) {
+  clearTimeout(paramsState.timer);
+  paramsState.timer = setTimeout(applyParams, ms);
+}
+async function applyParams() {
+  const st = paramsState;
+  if (!st.build) return;
+  const my = ++st.seq;
+  try {
+    const r = await st.build({ ...st.values });
+    if (my !== st.seq) return; // a newer change superseded this build
+    if (!r || typeof r !== "object") return;
+    repl.result = r;
+    repl.uses = [];
+    repl._replaceOnShow = true;
+    try {
+      await repl.consume(r, repl.ui());
+    } finally {
+      repl._replaceOnShow = false;
+    }
+    publishStrokes();
+    publishLog();
+  } catch (err) {
+    repl.note("err params: " + (err && err.message ? err.message : String(err)));
+    publishLog();
+  }
+}
+function paramsInput(e) {
+  const t = e.target;
+  if (!t || !t.dataset || t.dataset.pk == null || !t.closest(".params-view")) return;
+  const k = t.dataset.pk;
+  const st = paramsState;
+  if (t.type === "checkbox") st.values[k] = t.checked;
+  else {
+    const v = Number(t.value);
+    if (!Number.isFinite(v) || t.value === "") return;
+    st.values[k] = v;
+    for (const o of t.closest(".params-view").querySelectorAll('[data-pk="' + CSS.escape(k) + '"]')) if (o !== t) o.value = String(v);
+  }
+  scheduleParamsBuild(t.type === "number" && e.type === "input" ? 300 : 80);
+}
+document.addEventListener("input", paramsInput);
+document.addEventListener("change", paramsInput);
+document.addEventListener("click", (e) => {
+  const b = e.target && e.target.closest ? e.target.closest(".params-reset") : null;
+  if (!b || !paramsState.spec) return;
+  paramsState.values = paramsDefaults();
+  renderParams();
+  scheduleParamsBuild(0);
+});
+renderParams();
+
 const PRINT_PICK_KEY = "cutter.printPick";
 const PRINTABLE_RE = /\bprint3D\s*[:(]/;
 function currentPath() {
@@ -3109,6 +3234,7 @@ async function boot() {
   repl.onResult = (name, result) => {
     notePrintable(name, result);
     syncGallery(); // v108g: register run / load()ed results that opt in
+    paramsChanged(name, result); // v110
   };
   publishGallery(); // v108g: stored thumbnails (no script is run)
   if (freshVisit) gallery.set("cwd", "Examples/CookieCutters"), gallery.save_changes();

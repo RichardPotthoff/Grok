@@ -620,7 +620,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   const seed = new DrawingRepl(); seed.hasUi = false; seed.consumeResult = false;
   for (const p of Object.keys(EXAMPLES)) { try { await seed.run(EXAMPLES[p], { scriptName: p }); } catch {} }
   const opted = [...seed.modules].filter(([p, e]) => p.startsWith("Examples/") && G.galleryOptIn(e.value)).map(([p]) => p).sort();
-  const want = ["Examples/CookieCutters/brickworkCutter", "Examples/CookieCutters/duckPlate", "Examples/CookieCutters/footballPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/flangedRing", "Examples/spokeCamPlate"].sort();
+  const want = ["Examples/CookieCutters/brickworkCutter", "Examples/CookieCutters/duckPlate", "Examples/CookieCutters/footballPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/NutsAndBolts/threadShell", "Examples/flangedRing", "Examples/spokeCamPlate"].sort();
   ok(JSON.stringify(opted) === JSON.stringify(want), "v108j: seeding registers the 7 cookie-cutter plates + spokeCamPlate (" + opted.join(", ") + ")");
   const pruned = G.pruneGallery({ "Examples/buildPlate": { thumb: null }, "Examples/spokeCamPlate": { thumb: null } }, (p) => EXAMPLES[p] != null);
   ok(!pruned["Examples/buildPlate"] && pruned["Examples/spokeCamPlate"], "v108j: stale Examples entries are pruned");
@@ -727,7 +727,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(/lod: "surface", \/\/ v108h/.test(cls), "v108k: Preview3dWidget default lod is surface");
   ok(replSrc.includes("lod: data.lod,") && replSrc.includes("lod: session.lod,"), "v108k: the chosen LOD is saved and restored with the session");
   ok(main.includes('options: LOD_LABELS') && main.includes('const LOD_LABELS = ["Full", "Lines", "Surface"];'), "v108k: Full / Lines / Surface stay selectable");
-  ok(/cutter-offline-v10(8[a-z]|9[a-z]?)-2026122[0-4]/.test(sw), "v108k: SW cache name bumped (v108k or later)");
+  ok(/cutter-offline-v1(?:0(8[a-z]|9[a-z]?)|10[a-z]?)-2026122[0-4]/.test(sw), "v108k: SW cache name bumped (v108k or later)");
 
   // specular: evaluate the Phong fragment shader's light / reflection on vertical walls
   const m = p3.match(/vec3 L = normalize\(vec3\(([-\d.]+), ([-\d.]+), ([-\d.]+)\) \+ 0\.5 \* V\);/);
@@ -861,7 +861,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(!main.includes('toolbar-title">Arc') && !main.includes("const toolbar = new HBox"), "v108l: no Arc title / empty top toolbar");
   ok(main.includes("children: [stageRow],"), "v108l: root layout holds only the stage row");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(/cutter-offline-v10(8[l-z]|9[a-z]?)-2026122[0-4]/.test(sw), "v108l: SW cache name (v108l or later)");
+  ok(/cutter-offline-v1(?:0(8[l-z]|9[a-z]?)|10[a-z]?)-2026122[0-4]/.test(sw), "v108l: SW cache name (v108l or later)");
 }
 
 
@@ -1010,7 +1010,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v109c-20261224") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v110-20261224") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1099,7 +1099,7 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v109c-20261224"), "v108p: SW cache name (v109c)");
+  ok(sw.includes("cutter-offline-v110-20261224"), "v108p: SW cache name (v109c)");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
@@ -1142,7 +1142,7 @@ if (section("v109")) {
   }
   ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v109c-20261224"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v110-20261224"), "v109: SW cache name");
 }
 
 
@@ -1184,7 +1184,7 @@ if (section("v109a")) {
   ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
   ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
   const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(swa.includes("cutter-offline-v109c-20261224"), "v109a: SW cache name (v109b)");
+  ok(swa.includes("cutter-offline-v110-20261224"), "v109a: SW cache name (v109b)");
 }
 
 
@@ -1342,6 +1342,122 @@ if (section("v109c")) {
     for (const a of fr.plate.arcs()) { const s = [...t]; trackRow(t, a); const e = a[2] || {}; const hw = (e.width || 0) / 2; if (!(e.width > 0)) continue; for (let k = 0; k <= 4; k++) { const q = [...s]; trackRow(q, [a[0] * k / 4, a[1] * k / 4, e]); if (q[0] > 117) primLo = Math.min(primLo, q[0] - hw); } }
     const gap = primLo - (100 + R + 3);
     ok(gap > 10, "v109c: primer clearance to the ring outer edge > 10 mm (" + gap.toFixed(2) + ")");
+  }
+}
+
+
+// ---- v110: ThreadShell, surface mesh, Examples/NutsAndBolts/threadShell, Params pane ----
+if (section("v110")) {
+  const B = await import("../../es6/blocks.js");
+  const { trackRow } = B;
+  const W = await import("../../es6/brickwork.js");
+  const L = await import("../../es6/lod-mesh.js");
+  const S = await import("../../es6/site.js");
+  const runEx = async (p) => { const rr = new DrawingRepl(); rr.source = async (k) => EXAMPLES[k]; rr.consumeResult = false; await rr.run(EXAMPLES[p], { scriptName: p }); return rr.result; };
+  const copyRows = (b) => { const out = []; for (const r of b.arcs()) out.push([r[0], r[1], r[2] ? { ...r[2] } : undefined]); return out; };
+  const trace = (b, start) => { const tr = start.slice(); let prev = 0; const pts = []; for (const r of copyRows(b)) { trackRow(tr, r); let p = Math.atan2(tr[1], tr[0]); while (p < prev - 1e-9) p += 2 * Math.PI; prev = p; pts.push({ phi: p, r: Math.hypot(tr[0], tr[1]), z: tr[3], h: tr[2] }); } return { end: tr, pts, phi: prev }; };
+  ok(typeof W.threadShell === "function" && typeof W.ThreadShell === "function", "v110: brickwork exports threadShell / ThreadShell");
+  const bw = await siteGet("brickwork");
+  ok(typeof bw.threadShell === "function", "v110: load('brickwork') exports threadShell");
+  const TAU = 2 * Math.PI;
+
+  // (a) half-wave symmetry and closure
+  for (const o of [{}, { leftHand: true }, { starts: 2 }, { starts: 3, pitch: 6 }, { pitch: 6 }, { flankAngle: 30, pitch: 8 }, { valleyFlat: 0, tipFlat: 0, pitch: 6 }, { hl: 0.3 }]) {
+    const t = W.threadShell(o);
+    const tr = [t.rValley, 0, Math.PI / 2, 0];
+    for (const a of t.half) trackRow(tr, a);
+    const halfPhi = t.dPhiWave / 2;
+    const e1 = Math.hypot(tr[0] - t.rTip * Math.cos(halfPhi), tr[1] - t.rTip * Math.sin(halfPhi));
+    for (const a of t.half.slice().reverse()) trackRow(tr, a);
+    const dp = t.dPhiWave;
+    const pe = Math.hypot(tr[0] - t.rValley * Math.cos(dp), tr[1] - t.rValley * Math.sin(dp));
+    let he = tr[2] - (dp + Math.PI / 2); he = Math.abs(Math.atan2(Math.sin(he), Math.cos(he)));
+    ok(e1 < 1e-9 && pe < 1e-9 && he < 1e-9, "v110: half wave + reversed half wave closes on the next valley " + JSON.stringify(o) + " (tip " + e1.toExponential(1) + ", valley " + pe.toExponential(1) + " mm, heading " + he.toExponential(1) + " rad)");
+  }
+  // (b) wave period: right vs left hand, starts, hl
+  const dR = W.threadShell({}).dPhiWave, dL = W.threadShell({ leftHand: true }).dPhiWave, d2 = W.threadShell({ starts: 2 }).dPhiWave;
+  const dH = W.threadShell({ hl: 0.4 }).dPhiWave;
+  ok(Math.abs(dR - TAU / (1 - 0.2 / 3)) < 1e-12 && Math.abs(dL - TAU / (1 + 0.2 / 3)) < 1e-12 && dL < TAU && dR > TAU,
+    "v110: wave period right " + (dR / Math.PI * 180).toFixed(2) + "°, left " + (dL / Math.PI * 180).toFixed(2) + "°");
+  ok(Math.abs(d2 - TAU / (2 - 0.2 / 3)) < 1e-12 && Math.abs(dH - TAU / (1 - 0.4 / 3)) < 1e-12, "v110: starts = 2 -> " + (d2 / Math.PI * 180).toFixed(2) + "°, hl 0.4 -> " + (dH / Math.PI * 180).toFixed(2) + "°");
+  ok(W.threadShell({ flankAngle: 30, pitch: 8 }).flankInfo().clamped === false && W.threadShell({}).flankInfo().clamped === true, "v110: flank clamp reported (defaults pitch 3 / depth 2 / 45° are clamped to the available 1.05 mm)");
+
+  // (c) Z range, turns, bead ramps, volume, start pose
+  for (const o of [{}, { leftHand: true }, { starts: 2 }, { z0: 3 }, { rTip: 7 }]) {
+    const t = W.threadShell(o);
+    const z0 = t.z0, m = t.layers;
+    const { pts, phi } = trace(t, t.startPose());
+    let zmin = Infinity, zmax = -Infinity, zerr = 0;
+    for (const q of pts) { zmin = Math.min(zmin, q.z); zmax = Math.max(zmax, q.z); zerr = Math.max(zerr, Math.abs(q.z - (z0 + t.hl * Math.min(q.phi, m * TAU) / TAU))); }
+    const sp = t.startPose();
+    ok(Math.abs(phi - (m + 1) * TAU) < 1e-7 && zerr < 1e-9 && Math.abs(zmax - t.z1) < 1e-9 && Math.abs(t.z1 - (z0 + 12)) < 1e-9,
+      "v110: " + JSON.stringify(o) + " path turns " + (phi / TAU).toFixed(6) + "× (entry + " + m + " layers + closing), z " + zmin.toFixed(3) + ".." + zmax.toFixed(3) + ", z error " + zerr.toExponential(1));
+    ok(sp[0] === t.rValley && sp[1] === 0 && sp[2] === Math.PI / 2 && sp[3] === z0, "v110: startPose [rValley, 0, π/2, z0] " + JSON.stringify(sp));
+    const rows = copyRows(t);
+    ok(rows[0][2].hl - 0.5 * rows[0][2].dhl < 1e-12 && Math.abs(rows[rows.length - 1][2].hl + 0.5 * rows[rows.length - 1][2].dhl) < 1e-12 && rows[rows.length - 1][2].dz === 0,
+      "v110: bead height ramps 0 → hl at the entry and hl → 0 on the flat closing turn");
+    const pi = W.printInfo(t, {}).volume;
+    let v = 0; for (const [s, , ex] of rows) { if (!ex || !(ex.width > 0)) continue; const h0 = Math.max(0, ex.hl - 0.5 * ex.dhl), h1 = Math.max(0, ex.hl + 0.5 * ex.dhl); v += Math.abs(s) * ex.width * (h0 + h1) / 2; }
+    ok(pi > 0 && Math.abs(pi - v) < 1e-6 * v, "v110: printInfo counts the ThreadShell volume " + pi.toFixed(1) + " mm³");
+  }
+  { const t = W.threadShell({ rTip: 7 }); const { pts } = trace(t, t.startPose()); ok(t.cylinder && pts.every((q) => Math.abs(q.r - 8) < 1e-9), "v110: rTip <= rValley degenerates to a cylinder rValley"); }
+  { const t = W.threadShell({ pitch: 6 }); const { pts } = trace(t, t.startPose());
+    const rs = pts.filter((q) => q.phi > TAU && q.phi < 59 * TAU).map((q) => q.r);
+    ok(Math.min(...rs) > 8 - 1e-6 && Math.max(...rs) < 10 + 1e-6 && Math.max(...rs) > 9.99 && Math.min(...rs) < 8.01, "v110: pitch 6 path radius spans rValley..rTip (" + Math.min(...rs).toFixed(3) + ".." + Math.max(...rs).toFixed(3) + ")");
+    let big = 0; for (const r of copyRows(t)) if (Math.abs(r[1]) > Math.PI + 1e-9) big++;
+    ok(big === 0, "v110: no arc turns more than 180° (" + big + ")");
+  }
+
+  // (d) surface mesh
+  {
+    const t = W.threadShell({ pitch: 6 });
+    const m = L.surfaceMesh(t, { tol: 0.02 });
+    ok(m.kind === "surface" && m.counts.fallback === 0 && m.counts.threadShell === 1 && m.indices.length > 3000, "v110: surfaceMesh(threadShell) builds the thread surface (" + m.indices.length / 3 + " tris, fallback " + m.counts.fallback + ")");
+    const v = m.vertices, idx = m.indices, C = [0, t.rValley];
+    let badW = 0, outerBad = 0, innerBad = 0, topBad = 0, botBad = 0, rmin = Infinity, rmax = -Infinity, zmin = Infinity, zmax = -Infinity;
+    for (let i = 0; i < v.length; i += 6) { const r = Math.hypot(v[i] - C[0], v[i + 1] - C[1]); rmin = Math.min(rmin, r); rmax = Math.max(rmax, r); zmin = Math.min(zmin, v[i + 2]); zmax = Math.max(zmax, v[i + 2]); }
+    for (let f = 0; f < idx.length; f += 3) {
+      const P = [0, 1, 2].map((j) => { const i = idx[f + j] * 6; return [v[i], v[i + 1], v[i + 2], v[i + 3], v[i + 4], v[i + 5]]; });
+      const u = P[1].map((x, k) => x - P[0][k]), w = P[2].map((x, k) => x - P[0][k]);
+      const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+      if (n[0] * P[0][3] + n[1] * P[0][4] + n[2] * P[0][5] < -1e-9) badW++;
+      const c = [0, 1, 2].map((k) => (P[0][k] + P[1][k] + P[2][k]) / 3);
+      const radial = (P[0][3] * (c[0] - C[0]) + P[0][4] * (c[1] - C[1])) / Math.hypot(c[0] - C[0], c[1] - C[1]);
+      if (P.every((q) => Math.abs(q[5]) > 0.999)) { if (Math.sign(n[2]) !== Math.sign(P[0][5])) { if (P[0][5] > 0) topBad++; else botBad++; } }
+      else if (radial > 0.3) { if (n[0] * P[0][3] + n[1] * P[0][4] < 0) outerBad++; }
+      else if (radial < -0.3) { if (n[0] * P[0][3] + n[1] * P[0][4] < 0) innerBad++; }
+    }
+    ok(badW === 0 && outerBad === 0 && innerBad === 0 && topBad === 0 && botBad === 0, "v110: thread surface winding matches outward normals (bad winding " + badW + ", outer " + outerBad + ", inner " + innerBad + ", top " + topBad + ", bottom " + botBad + ")");
+    ok(Math.abs(rmin - (8 - 0.375)) < 1e-3 && Math.abs(rmax - (10 + 0.375)) < 1e-3 && Math.abs(zmin) < 1e-6 && Math.abs(zmax - 12) < 1e-6,
+      "v110: thread surface aligned with the bead: r " + rmin.toFixed(3) + ".." + rmax.toFixed(3) + " about the axis (0, rValley), z " + zmin + ".." + zmax);
+  }
+
+  // (e) Examples/NutsAndBolts/threadShell
+  {
+    ok(typeof EXAMPLES["Examples/NutsAndBolts/threadShell"] === "string", "v110: Examples/NutsAndBolts/threadShell exists");
+    const r = await runEx("Examples/NutsAndBolts/threadShell");
+    ok(r && r.gallery === true && typeof r.renderGalleryPreview === "function" && typeof r.render2D === "function" && typeof r.render3D === "function", "v110: threadShell example is a gallery example with 2D / 3D previews");
+    ok(r.params && typeof r.build === "function" && ["pitch", "starts", "leftHand", "rValley", "rTip", "valleyFlat", "tipFlat", "flankAngle", "height", "hl", "width"].every((k) => r.params[k] && "value" in r.params[k]), "v110: example returns params + build(values) for the Params pane");
+    const ext = (blk) => { const tr = [0, 0, 0, 0]; let rmax = 0, n = 0, zmax = -Infinity; for (const row of copyRows(blk)) { trackRow(tr, row); n++; rmax = Math.max(rmax, Math.hypot(tr[0], tr[1] - blk.rValley)); zmax = Math.max(zmax, tr[3]); } return { rmax, n, zmax }; };
+    const a = ext(r.shell), b2 = r.build({ pitch: 6, starts: 2, rTip: 11 }), b = ext(b2.shell);
+    ok(b.n !== a.n && b2.shell.starts === 2 && Math.abs(b.rmax - 11) < 1e-6 && b2.params === r.params && typeof b2.build === "function", "v110: build(values) rebuilds the thread (" + a.n + " -> " + b.n + " rows, rTip 11)");
+    const b3 = r.build({ height: 6 });
+    ok(Math.abs(ext(b3.shell).zmax - 6) < 1e-9, "v110: build({height: 6}) gives a 6 mm shell");
+    // primer clearance
+    const tr = [0, 0, 0, 0]; let primLo = Infinity, shellHi = -Infinity;
+    for (const row of copyRows(r.plate)) { const s = [...tr]; trackRow(tr, row); const e = row[2] || {}; if (!(e.width > 0)) continue; for (let k = 0; k <= 4; k++) { const q = [...s]; trackRow(q, [row[0] * k / 4, row[1] * k / 4, e]); if (q[0] > 112) primLo = Math.min(primLo, q[0] - e.width / 2); else shellHi = Math.max(shellHi, q[0] + e.width / 2); } }
+    ok(primLo - shellHi > 5, "v110: primer clearance to the thread shell > 5 mm (" + (primLo - shellHi).toFixed(2) + ")");
+    const m = L.surfaceMesh(r.plate, r.printer);
+    ok(m.counts.threadShell === 1, "v110: example plate surface shows the thread (" + JSON.stringify(m.counts) + ")");
+  }
+
+  // (f) Params pane in the app
+  {
+    const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../../drawing_anyui.css", import.meta.url), "utf8");
+    ok(/"params", "log"/.test(main) && main.includes('mkRailBtn("Params", RAIL.params)') && main.includes("params: paramsPanel"), "v110: Params view on both side rails");
+    ok(main.includes("paramsChanged(name, result)") && main.includes("params-reset") && main.includes("No parameters for this script"), "v110: Params pane fills from a result's params / build, Reset, empty state");
+    ok(css.includes(".params-view"), "v110: Params pane CSS");
   }
 }
 

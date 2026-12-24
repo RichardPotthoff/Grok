@@ -174,6 +174,15 @@ export const ICON_BLOCKS = {
     line(-6, -5.6, 6, -5.6),
     line(-2.2, -3.9, 2.2, -3.9),
   ),
+  // v110: params: three sliders with knobs
+  params: seq(
+    line(-8, 5, 8, 5),
+    line(-8, 0, 8, 0),
+    line(-8, -5, 8, -5),
+    circle(-3, 5, 1.8),
+    circle(3.5, 0, 1.8),
+    circle(-0.5, -5, 1.8),
+  ),
   hideLeft: poly([[2.6, 5.6], [-2.6, 0], [2.6, -5.6]]),
   hideRight: poly([[-2.6, 5.6], [2.6, 0], [-2.6, -5.6]]),
 
@@ -204,7 +213,7 @@ function iconSvg(block, opts) {
   });
 }
 
-const RAIL_KEYS = ["files", "filesOpen", "editor", "log", "gallery", "preview", "preview3d", "printer", "hideLeft", "hideRight"];
+const RAIL_KEYS = ["files", "filesOpen", "editor", "log", "gallery", "preview", "preview3d", "printer", "params", "hideLeft", "hideRight"];
 const ED_KEYS = ["send", "download", "simulate"];
 
 /** Side-rail icons, 20 px (drawing_anyui_main.js RAIL.*). */
