@@ -693,7 +693,7 @@ function addThreadShellSurface(tri, blk, pose, tol) {
       for (let j = 0; j < nwave; j++) {
         const arc = j < nh ? half0[j] : half0[nwave - 1 - j];
         const s = arc[0], da = arc[1];
-        if (Math.abs(s) < 1e-12 && Math.abs(da) < 1e-12) continue;
+        if (Math.abs(s) < 1e-12) { pth += da; continue; }
         let m = 1;
         if (Math.abs(da) > 1e-9) {
           const rArc = Math.abs(s / da);
@@ -760,7 +760,8 @@ function addThreadShellSurface(tri, blk, pose, tol) {
     const rA = outBase + k * N, rB = outBase + (k + 1) * N;
     for (let i = 0; i < N; i++) {
       const i1 = (i + 1) % N;
-      tri.indices.push(rA + i, rA + i1, rB + i1, rA + i, rB + i1, rB + i);
+      if (omega >= 0) tri.indices.push(rA + i, rA + i1, rB + i, rA + i1, rB + i1, rB + i);
+      else tri.indices.push(rA + i, rA + i1, rB + i1, rA + i, rB + i1, rB + i);
     }
   }
 
@@ -785,7 +786,8 @@ function addThreadShellSurface(tri, blk, pose, tol) {
     const rA = inBase + k * N, rB = inBase + (k + 1) * N;
     for (let i = 0; i < N; i++) {
       const i1 = (i + 1) % N;
-      tri.indices.push(rA + i, rB + i1, rA + i1, rA + i, rB + i, rB + i1);
+      if (omega >= 0) tri.indices.push(rA + i, rB + i, rA + i1, rA + i1, rB + i, rB + i1);
+      else tri.indices.push(rA + i, rB + i1, rA + i1, rA + i, rB + i, rB + i1);
     }
   }
 

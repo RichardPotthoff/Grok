@@ -745,27 +745,70 @@ return {
 `;
 
 
-export const THREAD_SHELL_SCRIPT = `// v110a: parametric single-wall thread shell designer (threadShell): a vase-mode wall whose radius follows a
-// symmetric thread profile (valley flat, flank with rounded corners, tip flat). Not a cookie cutter.
-// Tweak parameters in the Params pane, then Copy or Add to Plate to make a printable plate script.
+export const THREAD_SHELL_SCRIPT = `// v110b: parametric single-wall thread shell designer (threadShell): fundamental-triangle profile
+// with standard Thread calculator (ISO, Acme, Printable 45°), Copy snippet, and Add to Plate.
+// Open the Params pane on either side rail to populate from a standard or tune parameters live.
 const { placeat } = await load("blocks");
 const { printInfo, threadShell } = await load("brickwork");
 
-const DEFAULTS = { pitch: 6, starts: 1, leftHand: false, rValley: 8, rTip: 10, valleyFlat: 0.15, tipFlat: 0.15,
-  flankAngle: 45, height: 12, hl: 0.2, width: 0.75 };
-const params = {
-  pitch: { label: "Pitch", value: DEFAULTS.pitch, min: 0.5, max: 12, step: 0.05, unit: "mm" },
-  starts: { label: "Starts", value: DEFAULTS.starts, min: 1, max: 6, step: 1, type: "int" },
-  leftHand: { label: "Left-hand thread", value: DEFAULTS.leftHand, type: "bool" },
-  rValley: { label: "Valley radius", value: DEFAULTS.rValley, min: 2, max: 40, step: 0.1, unit: "mm" },
-  rTip: { label: "Tip radius", value: DEFAULTS.rTip, min: 2, max: 40, step: 0.1, unit: "mm" },
-  valleyFlat: { label: "Valley flat (fraction of pitch)", value: DEFAULTS.valleyFlat, min: 0, max: 0.45, step: 0.01 },
-  tipFlat: { label: "Tip flat (fraction of pitch)", value: DEFAULTS.tipFlat, min: 0, max: 0.45, step: 0.01 },
-  flankAngle: { label: "Flank angle from radial (45 = 45° overhang, 30 = ISO 60°)", value: DEFAULTS.flankAngle, min: 10, max: 75, step: 1, unit: "°", type: "int" },
-  height: { label: "Height", value: DEFAULTS.height, min: 1, max: 60, step: 0.2, unit: "mm" },
-  hl: { label: "Layer height", value: DEFAULTS.hl, min: 0.08, max: 0.4, step: 0.01, unit: "mm" },
-  width: { label: "Extrusion width", value: DEFAULTS.width, min: 0.3, max: 1.2, step: 0.01, unit: "mm" },
+const DEFAULTS = {
+  majorDia: 18.95, pitch: 2.5, threadAngle: 60,
+  majorFlat: 0.125, majorFillet: 0, minorFlat: 0, minorFillet: 0.144,
+  starts: 1, leftHand: false, height: 12, hl: 0.2, width: 0.75,
 };
+const params = {
+  majorDia:    { label: "Major dia",       value: DEFAULTS.majorDia,    min: 4,    max: 60,   step: 0.05,  unit: "mm" },
+  pitch:       { label: "Pitch",           value: DEFAULTS.pitch,       min: 0.5,  max: 10,   step: 0.05,  unit: "mm" },
+  threadAngle: { label: "Thread angle",    value: DEFAULTS.threadAngle, min: 15,   max: 120,  step: 1,     unit: "°" },
+  majorFlat:   { label: "Major flat",      value: DEFAULTS.majorFlat,   min: 0,    max: 0.45, step: 0.005, unit: "×P" },
+  majorFillet: { label: "Major fillet",    value: DEFAULTS.majorFillet, min: 0,    max: 0.3,  step: 0.002, unit: "×P" },
+  minorFlat:   { label: "Minor flat",      value: DEFAULTS.minorFlat,   min: 0,    max: 0.45, step: 0.005, unit: "×P" },
+  minorFillet: { label: "Minor fillet",    value: DEFAULTS.minorFillet, min: 0,    max: 0.3,  step: 0.002, unit: "×P" },
+  starts:      { label: "Starts",          value: DEFAULTS.starts,      min: 1,    max: 6,    step: 1 },
+  leftHand:    { label: "Left-hand",       value: DEFAULTS.leftHand,    type: "bool" },
+  height:      { label: "Height",          value: DEFAULTS.height,      min: 2,    max: 40,   step: 0.5,   unit: "mm" },
+  hl:          { label: "Layer height",    value: DEFAULTS.hl,          min: 0.08, max: 0.4,  step: 0.01,  unit: "mm" },
+  width:       { label: "Extrusion width", value: DEFAULTS.width,       min: 0.3,  max: 1.2,  step: 0.01,  unit: "mm" },
+};
+
+const SIZES = { M8: 8, M10: 10, M12: 12, M16: 16, M20: 20, M24: 24, M30: 30 };
+const PITCHES = {
+  "ISO":           { M8: 1.25, M10: 1.5, M12: 1.75, M16: 2.0, M20: 2.5, M24: 3.0, M30: 3.5 },
+  "Acme":          { M8: 2.0,  M10: 2.5, M12: 3.0,  M16: 4.0, M20: 4.0, M24: 5.0, M30: 6.0 },
+  "Printable 45°": { M8: 2.0,  M10: 2.5, M12: 3.0,  M16: 3.5, M20: 4.0, M24: 5.0, M30: 6.0 },
+};
+
+const calculator = {
+  title: "Thread calculator",
+  fields: {
+    standard:  { type: "select", label: "Standard",  options: ["ISO", "Acme", "Printable 45°"], value: "ISO" },
+    kind:      { type: "select", label: "Thread",    options: ["Outside (bolt)", "Inside (nut)"], value: "Outside (bolt)" },
+    size:      { type: "select", label: "Size",      options: ["M8", "M10", "M12", "M16", "M20", "M24", "M30"], value: "M20" },
+    tolerance: { type: "float",  label: "Tolerance", value: 0.3, min: 0, max: 1.0, step: 0.05, unit: "mm" },
+  },
+  apply(c = {}, cur = {}) {
+    const std = PITCHES[c.standard] ? c.standard : "ISO";
+    const sz = SIZES[c.size] ? c.size : "M20";
+    const D = SIZES[sz];
+    const w = Number.isFinite(Number(cur.width)) ? Number(cur.width) : DEFAULTS.width;
+    const tol = Number.isFinite(Number(c.tolerance)) ? Number(c.tolerance) : 0.3;
+    const isNut = c.kind === "Inside (nut)";
+    const round3 = (x) => Math.round(x * 1000) / 1000;
+    const majorDia = round3(isNut ? D + w + tol : D - w - tol);
+    const pitch = PITCHES[std][sz];
+    if (std === "Acme") {
+      return { majorDia, pitch, threadAngle: 29, majorFlat: 0.3707, majorFillet: 0, minorFlat: 0.3707, minorFillet: 0.1 };
+    }
+    if (std === "Printable 45°") {
+      return { majorDia, pitch, threadAngle: 90, majorFlat: 0.15, majorFillet: 0.05, minorFlat: 0.15, minorFillet: 0.05 };
+    }
+    // ISO 68-1 metric (60°): external bolt vs internal nut
+    return isNut
+      ? { majorDia, pitch, threadAngle: 60, majorFlat: 0, majorFillet: 0.072, minorFlat: 0.25, minorFillet: 0 }
+      : { majorDia, pitch, threadAngle: 60, majorFlat: 0.125, majorFillet: 0, minorFlat: 0, minorFillet: 0.144 };
+  },
+};
+
 const PRINTER = { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 };
 
 function snippet(vals = {}) {
@@ -783,6 +826,7 @@ function build(vals = {}) {
     name: "threadShell",
     gallery: true,
     params,
+    calculator,
     build,
     snippet,
     shell,
@@ -794,7 +838,13 @@ function build(vals = {}) {
     },
     // Gallery thumbnail: the thread shell as a small 3D "surface" rendering
     renderGalleryPreview: (ui) => ui.show3D(shell, { lod: "surface" }),
-    info: (p) => printInfo(part, p),
+    info: (p) => {
+      const pi = shell.profileInfo();
+      return {
+        ...printInfo(part, p),
+        detail: "major " + pi.majorDia.toFixed(2) + " / pitch " + pi.pitchDia.toFixed(2) + " / minor " + pi.minorDia.toFixed(2) + " mm",
+      };
+    },
   };
 }
 
@@ -1172,7 +1222,7 @@ export class DrawingRepl {
     if (typeof r.info === "function") {
       const i = await r.info(p);
       if (i && Number.isFinite(i.volume)) {
-        this.note("volume " + i.volume.toFixed(0) + " mm³" + (Number.isFinite(i.minutes) ? " · about " + i.minutes.toFixed(1) + " min" : ""));
+        this.note("volume " + i.volume.toFixed(0) + " mm³" + (Number.isFinite(i.minutes) ? " · about " + i.minutes.toFixed(1) + " min" : "") + (i.detail ? " · " + i.detail : ""));
       }
     }
   }

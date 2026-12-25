@@ -1081,38 +1081,139 @@ export function revolvedHelix(r, height, opts = {}) {
 }
 
 /**
- * v110: ThreadShell — a single-wall helical (vase) shell whose radius follows a symmetric thread profile,
- * centred at (0, 0) like RevolvedHelix. Options (all optional):
- *   pitch 3 mm, starts 1, leftHand false, rValley 8, rTip 10 (rTip <= rValley: plain cylinder rValley),
- *   valleyFlat / tipFlat 0.15 (fraction of the pitch, <= 0.45; a value > 0.45 is an axial length in mm),
- *   flankAngle 45° (angle between the flank and the radial direction: 45° = 45° overhang from vertical,
- *     30° = 60° ISO metric thread), height 12, hl 0.2, width 0.75, z0 0, speed, p 1 (biarc parameter).
+ * v110b: ThreadShell — a single-wall helical (vase) shell whose radius follows a symmetric thread
+ * profile derived from the fundamental V-triangle (H = P / (2 tan α)), centred at (0, 0) like
+ * RevolvedHelix. Options (all optional, ISO 68-1 M20 bolt defaults):
+ *   majorDia 20 mm (basic major diameter D = 2·rMajor), pitch 2.5 mm, threadAngle 60° (included V
+ *   angle 2α: 60° ISO, 29° Acme, 30° Tr, 90° printable 45° overhang), majorFlat 0.125 (fraction of
+ *   pitch, 0..0.48), majorFillet 0 (fraction of pitch, >= 0), minorFlat 0 (0..0.48),
+ *   minorFillet 0.144 (>= 0), starts 1, leftHand false, height 12, hl 0.2, width 0.75, z0 0,
+ *   speed, p 1 (biarc parameter).
  * The bead rises hl per turn, so one thread wave (valley → tip → valley) spans
- *   dPhiWave = 2π / |h·starts − hl / pitch| of bead rotation (h = ±1 hand). The wave is symmetric:
- *   the half wave valley centre → tip centre is valley half-flat (exact arc), two biarcs through the
- *   flank midpoint (exact flank tangent there), tip half-flat (exact arc); the second half is the same
- *   arcs in reverse order. The half wave is computed once; arcs() repeats it.
- *   If the straight flank needs more axial space than P/2·(1 − valleyFlat − tipFlat), its axial length is
- *   clamped to that space (the flank gets steeper), so the profile never overlaps itself.
- * m = round(height / hl) layers: entry turn (bead height 0 → hl), m − 1 rising turns, closing turn at
- * z1 = z0 + m·hl (bead height hl → 0). startPose() is [rValley, 0, π/2, z0].
+ *   dPhiWave = 2π / |h·starts − hl / pitch| of bead rotation (h = ±1 hand). The half wave
+ *   (valley → tip) is built once from exact arcs (flats, fillet biarcs, flank biarcs, and sharp
+ *   corner turns when fillet === 0); the second half is the same arcs in reverse order.
+ * m = round(height / hl) layers: entry turn (bead height 0 → hl), m − 1 rising turns, closing turn
+ * at z1 = z0 + m·hl (bead height hl → 0). startPose() is [rValley, 0, π/2, z0].
  */
 export class ThreadShell extends Block {
   constructor(opts = {}, fields = {}) {
     super("threadShell", fields);
     const num = (v, d) => (v == null || !Number.isFinite(Number(v)) ? d : Number(v));
-    this.pitch = Math.max(1e-3, num(opts.pitch, 3));
+    this.majorDia = Math.max(1e-2, num(opts.majorDia, 20));
+    this.pitch = Math.max(1e-3, num(opts.pitch, 2.5));
+    this.threadAngle = Math.min(175, Math.max(5, num(opts.threadAngle, 60)));
     this.starts = Math.max(1, Math.round(num(opts.starts, 1)));
     this.leftHand = !!opts.leftHand;
     this.hand = this.leftHand ? -1 : 1;
-    this.rValley = Math.max(1e-3, num(opts.rValley, 8));
-    this.rTip = num(opts.rTip, 10);
-    this.cylinder = !(this.rTip > this.rValley + 1e-9);
+
+    const P = this.pitch;
+    const alpha = (this.threadAngle * Math.PI) / 360;
+    const sinA = Math.sin(alpha), cosA = Math.cos(alpha), tanA = Math.tan(alpha);
+    const H = P / (2 * tanA);
+    const slope = 1 / tanA;
+    const tanHalfBeta = cosA / (1 + sinA);
+    const rMajor = this.majorDia / 2;
+
+    let fMaj = Math.max(0, Math.min(0.48, num(opts.majorFlat, 0.125)));
+    let fMin = Math.max(0, Math.min(0.48, num(opts.minorFlat, 0)));
+    if (fMaj + fMin > 0.96) {
+      const s = 0.96 / (fMaj + fMin);
+      fMaj *= s;
+      fMin *= s;
+    }
+    let rfMaj = Math.max(0, num(opts.majorFillet, 0));
+    let rfMin = Math.max(0, num(opts.minorFillet, 0.144));
+
+    // Clamp fillets so uFlank0 <= uFlank1 (never self-intersecting)
+    const uMinCorner = 0.5 * fMin * P;
+    const uMajCorner = P / 2 - 0.5 * fMaj * P;
+    const avail = Math.max(0, uMajCorner - uMinCorner);
+    const duMin = rfMin > 0 ? (fMin > 0 ? Math.min(rfMin * P * tanHalfBeta, uMinCorner) * sinA : rfMin * P * cosA) : 0;
+    const duMaj = rfMaj > 0 ? (fMaj > 0 ? Math.min(rfMaj * P * tanHalfBeta, P / 2 - uMajCorner) * sinA : rfMaj * P * cosA) : 0;
+    if (duMin + duMaj > avail && duMin + duMaj > 1e-12) {
+      const s = (avail * 0.999999) / (duMin + duMaj);
+      rfMin *= s;
+      rfMaj *= s;
+    }
+
+    this.majorFlat = fMaj;
+    this.minorFlat = fMin;
+    this.majorFillet = rfMaj;
+    this.minorFillet = rfMin;
+
+    const fMajRef = fMaj > 0 ? fMaj : (rfMaj > 0 ? 2 * rfMaj * cosA : 0);
+    const fMinRef = fMin > 0 ? fMin : (rfMin > 0 ? 2 * rfMin * cosA : 0);
+    const rApexMaj = rMajor + fMajRef * H;
+    const rApexMin = rApexMaj - H;
+    const rMinBasic = rApexMin + fMinRef * H;
+
+    let uMinFlatEnd = 0, uFlank0 = 0, rMinVal = rMinBasic, Rmin = rfMin * P, uMinC = 0, rMinC = 0;
+    if (fMin > 0) {
+      if (Rmin > 0) {
+        let t = Rmin * tanHalfBeta;
+        if (t > uMinCorner) { t = uMinCorner; Rmin = t / tanHalfBeta; }
+        uMinFlatEnd = uMinCorner - t;
+        uFlank0 = uMinCorner + t * sinA;
+        uMinC = uMinFlatEnd;
+        rMinC = rMinBasic + Rmin;
+      } else {
+        uMinFlatEnd = uMinCorner;
+        uFlank0 = uMinCorner;
+      }
+    } else if (Rmin > 0) {
+      uMinFlatEnd = 0;
+      uFlank0 = Rmin * cosA;
+      uMinC = 0;
+      rMinC = rApexMin + Rmin / sinA;
+      rMinVal = rMinC - Rmin;
+    } else {
+      rMinVal = rApexMin;
+    }
+
+    let uMajFlatStart = P / 2, uFlank1 = P / 2, rMajVal = rMajor, Rmaj = rfMaj * P, uMajC = P / 2, rMajC = 0;
+    if (fMaj > 0) {
+      if (Rmaj > 0) {
+        let t = Rmaj * tanHalfBeta;
+        if (t > P / 2 - uMajCorner) { t = P / 2 - uMajCorner; Rmaj = t / tanHalfBeta; }
+        uMajFlatStart = uMajCorner + t;
+        uFlank1 = uMajCorner - t * sinA;
+        uMajC = uMajFlatStart;
+        rMajC = rMajor - Rmaj;
+      } else {
+        uMajFlatStart = uMajCorner;
+        uFlank1 = uMajCorner;
+      }
+    } else if (Rmaj > 0) {
+      uMajFlatStart = P / 2;
+      uFlank1 = P / 2 - Rmaj * cosA;
+      uMajC = P / 2;
+      rMajC = rApexMaj - Rmaj / sinA;
+      rMajVal = rMajC + Rmaj;
+    } else {
+      rMajVal = rApexMaj;
+    }
+
+    this.H = H;
+    this._slope = slope;
+    this._rApexMin = rApexMin;
+    this._rApexMaj = rApexMaj;
+    this._uMinFlatEnd = uMinFlatEnd;
+    this._uFlank0 = uFlank0;
+    this._uFlank1 = uFlank1;
+    this._uMajFlatStart = uMajFlatStart;
+    this._Rmin = Rmin;
+    this._uMinC = uMinC;
+    this._rMinC = rMinC;
+    this._Rmaj = Rmaj;
+    this._uMajC = uMajC;
+    this._rMajC = rMajC;
+
+    this.rValley = Math.max(1e-3, rMinVal);
+    this.rTip = rMajVal;
+    this.cylinder = !(this.rTip > this.rValley + 1e-9) || rMinVal < 1e-3;
     if (this.cylinder) this.rTip = this.rValley;
-    const flat = (v, d) => { let f = num(v, d); if (f > 0.45) f = f / this.pitch; return Math.min(0.45, Math.max(0, f)); };
-    this.valleyFlat = flat(opts.valleyFlat, 0.15);
-    this.tipFlat = flat(opts.tipFlat, 0.15);
-    this.flankAngle = Math.min(89, Math.max(1, num(opts.flankAngle, 45)));
+
     this.height = num(opts.height, 12);
     this.hl = Math.max(1e-3, num(opts.hl, 0.2));
     this.width = num(opts.width, 0.75);
@@ -1128,48 +1229,123 @@ export class ThreadShell extends Block {
     this.half = this._halfWave();
   }
 
-  /** Axial flank length actually used (mm) and whether the requested flank angle had to be clamped. */
-  flankInfo() {
-    const avail = (this.pitch / 2) * (1 - this.valleyFlat - this.tipFlat);
-    const want = (this.rTip - this.rValley) * Math.tan((this.flankAngle * Math.PI) / 180);
-    return { available: avail, wanted: want, used: Math.min(want, avail), clamped: want > avail + 1e-12 };
+  /** Derived thread dimensions for UI inspection and tests. */
+  profileInfo() {
+    const pitchDia = 2 * (this._rApexMin + 0.5 * this.H);
+    return {
+      majorDia: this.majorDia,
+      minorDia: 2 * this.rValley,
+      pitchDia,
+      depth: this.rTip - this.rValley,
+      H: this.H,
+      rValley: this.rValley,
+      rTip: this.rTip,
+    };
   }
 
-  /** Radius of the (sharp-cornered) thread profile at bead angle φ and absolute height z. */
+  /** Exact 1D profile radius r(u) for axial offset u ∈ [0, P/2] (0 = minor valley, P/2 = major tip). */
+  radiusAtU(u) {
+    if (this.cylinder) return this.rValley;
+    if (u <= this._uMinFlatEnd) return this.rValley;
+    if (u < this._uFlank0) {
+      const du = u - this._uMinC;
+      return this._rMinC - Math.sqrt(Math.max(0, this._Rmin * this._Rmin - du * du));
+    }
+    if (u <= this._uFlank1) return this._rApexMin + this._slope * u;
+    if (u < this._uMajFlatStart) {
+      const du = this._uMajC - u;
+      return this._rMajC + Math.sqrt(Math.max(0, this._Rmaj * this._Rmaj - du * du));
+    }
+    return this.rTip;
+  }
+
+  /** Exact thread profile radius at bead angle φ and absolute height z. */
   radiusAt(phi, z) {
     if (this.cylinder) return this.rValley;
     const P = this.pitch;
     let u = (z - this.z0 - (this.hand * this.starts * P * phi) / TAU) % P;
     if (u < 0) u += P;
-    if (u > P / 2) u = P - u; // symmetric about the tip centre at P/2
-    const hv = (this.valleyFlat * P) / 2, ht = P / 2 - (this.tipFlat * P) / 2;
-    if (u <= hv) return this.rValley;
-    if (u >= ht) return this.rTip;
-    const dzf = this.flankInfo().used;
-    const c = 0.5 * (hv + ht), a = c - dzf / 2, b = c + dzf / 2;
-    if (u <= a) return this.rValley; // root fillet zone: kept at the valley radius (the arcs round it)
-    if (u >= b) return this.rTip;
-    return this.rValley + ((this.rTip - this.rValley) * (u - a)) / dzf;
+    if (u > P / 2) u = P - u;
+    return this.radiusAtU(u);
   }
 
   _halfWave(dPhiWave = this.dPhiWave) {
     const half = dPhiWave / 2;
     if (this.cylinder) return [[this.rValley * half, half]];
-    const phi1 = (this.valleyFlat * dPhiWave) / 2;
-    const phi2 = half - (this.tipFlat * dPhiWave) / 2;
+    const P = this.pitch, slope = this._slope, rApexMin = this._rApexMin;
+    const uToPhi = (u) => (u / (P / 2)) * half;
+    const polarPose = (u, r, drdu) => {
+      const phi = uToPhi(u);
+      const drdphi = drdu * (P / dPhiWave);
+      const th = phi + Math.PI / 2 - Math.atan2(drdphi, r);
+      return [r * Math.cos(phi), r * Math.sin(phi), th];
+    };
+    const emitBiarc = (out, A, B) => {
+      for (const [s, da] of biarc(A, B, this.p).arcs()) out.push([s, da]);
+    };
+
     const out = [];
-    if (phi1 > 1e-12) out.push([this.rValley * phi1, phi1]);
-    const phim = 0.5 * (phi1 + phi2), rm = 0.5 * (this.rValley + this.rTip);
-    const dzf = this.flankInfo().used;
-    const drdphi = ((this.rTip - this.rValley) / dzf) * (this.pitch / dPhiWave);
-    const thm = phim + Math.PI / 2 - Math.atan2(drdphi, rm);
-    const A = [this.rValley * Math.cos(phi1), this.rValley * Math.sin(phi1), phi1 + Math.PI / 2];
-    const M = [rm * Math.cos(phim), rm * Math.sin(phim), thm];
-    const C = [this.rTip * Math.cos(phi2), this.rTip * Math.sin(phi2), phi2 + Math.PI / 2];
-    for (const [from, to] of [[A, M], [M, C]]) {
-      for (const [s, da] of biarc(from, to, this.p).arcs()) out.push([s, da]);
+    let curTh = Math.PI / 2;
+    // 1. Minor flat
+    const phiMinFlat = uToPhi(this._uMinFlatEnd);
+    if (phiMinFlat > 1e-12) {
+      out.push([this.rValley * phiMinFlat, phiMinFlat]);
+      curTh = phiMinFlat + Math.PI / 2;
     }
-    if (half - phi2 > 1e-12) out.push([this.rTip * (half - phi2), half - phi2]);
+    // 2. Minor fillet / transition (equal-angle biarcs along the circular fillet)
+    if (this._uFlank0 - this._uMinFlatEnd > 1e-12) {
+      const gMax = Math.PI / 2 - (this.threadAngle * Math.PI) / 360;
+      const segs = gMax > 0.9 ? 3 : 2;
+      let prev = polarPose(this._uMinFlatEnd, this.rValley, 0);
+      for (let i = 1; i <= segs; i++) {
+        const g = (gMax * i) / segs;
+        const next = i === segs
+          ? polarPose(this._uFlank0, rApexMin + slope * this._uFlank0, slope)
+          : polarPose(this._uMinC + this._Rmin * Math.sin(g), this._rMinC - this._Rmin * Math.cos(g), Math.tan(g));
+        emitBiarc(out, prev, next);
+        prev = next;
+      }
+      curTh = prev[2];
+    }
+    // 3. Straight flank (two biarcs through flank midpoint for tight polar accuracy)
+    if (this._uFlank1 - this._uFlank0 > 1e-12) {
+      const r0 = rApexMin + slope * this._uFlank0;
+      const r1 = rApexMin + slope * this._uFlank1;
+      const um = 0.5 * (this._uFlank0 + this._uFlank1), rm = 0.5 * (r0 + r1);
+      const A = polarPose(this._uFlank0, r0, slope);
+      const M = polarPose(um, rm, slope);
+      const B = polarPose(this._uFlank1, r1, slope);
+      const dth = A[2] - curTh;
+      if (Math.abs(dth) > 1e-12) out.push([0, dth]);
+      emitBiarc(out, A, M);
+      emitBiarc(out, M, B);
+      curTh = B[2];
+    }
+    // 4. Major fillet / transition (equal-angle biarcs along the circular fillet)
+    if (this._uMajFlatStart - this._uFlank1 > 1e-12) {
+      const gMax = Math.PI / 2 - (this.threadAngle * Math.PI) / 360;
+      const segs = gMax > 0.9 ? 3 : 2;
+      let prev = polarPose(this._uFlank1, rApexMin + slope * this._uFlank1, slope);
+      for (let i = 1; i <= segs; i++) {
+        const g = (gMax * (segs - i)) / segs;
+        const next = i === segs
+          ? polarPose(this._uMajFlatStart, this.rTip, 0)
+          : polarPose(this._uMajC - this._Rmaj * Math.sin(g), this._rMajC + this._Rmaj * Math.cos(g), Math.tan(g));
+        emitBiarc(out, prev, next);
+        prev = next;
+      }
+      curTh = prev[2];
+    }
+    // 5. Major flat (or sharp tip turn)
+    const phiMajFlat = uToPhi(this._uMajFlatStart);
+    const wantTipTh = phiMajFlat + Math.PI / 2;
+    if (Math.abs(wantTipTh - curTh) > 1e-12) {
+      out.push([0, wantTipTh - curTh]);
+      curTh = wantTipTh;
+    }
+    if (half - phiMajFlat > 1e-12) {
+      out.push([this.rTip * (half - phiMajFlat), half - phiMajFlat]);
+    }
     return out;
   }
 
@@ -1213,6 +1389,18 @@ export class ThreadShell extends Block {
       const j = k % nwave;
       const a = j < nh ? half[j] : half[nwave - 1 - j];
       const s = a[0], da = a[1];
+      if (Math.abs(s) < 1e-12) {
+        if (Math.abs(da) > 1e-12) {
+          extra.hl = threadBead(phi, hl, m, total);
+          extra.dhl = 0;
+          extra.dz = 0;
+          row[0] = 0;
+          row[1] = da;
+          yield row;
+          tr[2] += da;
+        }
+        continue;
+      }
       e[0] = tr[0]; e[1] = tr[1]; e[2] = tr[2];
       trackRow(e, a);
       let phiEnd = Math.atan2(e[1], e[0]);
@@ -1269,7 +1457,7 @@ function threadStep(tr, s, d) {
   tr[2] += d;
 }
 
-/** v110: threadShell(opts) — see ThreadShell. */
+/** v110b: threadShell(opts) — see ThreadShell. */
 export function threadShell(opts = {}) {
   return new ThreadShell(opts);
 }

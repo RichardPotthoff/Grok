@@ -1663,3 +1663,5 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 * SW cutter-offline-v110-20261224. Tests: node esp32-stream/host/test-v108.js --only v110.
 
 - **v110a (2026-12-24):** Helical twist-extrusion `addThreadShellSurface` with exact twisted side-wall normals and shared rings; trait-synced `anyui` `FloatSlider`/`IntSlider`/`Checkbox` widgets for Params + working Reset; **Copy** snippet and **Add to Plate** modal (`es6/plate-snippet.js`); primer-free `Examples/NutsAndBolts/threadShell` (`pitch: 6` default); 1,077/1,077 `test-v108.js` checks pass.
+
+- **v110b (2026-12-25):** Non-redundant fundamental-triangle `ThreadShell` (`majorDia, pitch, threadAngle, majorFlat, majorFillet, minorFlat, minorFillet`, `profileInfo()`, `radiusAtU()`); short-diagonal helical quad split in `addThreadShellSurface` (`badW = 0` on fine pitches); script-driven **Calculator** bar in Params pane (`Dropdown` + **Set parameters**); `Examples/NutsAndBolts/threadShell` ISO/Acme/Printable 45° bolt & nut calculator (`>= 0.299 mm` radial clearance at M20 `tol = 0.3`); 1,093/1,093 `test-v108.js` checks pass.

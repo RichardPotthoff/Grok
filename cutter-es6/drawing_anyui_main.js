@@ -2646,8 +2646,11 @@ const paramsState = {
   spec: null,
   build: null,
   snippet: null,
+  calculator: null,
   values: {},
   widgets: {},
+  calcValues: {},
+  calcWidgets: {},
   syncing: false,
   timer: 0,
   copyTimer: 0,
@@ -2681,9 +2684,80 @@ function setParamsButtonsDisabled(disabled) {
   }
 }
 
+function calcDefaults(calc) {
+  const d = {};
+  if (!calc || !calc.fields || typeof calc.fields !== "object") return d;
+  for (const [k, f] of Object.entries(calc.fields)) {
+    if (!f || typeof f !== "object") continue;
+    if (f.type === "select") {
+      const opts = Array.isArray(f.options) ? f.options : [];
+      d[k] = f.value != null && opts.includes(f.value) ? f.value : opts[0];
+    } else if (f.type === "bool") {
+      d[k] = !!f.value;
+    } else {
+      d[k] = Number(f.value);
+    }
+  }
+  return d;
+}
+
+function applyCalculator() {
+  const st = paramsState;
+  if (!st.spec || !st.calculator || typeof st.calculator.apply !== "function") return;
+  const updates = st.calculator.apply({ ...st.calcValues }, { ...st.values });
+  if (!updates || typeof updates !== "object") return;
+  st.syncing = true;
+  try {
+    for (const [k, v] of Object.entries(updates)) {
+      if (!(k in st.spec)) continue;
+      const p = st.spec[k];
+      const val = p && p.type === "bool" ? !!v : Number(v);
+      st.values[k] = val;
+      const w = st.widgets[k];
+      if (w) {
+        w.set("value", val);
+        w.save_changes();
+      }
+    }
+  } finally {
+    st.syncing = false;
+  }
+  scheduleParamsBuild(0);
+}
+
+function makeParamWidget(p, val) {
+  const label = p.label || "";
+  const at = (n, d) => (Number.isFinite(Number(n)) ? Number(n) : d);
+  if (p.type === "select") {
+    const opts = Array.isArray(p.options) ? p.options : [];
+    const idx = Math.max(0, opts.indexOf(val));
+    return new Dropdown({ description: label, options: opts, index: idx, value: opts[idx] });
+  }
+  if (p.type === "bool") return new Checkbox({ description: label, value: !!val });
+  if (isIntParam(p)) {
+    return new IntSlider({
+      description: label,
+      value: Math.round(Number(val)),
+      min: at(p.min, 0),
+      max: at(p.max, 100),
+      step: Math.max(1, Math.round(at(p.step, 1))),
+      unit: p.unit || "",
+    });
+  }
+  return new FloatSlider({
+    description: label,
+    value: Number(val),
+    min: at(p.min, 0),
+    max: at(p.max, 100),
+    step: p.step != null ? at(p.step, 0.01) : 0.01,
+    unit: p.unit || "",
+  });
+}
+
 function renderParams() {
   const st = paramsState;
   st.widgets = {};
+  st.calcWidgets = {};
   if (!st.spec) {
     setParamsButtonsDisabled(true);
     paramsControlsBox.set("children", [paramsEmptyHtml]);
@@ -2694,35 +2768,35 @@ function renderParams() {
   paramsPathHtml.set("value", '<div class="params-path">' + escHtml(st.path || "") + "</div>");
   paramsPathHtml.save_changes();
   const kids = [paramsPathHtml];
+  if (st.calculator && st.calculator.fields && typeof st.calculator.apply === "function") {
+    const calcKids = [];
+    if (st.calculator.title) {
+      calcKids.push(new Html({ value: '<div class="params-calc-title">' + escHtml(st.calculator.title) + "</div>" }));
+    }
+    for (const [k, f] of Object.entries(st.calculator.fields)) {
+      if (!f || typeof f !== "object") continue;
+      const w = makeParamWidget({ ...f, label: f.label || k }, st.calcValues[k]);
+      w.on("change:value", () => {
+        st.calcValues[k] = f.type === "select" ? w.get("value") : f.type === "bool" ? !!w.get("value") : Number(w.get("value"));
+      });
+      st.calcWidgets[k] = w;
+      calcKids.push(w);
+    }
+    const btnCalc = new Button({ description: "Set parameters", _dom_classes: ["params-calc-btn"] });
+    btnCalc.onClick(() => applyCalculator());
+    calcKids.push(btnCalc);
+    kids.push(new VBox({
+      children: calcKids,
+      _dom_classes: ["params-calc"],
+      layout: { width: "100%", flex: "0 0 auto", padding: "8px", gap: "6px" },
+    }));
+  }
   for (const [k, p] of Object.entries(st.spec)) {
     if (!p || typeof p !== "object") continue;
-    const label = p.label || k;
-    const at = (n, d) => (Number.isFinite(Number(n)) ? Number(n) : d);
-    let w;
-    if (p.type === "bool") {
-      w = new Checkbox({ description: label, value: !!st.values[k] });
-    } else if (isIntParam(p)) {
-      w = new IntSlider({
-        description: label,
-        value: Math.round(Number(st.values[k])),
-        min: at(p.min, 0),
-        max: at(p.max, 100),
-        step: Math.max(1, Math.round(at(p.step, 1))),
-        unit: p.unit || "",
-      });
-    } else {
-      w = new FloatSlider({
-        description: label,
-        value: Number(st.values[k]),
-        min: at(p.min, 0),
-        max: at(p.max, 100),
-        step: p.step != null ? at(p.step, 0.01) : 0.01,
-        unit: p.unit || "",
-      });
-    }
+    const w = makeParamWidget({ ...p, label: p.label || k }, st.values[k]);
     w.on("change:value", () => {
       if (st.syncing) return;
-      st.values[k] = p.type === "bool" ? !!w.get("value") : Number(w.get("value"));
+      st.values[k] = p.type === "select" ? w.get("value") : p.type === "bool" ? !!w.get("value") : Number(w.get("value"));
       scheduleParamsBuild(80);
     });
     st.widgets[k] = w;
@@ -2760,21 +2834,28 @@ function paramsChanged(scriptName, result) {
   const st = paramsState;
   const path = scriptName || currentPath();
   if (paramsHas(result)) {
+    const calc = result.calculator && typeof result.calculator === "object" && result.calculator.fields && typeof result.calculator.apply === "function"
+      ? result.calculator : null;
     if (st.path !== path || !st.spec) {
       st.path = path;
       st.spec = result.params;
+      st.calculator = calc;
       st.values = paramsDefaults();
+      st.calcValues = calcDefaults(calc);
     }
     st.spec = result.params;
     st.build = result.build;
     st.snippet = typeof result.snippet === "function" ? result.snippet : null;
+    st.calculator = calc;
     for (const [k, v] of Object.entries(paramsDefaults())) if (!(k in st.values)) st.values[k] = v;
+    for (const [k, v] of Object.entries(calcDefaults(calc))) if (!(k in st.calcValues)) st.calcValues[k] = v;
     renderParams();
     const same = JSON.stringify(st.values) === JSON.stringify(paramsDefaults());
     if (!same) scheduleParamsBuild(0); // re-running the same script keeps the chosen values
   } else if (path === currentPath() || !scriptName) {
     if (st.spec) {
-      st.path = null; st.spec = null; st.build = null; st.snippet = null; st.values = {}; st.widgets = {};
+      st.path = null; st.spec = null; st.build = null; st.snippet = null; st.calculator = null;
+      st.values = {}; st.widgets = {}; st.calcValues = {}; st.calcWidgets = {};
       renderParams();
     }
   }

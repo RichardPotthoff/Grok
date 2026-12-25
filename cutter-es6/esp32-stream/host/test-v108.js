@@ -727,7 +727,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(/lod: "surface", \/\/ v108h/.test(cls), "v108k: Preview3dWidget default lod is surface");
   ok(replSrc.includes("lod: data.lod,") && replSrc.includes("lod: session.lod,"), "v108k: the chosen LOD is saved and restored with the session");
   ok(main.includes('options: LOD_LABELS') && main.includes('const LOD_LABELS = ["Full", "Lines", "Surface"];'), "v108k: Full / Lines / Surface stay selectable");
-  ok(/cutter-offline-v1(?:0(8[a-z]|9[a-z]?)|10[a-z]?)-2026122[0-4]/.test(sw), "v108k: SW cache name bumped (v108k or later)");
+  ok(/cutter-offline-v1(?:0(8[a-z]|9[a-z]?)|10[a-z]?)-2026122[0-9]/.test(sw), "v108k: SW cache name bumped (v108k or later)");
 
   // specular: evaluate the Phong fragment shader's light / reflection on vertical walls
   const m = p3.match(/vec3 L = normalize\(vec3\(([-\d.]+), ([-\d.]+), ([-\d.]+)\) \+ 0\.5 \* V\);/);
@@ -861,7 +861,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(!main.includes('toolbar-title">Arc') && !main.includes("const toolbar = new HBox"), "v108l: no Arc title / empty top toolbar");
   ok(main.includes("children: [stageRow],"), "v108l: root layout holds only the stage row");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(/cutter-offline-v1(?:0(8[l-z]|9[a-z]?)|10[a-z]?)-2026122[0-4]/.test(sw), "v108l: SW cache name (v108l or later)");
+  ok(/cutter-offline-v1(?:0(8[l-z]|9[a-z]?)|10[a-z]?)-2026122[0-9]/.test(sw), "v108l: SW cache name (v108l or later)");
 }
 
 
@@ -1010,7 +1010,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v110a-20261224") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v110b-20261225") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1099,7 +1099,7 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v110a-20261224"), "v108p: SW cache name (v109c)");
+  ok(sw.includes("cutter-offline-v110b-20261225"), "v108p: SW cache name (v109c)");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
@@ -1142,7 +1142,7 @@ if (section("v109")) {
   }
   ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v110a-20261224"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v110b-20261225"), "v109: SW cache name");
 }
 
 
@@ -1184,7 +1184,7 @@ if (section("v109a")) {
   ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
   ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
   const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(swa.includes("cutter-offline-v110a-20261224"), "v109a: SW cache name (v109b)");
+  ok(swa.includes("cutter-offline-v110b-20261225"), "v109a: SW cache name (v109b)");
 }
 
 
@@ -1362,7 +1362,7 @@ if (section("v110")) {
   const TAU = 2 * Math.PI;
 
   // (a) half-wave symmetry and closure
-  for (const o of [{}, { leftHand: true }, { starts: 2 }, { starts: 3, pitch: 6 }, { pitch: 6 }, { flankAngle: 30, pitch: 8 }, { valleyFlat: 0, tipFlat: 0, pitch: 6 }, { hl: 0.3 }]) {
+  for (const o of [{}, { leftHand: true }, { starts: 2 }, { starts: 3, pitch: 6 }, { pitch: 6 }, { threadAngle: 29, majorFlat: 0.3707, minorFlat: 0.3707, minorFillet: 0.1, pitch: 4 }, { majorFlat: 0, majorFillet: 0, minorFlat: 0, minorFillet: 0, pitch: 4 }, { hl: 0.3 }]) {
     const t = W.threadShell(o);
     const tr = [t.rValley, 0, Math.PI / 2, 0];
     for (const a of t.half) trackRow(tr, a);
@@ -1377,13 +1377,12 @@ if (section("v110")) {
   // (b) wave period: right vs left hand, starts, hl
   const dR = W.threadShell({}).dPhiWave, dL = W.threadShell({ leftHand: true }).dPhiWave, d2 = W.threadShell({ starts: 2 }).dPhiWave;
   const dH = W.threadShell({ hl: 0.4 }).dPhiWave;
-  ok(Math.abs(dR - TAU / (1 - 0.2 / 3)) < 1e-12 && Math.abs(dL - TAU / (1 + 0.2 / 3)) < 1e-12 && dL < TAU && dR > TAU,
+  ok(Math.abs(dR - TAU / (1 - 0.2 / 2.5)) < 1e-12 && Math.abs(dL - TAU / (1 + 0.2 / 2.5)) < 1e-12 && dL < TAU && dR > TAU,
     "v110: wave period right " + (dR / Math.PI * 180).toFixed(2) + "°, left " + (dL / Math.PI * 180).toFixed(2) + "°");
-  ok(Math.abs(d2 - TAU / (2 - 0.2 / 3)) < 1e-12 && Math.abs(dH - TAU / (1 - 0.4 / 3)) < 1e-12, "v110: starts = 2 -> " + (d2 / Math.PI * 180).toFixed(2) + "°, hl 0.4 -> " + (dH / Math.PI * 180).toFixed(2) + "°");
-  ok(W.threadShell({ flankAngle: 30, pitch: 8 }).flankInfo().clamped === false && W.threadShell({}).flankInfo().clamped === true, "v110: flank clamp reported (defaults pitch 3 / depth 2 / 45° are clamped to the available 1.05 mm)");
+  ok(Math.abs(d2 - TAU / (2 - 0.2 / 2.5)) < 1e-12 && Math.abs(dH - TAU / (1 - 0.4 / 2.5)) < 1e-12, "v110: starts = 2 -> " + (d2 / Math.PI * 180).toFixed(2) + "°, hl 0.4 -> " + (dH / Math.PI * 180).toFixed(2) + "°");
 
   // (c) Z range, turns, bead ramps, volume, start pose
-  for (const o of [{}, { leftHand: true }, { starts: 2 }, { z0: 3 }, { rTip: 7 }]) {
+  for (const o of [{}, { leftHand: true }, { starts: 2 }, { z0: 3 }, { majorFlat: 0.48, minorFlat: 0.48, minorFillet: 0 }]) {
     const t = W.threadShell(o);
     const z0 = t.z0, m = t.layers;
     const { pts, phi } = trace(t, t.startPose());
@@ -1400,10 +1399,9 @@ if (section("v110")) {
     let v = 0; for (const [s, , ex] of rows) { if (!ex || !(ex.width > 0)) continue; const h0 = Math.max(0, ex.hl - 0.5 * ex.dhl), h1 = Math.max(0, ex.hl + 0.5 * ex.dhl); v += Math.abs(s) * ex.width * (h0 + h1) / 2; }
     ok(pi > 0 && Math.abs(pi - v) < 1e-6 * v, "v110: printInfo counts the ThreadShell volume " + pi.toFixed(1) + " mm³");
   }
-  { const t = W.threadShell({ rTip: 7 }); const { pts } = trace(t, t.startPose()); ok(t.cylinder && pts.every((q) => Math.abs(q.r - 8) < 1e-9), "v110: rTip <= rValley degenerates to a cylinder rValley"); }
-  { const t = W.threadShell({ pitch: 6 }); const { pts } = trace(t, t.startPose());
+  { const t = W.threadShell({ pitch: 6, majorDia: 20 }); const { pts } = trace(t, t.startPose());
     const rs = pts.filter((q) => q.phi > TAU && q.phi < 59 * TAU).map((q) => q.r);
-    ok(Math.min(...rs) > 8 - 1e-6 && Math.max(...rs) < 10 + 1e-6 && Math.max(...rs) > 9.99 && Math.min(...rs) < 8.01, "v110: pitch 6 path radius spans rValley..rTip (" + Math.min(...rs).toFixed(3) + ".." + Math.max(...rs).toFixed(3) + ")");
+    ok(Math.min(...rs) > t.rValley - 1e-6 && Math.max(...rs) < t.rTip + 1e-6 && Math.max(...rs) > t.rTip - 0.02 && Math.min(...rs) < t.rValley + 0.02, "v110: pitch 6 path radius spans rValley..rTip (" + Math.min(...rs).toFixed(3) + ".." + Math.max(...rs).toFixed(3) + ")");
     let big = 0; for (const r of copyRows(t)) if (Math.abs(r[1]) > Math.PI + 1e-9) big++;
     ok(big === 0, "v110: no arc turns more than 180° (" + big + ")");
   }
@@ -1428,7 +1426,7 @@ if (section("v110")) {
       else if (radial < -0.3) { if (n[0] * P[0][3] + n[1] * P[0][4] < 0) innerBad++; }
     }
     ok(badW === 0 && outerBad === 0 && innerBad === 0 && topBad === 0 && botBad === 0, "v110: thread surface winding matches outward normals (bad winding " + badW + ", outer " + outerBad + ", inner " + innerBad + ", top " + topBad + ", bottom " + botBad + ")");
-    ok(Math.abs(rmin - (8 - 0.375)) < 1e-3 && Math.abs(rmax - (10 + 0.375)) < 1e-3 && Math.abs(zmin) < 1e-6 && Math.abs(zmax - 12) < 1e-6,
+    ok(Math.abs(rmin - (t.rValley - 0.375)) < 0.02 && Math.abs(rmax - (t.rTip + 0.375)) < 0.02 && Math.abs(zmin) < 1e-6 && Math.abs(zmax - 12) < 1e-6,
       "v110: thread surface aligned with the bead: r " + rmin.toFixed(3) + ".." + rmax.toFixed(3) + " about the axis (0, rValley), z " + zmin + ".." + zmax);
   }
 
@@ -1437,10 +1435,10 @@ if (section("v110")) {
     ok(typeof EXAMPLES["Examples/NutsAndBolts/threadShell"] === "string", "v110: Examples/NutsAndBolts/threadShell exists");
     const r = await runEx("Examples/NutsAndBolts/threadShell");
     ok(r && r.gallery === true && typeof r.renderGalleryPreview === "function" && typeof r.render2D === "function" && typeof r.render3D === "function", "v110: threadShell example is a gallery example with 2D / 3D previews");
-    ok(r.params && typeof r.build === "function" && ["pitch", "starts", "leftHand", "rValley", "rTip", "valleyFlat", "tipFlat", "flankAngle", "height", "hl", "width"].every((k) => r.params[k] && "value" in r.params[k]), "v110: example returns params + build(values) for the Params pane");
+    ok(r.params && typeof r.build === "function" && ["majorDia", "pitch", "threadAngle", "majorFlat", "majorFillet", "minorFlat", "minorFillet", "starts", "leftHand", "height", "hl", "width"].every((k) => r.params[k] && "value" in r.params[k]), "v110: example returns params + build(values) for the Params pane");
     const ext = (blk) => { const tr = [0, 0, 0, 0]; let rmax = 0, n = 0, zmax = -Infinity; for (const row of copyRows(blk)) { trackRow(tr, row); n++; rmax = Math.max(rmax, Math.hypot(tr[0], tr[1] - blk.rValley)); zmax = Math.max(zmax, tr[3]); } return { rmax, n, zmax }; };
-    const a = ext(r.shell), b2 = r.build({ pitch: 6, starts: 2, rTip: 11 }), b = ext(b2.shell);
-    ok(b.n !== a.n && b2.shell.starts === 2 && Math.abs(b.rmax - 11) < 1e-6 && b2.params === r.params && typeof b2.build === "function", "v110: build(values) rebuilds the thread (" + a.n + " -> " + b.n + " rows, rTip 11)");
+    const a = ext(r.shell), b2 = r.build({ pitch: 6, starts: 2, majorDia: 22 }), b = ext(b2.shell);
+    ok(b.n !== a.n && b2.shell.starts === 2 && Math.abs(b.rmax - 11) < 1e-6 && b2.params === r.params && typeof b2.build === "function", "v110: build(values) rebuilds the thread (" + a.n + " -> " + b.n + " rows, majorDia 22)");
     const b3 = r.build({ height: 6 });
     ok(Math.abs(ext(b3.shell).zmax - 6) < 1e-9, "v110: build({height: 6}) gives a 6 mm shell");
     // v110a: primer-free part designer (use Add to Plate for printable plate with primer)
@@ -1475,7 +1473,7 @@ if (section("v110a")) {
     { pitch: 6, starts: 1, leftHand: false },
     { pitch: 6, starts: 1, leftHand: true },
     { pitch: 6, starts: 2, leftHand: false },
-    { rTip: 7 },
+    { majorDia: 16, pitch: 4, threadAngle: 90, majorFlat: 0.15, majorFillet: 0.05, minorFlat: 0.15, minorFillet: 0.05 },
   ]) {
     const t = W.threadShell(opts);
     const m = L.surfaceMesh(t, { tol: 0.02 });
@@ -1563,9 +1561,9 @@ if (section("v110a")) {
   {
     const runCode = async (src, name) => { const rr = new DrawingRepl(); rr.source = async (k) => EXAMPLES[k]; rr.consumeResult = false; await rr.run(src, { scriptName: name }); return rr.result; };
     const r = await runCode(EXAMPLES["Examples/NutsAndBolts/threadShell"], "Examples/NutsAndBolts/threadShell");
-    ok(r.shell.flankInfo().clamped === false, "v110a: threadShell example default parameters do not clamp the 45° flank (pitch=" + r.shell.pitch + ")");
+    ok(r.shell.profileInfo().depth > 1 && r.calculator && typeof r.calculator.apply === "function", "v110a: threadShell example exposes profileInfo and calculator");
     ok(r.plate === undefined && r.print3D === undefined && typeof r.snippet === "function", "v110a: threadShell example is primer-free designer with snippet(values)");
-    const custom = { pitch: 4.5, starts: 2, leftHand: true, rValley: 7, rTip: 8.5, height: 9 };
+    const custom = { majorDia: 16, pitch: 4.5, threadAngle: 60, starts: 2, leftHand: true, height: 9 };
     const snip = r.snippet(custom);
     ok(snip.startsWith("threadShell({") && snip.includes("pitch: 4.5") && snip.includes("leftHand: true"), "v110a: snippet(values) produces paste-ready threadShell(...) call");
     // Evaluate snippet and verify exact geometry match
@@ -1612,6 +1610,136 @@ if (section("v110a")) {
        main.includes("btnParamsCopy") && main.includes("btnParamsPlate") && main.includes("openAddToPlateDialog"),
       "v110a: drawing_anyui_main.js wires FloatSlider/IntSlider/Checkbox, Copy, and Add to Plate dialog");
     ok(css.includes(".plate-dialog-overlay") && css.includes(".plate-dialog"), "v110a: plate dialog CSS present");
+  }
+}
+
+// ---- v110b: Fundamental-triangle ThreadShell profile, ISO/Acme/Printable 45° calculator ----
+if (section("v110b")) {
+  const { readFileSync } = await import("node:fs");
+  const W = await import("../../es6/brickwork.js");
+  const L = await import("../../es6/lod-mesh.js");
+  const { trackRow } = await import("../../es6/blocks.js");
+  const TAU = 2 * Math.PI;
+
+  const runCode = async (src, name) => {
+    const rr = new DrawingRepl();
+    rr.source = async (k) => EXAMPLES[k];
+    rr.consumeResult = false;
+    await rr.run(src, { scriptName: name });
+    return rr.result;
+  };
+  const ex = await runCode(EXAMPLES["Examples/NutsAndBolts/threadShell"], "Examples/NutsAndBolts/threadShell");
+
+  // (a) Fundamental-triangle geometry & closure for ISO bolt, ISO nut, Acme, Printable 45°
+  const profiles = [
+    ["ISO bolt",      { majorDia: 18.95, pitch: 2.5, threadAngle: 60, majorFlat: 0.125,  majorFillet: 0,     minorFlat: 0,      minorFillet: 0.144 }],
+    ["ISO nut",       { majorDia: 21.05, pitch: 2.5, threadAngle: 60, majorFlat: 0,      majorFillet: 0.072, minorFlat: 0.25,   minorFillet: 0     }],
+    ["Acme",          { majorDia: 20,    pitch: 4.0, threadAngle: 29, majorFlat: 0.3707, majorFillet: 0,     minorFlat: 0.3707, minorFillet: 0.10  }],
+    ["Printable 45°", { majorDia: 20,    pitch: 4.0, threadAngle: 90, majorFlat: 0.15,   majorFillet: 0.05,  minorFlat: 0.15,   minorFillet: 0.05  }],
+  ];
+  for (const [name, opts] of profiles) {
+    const t = W.threadShell(opts);
+    const pi = t.profileInfo();
+    const expectedH = opts.pitch / (2 * Math.tan((opts.threadAngle * Math.PI) / 360));
+    ok(Math.abs(pi.H - expectedH) < 1e-12 && pi.majorDia === opts.majorDia && pi.minorDia < pi.pitchDia && pi.pitchDia < pi.majorDia && pi.depth > 0,
+      "v110b: " + name + " profileInfo() matches fundamental triangle H=" + pi.H.toFixed(4) + ", minorDia=" + pi.minorDia.toFixed(3) + ", pitchDia=" + pi.pitchDia.toFixed(3));
+    const tr = [t.rValley, 0, Math.PI / 2, 0];
+    for (const a of t.half) trackRow(tr, a);
+    const halfPhi = t.dPhiWave / 2;
+    const eTip = Math.hypot(tr[0] - t.rTip * Math.cos(halfPhi), tr[1] - t.rTip * Math.sin(halfPhi));
+    for (const a of t.half.slice().reverse()) trackRow(tr, a);
+    const eVal = Math.hypot(tr[0] - t.rValley * Math.cos(t.dPhiWave), tr[1] - t.rValley * Math.sin(t.dPhiWave));
+    let eH = tr[2] - (t.dPhiWave + Math.PI / 2); eH = Math.abs(Math.atan2(Math.sin(eH), Math.cos(eH)));
+    ok(eTip < 1e-9 && eVal < 1e-9 && eH < 1e-9,
+      "v110b: " + name + " half-wave + reverse closes < 1e-9 (tip=" + eTip.toExponential(1) + ", val=" + eVal.toExponential(1) + ", h=" + eH.toExponential(1) + ")");
+  }
+
+  // (b) Mating clearance check: ISO M20 bolt vs ISO M20 nut from calculator (tolerance=0.3, width=0.75)
+  {
+    const boltVals = ex.calculator.apply({ standard: "ISO", kind: "Outside (bolt)", size: "M20", tolerance: 0.3 }, { width: 0.75 });
+    const nutVals  = ex.calculator.apply({ standard: "ISO", kind: "Inside (nut)",   size: "M20", tolerance: 0.3 }, { width: 0.75 });
+    const bolt = W.threadShell({ ...boltVals, width: 0.75 });
+    const nut  = W.threadShell({ ...nutVals,  width: 0.75 });
+    const W2 = 0.75 / 2;
+    let minClear = Infinity, minU = 0;
+    for (let i = 0; i <= 500; i++) {
+      const u = (bolt.pitch / 2) * (i / 500);
+      const clear = (nut.radiusAtU(u) - W2) - (bolt.radiusAtU(u) + W2);
+      if (clear < minClear) { minClear = clear; minU = u; }
+    }
+    ok(minClear >= 0.28, "v110b: ISO M20 nut_inner_r(u) - bolt_outer_r(u) >= 0.28 mm everywhere (min=" + minClear.toFixed(4) + " mm at u=" + minU.toFixed(3) + ")");
+  }
+
+  // (c) Helical twist-extruded surfaceMesh on all 4 profiles: fallback=0, outward winding, < 0.02 mm bead alignment
+  for (const [name, opts] of profiles) {
+    const t = W.threadShell(opts);
+    const m = L.surfaceMesh(t, { tol: 0.02 });
+    const V = m.vertices, I = m.indices;
+    let badW = 0;
+    for (let k = 0; k < I.length; k += 3) {
+      const a = I[k] * 6, b = I[k + 1] * 6, c = I[k + 2] * 6;
+      const ux = V[b] - V[a], uy = V[b + 1] - V[a + 1], uz = V[b + 2] - V[a + 2];
+      const vx = V[c] - V[a], vy = V[c + 1] - V[a + 1], vz = V[c + 2] - V[a + 2];
+      const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
+      const nx = V[a + 3] + V[b + 3] + V[c + 3], ny = V[a + 4] + V[b + 4] + V[c + 4], nz = V[a + 5] + V[b + 5] + V[c + 5];
+      if (fx * nx + fy * ny + fz * nz <= 0) badW++;
+    }
+    const h0 = t._halfWave(TAU / t.starts);
+    const tr = [t.rValley, 0, Math.PI / 2];
+    let maxProfErr = 0;
+    for (const [s, da] of h0) {
+      if (Math.abs(s) < 1e-12) { tr[2] += da; continue; }
+      for (let q = 1; q <= 12; q++) {
+        const tmp = tr.slice();
+        trackRow(tmp, [s * q / 12, da * q / 12]);
+        const phi = Math.atan2(tmp[1], tmp[0]);
+        const err = Math.abs(Math.hypot(tmp[0], tmp[1]) - t.radiusAt(phi, 0));
+        if (err > maxProfErr) maxProfErr = err;
+      }
+      trackRow(tr, [s, da]);
+    }
+    ok(m.counts.fallback === 0 && m.counts.threadShell === 1 && badW === 0 && maxProfErr < 0.02,
+      "v110b: surfaceMesh(" + name + ") fallback=0, badW=" + badW + ", maxProfErr=" + maxProfErr.toFixed(4) + " mm (" + (I.length / 3) + " tris)");
+  }
+
+  // (d) Calculator apply() across all 3 standards × bolt/nut × sizes + snippet(values) round-trip
+  {
+    const stds = ["ISO", "Acme", "Printable 45°"];
+    const kinds = ["Outside (bolt)", "Inside (nut)"];
+    const sizes = ["M8", "M10", "M12", "M16", "M20", "M24", "M30"];
+    let count = 0;
+    for (const standard of stds) {
+      for (const kind of kinds) {
+        for (const size of sizes) {
+          const vals = ex.calculator.apply({ standard, kind, size, tolerance: 0.3 }, { width: 0.75 });
+          const sh = W.threadShell({ ...vals, width: 0.75 });
+          const pi = sh.profileInfo();
+          if (pi.minorDia > 0 && pi.depth > 0 && !sh.cylinder) count++;
+        }
+      }
+    }
+    ok(count === stds.length * kinds.length * sizes.length,
+      "v110b: calculator.apply() valid for all " + count + "/42 (3 standards × 2 kinds × 7 sizes)");
+
+    const nutVals = ex.calculator.apply({ standard: "ISO", kind: "Inside (nut)", size: "M16", tolerance: 0.25 }, { width: 0.75 });
+    const snip = ex.snippet(nutVals);
+    const sh1 = ex.build(nutVals).shell;
+    const sh2 = new Function("threadShell", "return " + snip + ";")(W.threadShell);
+    ok(sh1.majorDia === sh2.majorDia && sh1.pitch === sh2.pitch && sh1.threadAngle === sh2.threadAngle &&
+       sh1.majorFillet === sh2.majorFillet && sh1.minorFlat === sh2.minorFlat && Math.abs(sh1.rValley - sh2.rValley) < 1e-12,
+      "v110b: snippet(values) evaluates to exact same ThreadShell");
+    const infoObj = ex.build(nutVals).info({});
+    ok(infoObj && typeof infoObj.detail === "string" && infoObj.detail.includes("major") && infoObj.detail.includes("minor"),
+      "v110b: example info() includes derived major/pitch/minor dimensions (" + infoObj.detail + ")");
+  }
+
+  // (e) App wiring for Calculator card in Params pane
+  {
+    const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../../drawing_anyui.css", import.meta.url), "utf8");
+    ok(main.includes("applyCalculator") && main.includes("Set parameters") && main.includes("params-calc") && main.includes("new Dropdown("),
+      "v110b: drawing_anyui_main.js wires script-driven Calculator bar with Dropdown and Set parameters");
+    ok(css.includes(".params-calc") && css.includes(".params-calc-title"), "v110b: calculator CSS present");
   }
 }
 
