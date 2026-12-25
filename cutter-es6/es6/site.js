@@ -24,7 +24,7 @@ import * as brickwork from "./brickwork.js";
 import { Ah, Arc, Ata, atato, Block, Helix, Mirror, Orbit, Repeat, Reverse, Scale, Seq, Slice, Offset, Paint, asBlock, BulgePolyline, cxfGlyph } from "./blocks.js";
 import { asPose, ataArcs, biarc, line } from "./connector.js";
 import { ata } from "./ata.js";
-import { SpokeMesh } from "./spoke-mesh.js";
+import { SpokeMesh, ProfiledSpokeMesh, profiledSpokeMesh, smoothstep, lerp, rPoly, rD, rDoubleD, rFlute } from "./spoke-mesh.js";
 import { arrange, place, plateCenter, stack, placeat, centroid, scaleToArea, centerOn } from "./place.js";
 import { grid, hexGrid, ring } from "./blocks.js";
 import { gcodeLines, gcodeStats as gcodeStatsOf, printerDefaults } from "./gcode.js";
@@ -153,7 +153,18 @@ site.set("blocks", {
 });
 
 /** load("spoke") */
-site.set("spoke", { spokeMesh: (opts) => new SpokeMesh(opts), SpokeMesh });
+site.set("spoke", {
+  spokeMesh: (opts) => new SpokeMesh(opts),
+  SpokeMesh,
+  profiledSpokeMesh,
+  ProfiledSpokeMesh,
+  smoothstep,
+  lerp,
+  rPoly,
+  rD,
+  rDoubleD,
+  rFlute,
+});
 
 /** load("gcode"): G-code of a block without the UI (the Editor's Download / Send job use print3D instead) */
 site.set("gcode", {

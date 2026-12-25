@@ -41,11 +41,14 @@ export function buildNewPlateScript(snippet, opts = {}) {
   const snip = String(snippet || "{}").trim();
   const usesThreadShell = /\bthreadShell\s*\(/.test(snip);
   const bwImports = usesThreadShell ? "printInfo, threadShell" : "printInfo";
+  const spokeUsed = ["profiledSpokeMesh", "rPoly", "rD", "rDoubleD", "rFlute", "smoothstep", "lerp"].filter((k) => new RegExp("\\b" + k + "\\b").test(snip));
+  const spokeLine = spokeUsed.length ? `const { ${spokeUsed.join(", ")} } = await load("spoke");` : null;
 
   return [
     `// Printable plate: ${name}`,
     `const { placeat, seq } = await load("blocks");`,
     `const { ${bwImports} } = await load("brickwork");`,
+    ...(spokeLine ? [spokeLine] : []),
     `const { HotendPrimer } = await load("Examples/hotendPrimer");`,
     "",
     `const PRINTER = { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 };`,
@@ -89,6 +92,11 @@ export function insertIntoPlateScript(source, snippet, opts = {}) {
   const lines = [];
   if (/\bthreadShell\s*\(/.test(snip) && !/\bthreadShell\b/.test(src)) {
     lines.push(`const { threadShell } = await load("brickwork");`);
+  }
+  const spokeMissing = ["profiledSpokeMesh", "rPoly", "rD", "rDoubleD", "rFlute", "smoothstep", "lerp"]
+    .filter((k) => new RegExp("\\b" + k + "\\b").test(snip) && !new RegExp("\\b" + k + "\\b").test(src));
+  if (spokeMissing.length) {
+    lines.push(`const { ${spokeMissing.join(", ")} } = await load("spoke");`);
   }
   if (!/\bplaceat\b/.test(src)) {
     lines.push(`const { placeat } = await load("blocks");`);

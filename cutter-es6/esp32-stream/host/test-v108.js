@@ -620,7 +620,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   const seed = new DrawingRepl(); seed.hasUi = false; seed.consumeResult = false;
   for (const p of Object.keys(EXAMPLES)) { try { await seed.run(EXAMPLES[p], { scriptName: p }); } catch {} }
   const opted = [...seed.modules].filter(([p, e]) => p.startsWith("Examples/") && G.galleryOptIn(e.value)).map(([p]) => p).sort();
-  const want = ["Examples/CookieCutters/brickworkCutter", "Examples/CookieCutters/duckPlate", "Examples/CookieCutters/footballPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/NutsAndBolts/threadShell", "Examples/flangedRing", "Examples/spokeCamPlate"].sort();
+  const want = ["Examples/CookieCutters/brickworkCutter", "Examples/CookieCutters/duckPlate", "Examples/CookieCutters/footballPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/Mechanical/scriberHandle", "Examples/NutsAndBolts/threadShell", "Examples/flangedRing", "Examples/spokeCamPlate"].sort();
   ok(JSON.stringify(opted) === JSON.stringify(want), "v108j: seeding registers the 7 cookie-cutter plates + spokeCamPlate (" + opted.join(", ") + ")");
   const pruned = G.pruneGallery({ "Examples/buildPlate": { thumb: null }, "Examples/spokeCamPlate": { thumb: null } }, (p) => EXAMPLES[p] != null);
   ok(!pruned["Examples/buildPlate"] && pruned["Examples/spokeCamPlate"], "v108j: stale Examples entries are pruned");
@@ -1740,6 +1740,125 @@ if (section("v110b")) {
     ok(main.includes("applyCalculator") && main.includes("Set parameters") && main.includes("params-calc") && main.includes("new Dropdown("),
       "v110b: drawing_anyui_main.js wires script-driven Calculator bar with Dropdown and Set parameters");
     ok(css.includes(".params-calc") && css.includes(".params-calc-title"), "v110b: calculator CSS present");
+  }
+}
+
+
+// ---- v111: Polar shape helpers, ProfiledSpokeMesh, surfaceMesh, Examples/Mechanical/scriberHandle ----
+if (section("v111")) {
+  const S = await import("../../es6/spoke-mesh.js");
+  const W = await import("../../es6/brickwork.js");
+  const L = await import("../../es6/lod-mesh.js");
+  const P = await import("../../es6/plate-snippet.js");
+
+  // (a) Exports from spoke-mesh.js and site load("spoke")
+  const spSite = siteGet("spoke");
+  for (const k of ["ProfiledSpokeMesh", "profiledSpokeMesh", "smoothstep", "lerp", "rPoly", "rD", "rDoubleD", "rFlute"]) {
+    ok(typeof S[k] === "function", "v111: spoke-mesh.js exports " + k);
+    ok(typeof spSite[k] === "function", "v111: load('spoke') exports " + k);
+  }
+
+  // (b) Polar shape helpers
+  near(S.smoothstep(0, 10, -2), 0, "v111: smoothstep below a");
+  near(S.smoothstep(0, 10, 5), 0.5, "v111: smoothstep midpoint");
+  near(S.smoothstep(0, 10, 15), 1, "v111: smoothstep above b");
+  near(S.smoothstep(4, 4, 3), 0, "v111: smoothstep degenerate a===b low");
+  near(S.smoothstep(4, 4, 4), 1, "v111: smoothstep degenerate a===b high");
+  near(S.lerp(2, 10, 0.25), 4, "v111: lerp");
+
+  // rPoly: sharp octagon flat = R*cos(pi/8), corner = R; rounded C1 at corner; round=1 -> inscribed circle
+  const ap8 = 10 * Math.cos(Math.PI / 8);
+  near(S.rPoly(0, 10, 8, 0), ap8, "v111: rPoly sharp flat = R*cos(pi/8)", 1e-9);
+  near(S.rPoly(Math.PI / 8, 10, 8, 0), 10, "v111: rPoly sharp corner = R", 1e-9);
+  const eps = 1e-5;
+  const drCorner = (S.rPoly(Math.PI / 8 + eps, 10, 8, 0.25) - S.rPoly(Math.PI / 8 - eps, 10, 8, 0.25)) / (2 * eps);
+  ok(Math.abs(drCorner) < 1e-6, "v111: rPoly rounded corner is C1 (dr/dphi=" + drCorner.toExponential(2) + ")");
+  near(S.rPoly(0, 10, 8, 1), ap8, "v111: rPoly round=1 flat", 1e-9);
+  near(S.rPoly(Math.PI / 8, 10, 8, 1), ap8, "v111: rPoly round=1 corner", 1e-9);
+
+  // rD, rDoubleD, rFlute
+  near(S.rD(0, 10, 8, 0, 0.05), 8, "v111: rD flat at angle=0", 1e-6);
+  near(S.rD(Math.PI, 10, 8, 0, 0.05), 10, "v111: rD circle opposite flat", 1e-6);
+  near(S.rDoubleD(0, 10, 8, 0, 0.05), 8, "v111: rDoubleD flat at 0", 1e-6);
+  near(S.rDoubleD(Math.PI, 10, 8, 0, 0.05), 8, "v111: rDoubleD flat at pi", 1e-6);
+  near(S.rDoubleD(Math.PI / 2, 10, 8, 0, 0.05), 10, "v111: rDoubleD circle at pi/2", 1e-6);
+  near(S.rFlute(0, 10, 12, 0.6), 10, "v111: rFlute peak", 1e-9);
+  near(S.rFlute(Math.PI / 12, 10, 12, 0.6), 9.4, "v111: rFlute valley", 1e-9);
+
+  // (c) ProfiledSpokeMesh: Z range, no heading loops, morphing outer circle->octagon, stepped inner bore, printInfo
+  const pm = S.profiledSpokeMesh({
+    H: 20, hl: 0.2, z0: 2, n: 17, m: 5, wo: 0.6, wi: 0.6,
+    rOuter: (phi, z) => S.lerp(10, S.rPoly(phi, 14, 8, 0.25), S.smoothstep(2, 22, z)),
+    rInner: (_phi, z) => S.lerp(3.5, 6.5, S.smoothstep(10, 14, z)),
+  });
+  let [x, y, th, z] = pm.startPose();
+  let minZ = z, maxZ = z, maxDa = 0, arcN = 0;
+  let maxRLow = 0, maxRHigh = 0, minRLow = Infinity, minRHigh = Infinity;
+  for (const [s, da, ex] of pm.arcs()) {
+    arcN++;
+    if (Math.abs(da) > maxDa) maxDa = Math.abs(da);
+    const h = 0.5 * da, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+    x += ch * Math.cos(th + h); y += ch * Math.sin(th + h); th += da;
+    z += (ex && ex.dz) || 0;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+    const r = Math.hypot(x, y);
+    if (z < 4) { if (r > maxRLow) maxRLow = r; if (r < minRLow) minRLow = r; }
+    if (z > 20) { if (r > maxRHigh) maxRHigh = r; if (r < minRHigh) minRHigh = r; }
+  }
+  ok(arcN > 5000, "v111: ProfiledSpokeMesh emits arcs (" + arcN + ")");
+  near(minZ, 2, "v111: ProfiledSpokeMesh minZ = z0", 1e-6);
+  near(maxZ, 22, "v111: ProfiledSpokeMesh maxZ = z0 + H", 1e-6);
+  ok(maxDa <= Math.PI + 1e-6, "v111: ProfiledSpokeMesh no heading loops (max |da|=" + maxDa.toFixed(4) + ")");
+  ok(maxRHigh > maxRLow + 2.5, "v111: ProfiledSpokeMesh outer radius grows with z (" + maxRLow.toFixed(2) + " -> " + maxRHigh.toFixed(2) + ")");
+  ok(minRHigh > minRLow + 2.0, "v111: ProfiledSpokeMesh stepped inner bore grows with z (" + minRLow.toFixed(2) + " -> " + minRHigh.toFixed(2) + ")");
+
+  const pi = W.printInfo(pm);
+  ok(pi.volume > 2000 && pi.volume < 10000 && pi.minutes > 0, "v111: printInfo(ProfiledSpokeMesh) volume=" + pi.volume.toFixed(1) + " mm3");
+
+  // (d) surfaceMesh(placeat([100, 100, 0], pm))
+  {
+    const placed = placeat([100, 100, 0], pm);
+    const m = L.surfaceMesh(placed, { tol: 0.05 });
+    const V = m.vertices, I = m.indices;
+    let badW = 0, minX = Infinity, maxX = -Infinity, sMinZ = Infinity, sMaxZ = -Infinity;
+    for (let i = 0; i < V.length; i += 6) {
+      if (V[i] < minX) minX = V[i]; if (V[i] > maxX) maxX = V[i];
+      if (V[i + 2] < sMinZ) sMinZ = V[i + 2]; if (V[i + 2] > sMaxZ) sMaxZ = V[i + 2];
+    }
+    for (let t = 0; t < I.length; t += 3) {
+      const i0 = I[t] * 6, i1 = I[t + 1] * 6, i2 = I[t + 2] * 6;
+      const e1x = V[i1] - V[i0], e1y = V[i1 + 1] - V[i0 + 1], e1z = V[i1 + 2] - V[i0 + 2];
+      const e2x = V[i2] - V[i0], e2y = V[i2 + 1] - V[i0 + 1], e2z = V[i2 + 2] - V[i0 + 2];
+      const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+      if (nx * (V[i0 + 3] + V[i1 + 3] + V[i2 + 3]) + ny * (V[i0 + 4] + V[i1 + 4] + V[i2 + 4]) + nz * (V[i0 + 5] + V[i1 + 5] + V[i2 + 5]) < 0) badW++;
+    }
+    ok(m.kind === "surface" && m.counts.fallback === 0 && m.counts.profiledSpoke === 1 && badW === 0 && I.length > 3000,
+      "v111: surfaceMesh(ProfiledSpokeMesh) fallback=0, badW=" + badW + ", tris=" + (I.length / 3));
+    near(0.5 * (minX + maxX), 100, "v111: surfaceMesh centered at x=100", 0.2);
+    near(sMinZ, 2, "v111: surfaceMesh minZ = z0", 1e-6);
+    near(sMaxZ, 22, "v111: surfaceMesh maxZ = z0 + H", 1e-6);
+  }
+
+  // (e) Examples/Mechanical/scriberHandle + snippet + buildNewPlateScript
+  {
+    ok(typeof EXAMPLES["Examples/Mechanical/scriberHandle"] === "string", "v111: Examples/Mechanical/scriberHandle registered");
+    const repl = new DrawingRepl();
+    repl.consumeResult = false;
+    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "Examples/Mechanical/scriberHandle" });
+    const ex = repl.result;
+    ok(ex && ex.gallery === true && ex.params && typeof ex.build === "function" && typeof ex.snippet === "function",
+      "v111: scriberHandle exposes gallery, params, build, snippet");
+    const custom = ex.build({ height: 50, sides: 6, rGrip: 11, rStorage: 6 });
+    const cInfo = custom.info(custom.printer);
+    ok(cInfo.volume > 3000 && typeof cInfo.detail === "string" && cInfo.detail.includes("6-sided"),
+      "v111: scriberHandle live build() updates geometry & info (" + cInfo.detail + ")");
+    const snip = ex.snippet({ height: 50, sides: 6 });
+    ok(snip.includes("profiledSpokeMesh(") && snip.includes("rPoly("), "v111: scriberHandle snippet() emits profiledSpokeMesh");
+    const plateSrc = P.buildNewPlateScript(snip, { name: "scriberPlate", x: 100, y: 100 });
+    ok(plateSrc.includes('await load("spoke")'), "v111: buildNewPlateScript auto-imports load('spoke')");
+    await repl.run(plateSrc, { scriptName: "scriberPlate" });
+    ok(repl.result && repl.result.info(repl.result.printer).volume > 3000, "v111: generated scriberPlate script runs cleanly");
   }
 }
 

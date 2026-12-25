@@ -851,6 +851,142 @@ function build(vals = {}) {
 return build(DEFAULTS);
 `;
 
+export const SCRIBER_HANDLE_SCRIPT = `// v111: parametric scriber tool handle using profiledSpokeMesh.
+// Morphs from a conical cylindrical neck into a swelled rounded-polygon grip and back to a smooth
+// top rim with a snap-cap groove, over a stepped inner bore (tight metal insert -> wider tip storage).
+// Open the Params pane on either side rail to adjust dimensions, Copy snippet, or Add to Plate.
+const { placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { profiledSpokeMesh, rPoly, smoothstep, lerp } = await load("spoke");
+
+const DEFAULTS = {
+  height: 85,
+  rNeck: 6.0,
+  rGrip: 10.0,
+  sides: 8,
+  octRound: 0.25,
+  rInsert: 3.2,
+  insertDepth: 20,
+  rStorage: 5.5,
+  n: 17,
+  m: 5,
+  hl: 0.2,
+  wo: 0.65,
+  wi: 0.6,
+};
+
+const params = {
+  height:      { label: "Height",         value: DEFAULTS.height,      min: 25,  max: 140,  step: 1,    unit: "mm" },
+  rNeck:       { label: "Neck radius",    value: DEFAULTS.rNeck,       min: 3.5, max: 12,   step: 0.2,  unit: "mm" },
+  rGrip:       { label: "Grip radius",    value: DEFAULTS.rGrip,       min: 6,   max: 18,   step: 0.2,  unit: "mm" },
+  sides:       { label: "Grip sides",     value: DEFAULTS.sides,       min: 3,   max: 12,   step: 1 },
+  octRound:    { label: "Corner round",   value: DEFAULTS.octRound,    min: 0,   max: 1,    step: 0.05 },
+  rInsert:     { label: "Insert bore R",  value: DEFAULTS.rInsert,     min: 1.5, max: 8,    step: 0.1,  unit: "mm" },
+  insertDepth: { label: "Insert depth",   value: DEFAULTS.insertDepth, min: 5,   max: 50,   step: 1,    unit: "mm" },
+  rStorage:    { label: "Storage bore R", value: DEFAULTS.rStorage,    min: 2,   max: 12,   step: 0.1,  unit: "mm" },
+  n:           { label: "Spokes (n)",     value: DEFAULTS.n,           min: 7,   max: 29,   step: 1 },
+  m:           { label: "Turns/pat (m)",  value: DEFAULTS.m,           min: 3,   max: 9,    step: 1 },
+  hl:          { label: "Layer height",   value: DEFAULTS.hl,          min: 0.1, max: 0.35, step: 0.02, unit: "mm" },
+  wo:          { label: "Outer width",    value: DEFAULTS.wo,          min: 0.35,max: 1.0,  step: 0.05, unit: "mm" },
+  wi:          { label: "Inner width",    value: DEFAULTS.wi,          min: 0.35,max: 1.0,  step: 0.05, unit: "mm" },
+};
+
+const PRINTER = { tol: 0.05, nominalWidth: 0.65, nominalSpeed: 20, maxSpeed: 30 };
+
+function makeOpts(v = {}) {
+  const o = { ...DEFAULTS, ...v };
+  const H = o.height;
+  const neckH = Math.min(H * 0.28, Math.max(8, H * 0.22));
+  const topRim = Math.min(8, H * 0.12);
+  const sides = Math.max(3, Math.round(o.sides));
+  const octRound = o.octRound;
+  const rNeck = o.rNeck;
+  const rGrip = Math.max(o.rGrip, rNeck + 0.5);
+  const rIns = Math.min(o.rInsert, rNeck - 1.2);
+  const rSto = Math.min(o.rStorage, rGrip * Math.cos(Math.PI / sides) - 1.6);
+  const insD = Math.min(o.insertDepth, H - 6);
+  const chamfer = Math.max(1.5, Math.abs(rSto - rIns));
+
+  const rOuter = (phi, z) => {
+    const tNeck = smoothstep(0, neckH, z);
+    const swell = Math.sin(Math.PI * smoothstep(neckH * 0.6, H, z)) * (rGrip * 0.06);
+    const topTaper = 1 - 0.08 * smoothstep(H - topRim * 2.2, H, z);
+    const rEnv = lerp(rNeck, rGrip, tNeck) * topTaper + swell;
+    // Morph circle -> rounded polygon in grip zone -> smooth cylinder at top rim
+    const polyBlend = smoothstep(neckH * 0.7, neckH * 1.45, z) * (1 - smoothstep(H - topRim * 1.8, H - topRim * 0.6, z));
+    const rShape = lerp(rEnv, rPoly(phi, rEnv, sides, octRound), polyBlend);
+    // Subtle snap-cap groove near the top rim
+    const groove = 0.35 * Math.exp(-Math.pow((z - (H - 2.6)) / 0.9, 2));
+    return Math.max(rIns + 1.2, rShape - groove);
+  };
+
+  const rInner = (_phi, z) => {
+    const t = smoothstep(insD, insD + chamfer, z);
+    return Math.max(1.0, lerp(rIns, rSto, t));
+  };
+
+  return {
+    rOuter, rInner,
+    H, hl: o.hl, n: Math.round(o.n), m: Math.round(o.m),
+    rfo: 1.0, rfi: 0.5, gfo: 0.5, gfi: 0.5,
+    wo: o.wo, wi: o.wi,
+  };
+}
+
+function snippet(values = {}) {
+  const o = { ...DEFAULTS, ...values };
+  const f = (x) => String(Number(Number(x).toPrecision(6)));
+  const H = o.height;
+  const neckH = Math.min(H * 0.28, Math.max(8, H * 0.22));
+  const topRim = Math.min(8, H * 0.12);
+  const sides = Math.max(3, Math.round(o.sides));
+  const rNeck = o.rNeck;
+  const rGrip = Math.max(o.rGrip, rNeck + 0.5);
+  const rIns = Math.min(o.rInsert, rNeck - 1.2);
+  const rSto = Math.min(o.rStorage, rGrip * Math.cos(Math.PI / sides) - 1.6);
+  const insD = Math.min(o.insertDepth, H - 6);
+  const chamfer = Math.max(1.5, Math.abs(rSto - rIns));
+  return [
+    "profiledSpokeMesh({",
+    "  H: " + f(H) + ", hl: " + f(o.hl) + ", n: " + Math.round(o.n) + ", m: " + Math.round(o.m) + ", wo: " + f(o.wo) + ", wi: " + f(o.wi) + ",",
+    "  rOuter: (phi, z) => {",
+    "    const rEnv = lerp(" + f(rNeck) + ", " + f(rGrip) + ", smoothstep(0, " + f(neckH) + ", z)) * (1 - 0.08 * smoothstep(" + f(H - topRim * 2.2) + ", " + f(H) + ", z)) + Math.sin(Math.PI * smoothstep(" + f(neckH * 0.6) + ", " + f(H) + ", z)) * " + f(rGrip * 0.06) + ";",
+    "    const pb = smoothstep(" + f(neckH * 0.7) + ", " + f(neckH * 1.45) + ", z) * (1 - smoothstep(" + f(H - topRim * 1.8) + ", " + f(H - topRim * 0.6) + ", z));",
+    "    return lerp(rEnv, rPoly(phi, rEnv, " + sides + ", " + f(o.octRound) + "), pb) - 0.35 * Math.exp(-Math.pow((z - " + f(H - 2.6) + ") / 0.9, 2));",
+    "  },",
+    "  rInner: (_phi, z) => lerp(" + f(rIns) + ", " + f(rSto) + ", smoothstep(" + f(insD) + ", " + f(insD + chamfer) + ", z)),",
+    "})",
+  ].join("\\n");
+}
+
+function build(values = {}) {
+  const o = { ...DEFAULTS, ...values };
+  const handle = profiledSpokeMesh(makeOpts(o));
+  const part = placeat([100, 100, 0], handle);
+  return {
+    name: "scriberHandle",
+    gallery: true,
+    params,
+    build,
+    snippet,
+    handle,
+    block: part,
+    printer: PRINTER,
+    render3D: (ui, p) => ui.show3D(part, p),
+    render2D: (ui) => {
+      ui.show(part, { name: "scriberHandle", stroke: "ink", width: 1.0 });
+    },
+    renderGalleryPreview: (ui) => ui.show3D(handle, { lod: "surface" }),
+    info: (p) => ({
+      ...printInfo(part, p),
+      detail: "H " + o.height + " mm, grip Ø" + (2 * o.rGrip).toFixed(1) + " (" + Math.round(o.sides) + "-sided), bore Ø" + (2 * o.rInsert).toFixed(1) + "→Ø" + (2 * o.rStorage).toFixed(1) + " mm",
+    }),
+  };
+}
+
+return build(DEFAULTS);
+`;
+
 export const EXAMPLES = {
   // v108i: modular CookieCutters (Outlines, CrossSections, ready-to-print plates with gallery: true)
   "Examples/CookieCutters/Outlines/circle": OUTLINE_CIRCLE_SCRIPT,
@@ -877,6 +1013,7 @@ export const EXAMPLES = {
   "Examples/spokeCamPlate": SPOKE_CAM_PLATE_SCRIPT, // v108j
   "Examples/flangedRing": FLANGED_SCRIPT, // v109b: 3 stacked parts, not a cookie cutter
   "Examples/NutsAndBolts/threadShell": THREAD_SHELL_SCRIPT, // v110: parametric thread shell (Params pane)
+  "Examples/Mechanical/scriberHandle": SCRIBER_HANDLE_SCRIPT, // v111: parametric profiledSpokeMesh scriber handle
   "Examples/cxfBrickwork": CXF_BRICKWORK_SCRIPT,
 };
 
@@ -924,7 +1061,7 @@ export const API_HELP = [
   "  centerOn(part, outline)  part.start = −centroid: placeat puts the centroid on the target",
   "  plateCenter(block, plate?)  pose that centers the bound on the plate",
   "  deg = π/180, asPose(p), asBlock(x)",
-  "load('spoke')        spokeMesh({ostart, oline, istart, iline, H, hl, n, m, rfo, rfi, sa, pitchO, pitchI, wo, wi}), SpokeMesh",
+  "load('spoke')        spokeMesh(...), SpokeMesh, profiledSpokeMesh({rOuter, rInner, H, hl, z0, n, m, rfo, rfi, gfo, gfi, sa, wo, wi}), ProfiledSpokeMesh, smoothstep, lerp, rPoly, rD, rDoubleD, rFlute",
   "load('gcode')        printer({nominalWidth=0.75, nominalSpeed=20, maxSpeed=30, speed, travel, tol, seg, flow, …}),",
   "                     gcode(block, p) → lines, gcodeStats(block, p) → {length, filament, minutes}",
   "  bead speed v = min(maxSpeed, nominalSpeed*nominalWidth/width) mm/s; nominalSpeed 0 uses speed (mm/min)",

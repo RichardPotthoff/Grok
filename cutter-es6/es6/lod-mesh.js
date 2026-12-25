@@ -809,12 +809,126 @@ function addThreadShellSurface(tri, blk, pose, tol) {
   }
 }
 
+
+// v111: ProfiledSpokeMesh surface — samples rOuter(phi, z) + wo/2 and rInner(phi, z) - wi/2 on a
+// shared (nPhi, nZ) ring grid with exact central-difference side normals and sharp +-z annular caps.
+function addProfiledSpokeMeshSurface(tri, blk, pose, tol) {
+  const z0 = Number.isFinite(blk.z0) ? blk.z0 : 0;
+  const H = blk.H > 0 ? blk.H : 20;
+  const z1 = z0 + H;
+  const hwo = Math.abs(blk.wo || 0.6) * 0.5;
+  const hwi = Math.abs(blk.wi || 0.6) * 0.5;
+  const TAU = 2 * Math.PI;
+  const evalR = (fn, phi, z) => {
+    const v = fn(phi, z);
+    return Math.max(0.05, Array.isArray(v) ? Number(v[0]) : Number(v));
+  };
+
+  // Recover axis center and base rotation from world pose and blk.startPose()
+  const sp = typeof blk.startPose === "function" ? blk.startPose() : [evalR(blk.rOuter, 0, z0), 0, Math.PI / 2, z0];
+  const baseRot = (pose[2] || 0) - (sp[2] || 0);
+  const c0 = Math.cos(baseRot), s0 = Math.sin(baseRot);
+  const cx = pose[0] - (sp[0] * c0 - sp[1] * s0);
+  const cy = pose[1] - (sp[0] * s0 + sp[1] * c0);
+
+  // Estimate max outer radius for angular sampling density
+  let rMax = 1;
+  for (let k = 0; k <= 4; k++) {
+    const z = z0 + (H * k) / 4;
+    for (let i = 0; i < 8; i++) {
+      const r = evalR(blk.rOuter, (TAU * i) / 8, z) + hwo;
+      if (r > rMax) rMax = r;
+    }
+  }
+  const maxAng = 2 * Math.acos(Math.max(-1, 1 - tol / Math.max(rMax, 1e-3)));
+  const nPhi = Math.max(48, Math.min(160, Math.ceil(TAU / Math.max(maxAng, 0.04))));
+  const nZ = Math.max(4, Math.min(120, Math.ceil(H / 0.75)));
+  const epsPhi = 1e-4;
+  const epsZ = Math.min(1e-3, H * 1e-3);
+
+  const cosA = new Float64Array(nPhi);
+  const sinA = new Float64Array(nPhi);
+  const phis = new Float64Array(nPhi);
+  for (let i = 0; i < nPhi; i++) {
+    const phi = (TAU * i) / nPhi;
+    phis[i] = phi;
+    cosA[i] = Math.cos(phi);
+    sinA[i] = Math.sin(phi);
+  }
+
+  // Build one side wall (outward = true for outer, false for inner)
+  const buildWall = (fn, radialOffset, outward) => {
+    const base = tri.verts.length / 6;
+    const sign = outward ? 1 : -1;
+    for (let k = 0; k <= nZ; k++) {
+      const z = z0 + (H * k) / nZ;
+      const zm = Math.max(z0, z - epsZ), zp = Math.min(z1, z + epsZ);
+      const dzDen = Math.max(1e-9, zp - zm);
+      for (let i = 0; i < nPhi; i++) {
+        const phi = phis[i], c = cosA[i], s = sinA[i];
+        const r = Math.max(0.05, evalR(fn, phi, z) + radialOffset);
+        const drdphi = (evalR(fn, phi + epsPhi, z) - evalR(fn, phi - epsPhi, z)) / (2 * epsPhi);
+        const drdz = (evalR(fn, phi, zp) - evalR(fn, phi, zm)) / dzDen;
+        const lx = r * c, ly = r * s;
+        // Outward normal in local frame: T_phi x T_z = (drdphi*s + r*c, r*s - drdphi*c, -r*drdz)
+        let nlx = sign * (drdphi * s + r * c);
+        let nly = sign * (r * s - drdphi * c);
+        let nlz = sign * (-r * drdz);
+        const nl = Math.hypot(nlx, nly, nlz) || 1;
+        nlx /= nl; nly /= nl; nlz /= nl;
+        tri.addVert(
+          cx + lx * c0 - ly * s0,
+          cy + lx * s0 + ly * c0,
+          z,
+          nlx * c0 - nly * s0,
+          nlx * s0 + nly * c0,
+          nlz,
+        );
+      }
+    }
+    for (let k = 0; k < nZ; k++) {
+      const rA = base + k * nPhi, rB = base + (k + 1) * nPhi;
+      for (let i = 0; i < nPhi; i++) {
+        const i1 = (i + 1) % nPhi;
+        if (outward) {
+          tri.indices.push(rA + i, rA + i1, rB + i1, rA + i, rB + i1, rB + i);
+        } else {
+          tri.indices.push(rA + i, rB + i1, rA + i1, rA + i, rB + i, rB + i1);
+        }
+      }
+    }
+  };
+
+  buildWall(blk.rOuter, hwo, true);
+  buildWall(blk.rInner, -hwi, false);
+
+  // Sharp top (+z) and bottom (-z) annular caps
+  for (const [z, sgn] of [[z1, 1], [z0, -1]]) {
+    const capBase = tri.verts.length / 6;
+    for (let i = 0; i < nPhi; i++) {
+      const phi = phis[i], c = cosA[i], s = sinA[i];
+      const ri = Math.max(0.05, evalR(blk.rInner, phi, z) - hwi);
+      const ro = Math.max(ri + 0.05, evalR(blk.rOuter, phi, z) + hwo);
+      const ixl = ri * c, iyl = ri * s;
+      const oxl = ro * c, oyl = ro * s;
+      tri.addVert(cx + ixl * c0 - iyl * s0, cy + ixl * s0 + iyl * c0, z, 0, 0, sgn);
+      tri.addVert(cx + oxl * c0 - oyl * s0, cy + oxl * s0 + oyl * c0, z, 0, 0, sgn);
+    }
+    for (let i = 0; i < nPhi; i++) {
+      const i1 = (i + 1) % nPhi;
+      const in0 = capBase + 2 * i, out0 = in0 + 1, in1 = capBase + 2 * i1, out1 = in1 + 1;
+      if (sgn > 0) tri.indices.push(in0, out0, out1, in0, out1, in1);
+      else tri.indices.push(in0, out1, out0, in0, in1, out1);
+    }
+  }
+}
+
 // ---- "surface" mode: recursive block-tree walker --------------------------------------------
 
 function hasStructuredChild(block) {
   if (!block || typeof block !== "object") return false;
   const t = block.type;
-  if (t === "spine" || t === "helix" || t === "revolvedHelix" || t === "threadShell" || t === "spokemesh" || t === "stack" || t === "placeat") return true;
+  if (t === "spine" || t === "helix" || t === "revolvedHelix" || t === "threadShell" || t === "spokemesh" || t === "profiledSpokeMesh" || t === "stack" || t === "placeat") return true;
   if (t === "seq" && Array.isArray(block.items)) return block.items.some(hasStructuredChild);
   return false;
 }
@@ -914,6 +1028,12 @@ export function surfaceMesh(block, printer = {}) {
     if (t === "threadShell" && typeof blk.radiusAt === "function") {
       counts.threadShell = (counts.threadShell || 0) + 1;
       addThreadShellSurface(tri, blk, pose, tol);
+      return;
+    }
+
+    if (t === "profiledSpokeMesh" && typeof blk.rOuter === "function" && typeof blk.rInner === "function") {
+      counts.profiledSpoke = (counts.profiledSpoke || 0) + 1;
+      addProfiledSpokeMeshSurface(tri, blk, pose, tol);
       return;
     }
 

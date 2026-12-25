@@ -10,6 +10,7 @@
  * Poses are reused; composeInto writes into caller-supplied arrays.
  */
 
+import { computeBiarc } from "./biarc.js";
 import { line } from "./connector.js";
 import { Ata, Block, Pose, Slice, asBlock, composeInto, pose3 } from "./blocks.js";
 
@@ -232,4 +233,346 @@ export class SpokeMesh extends Block {
     out[3] = z;
     return out;
   }
+}
+
+// ---- v111: Polar shape helpers & ProfiledSpokeMesh ------------------------------------------
+
+const TAU = Math.PI * 2;
+const POLAR_EPS = 1e-5;
+
+/** Cubic Hermite smoothstep clamped to [0, 1]. */
+export function smoothstep(a, b, x) {
+  if (a === b) return x < a ? 0 : 1;
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Linear interpolation a + (b - a) * t. */
+export function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function smin(a, b, k) {
+  if (!(k > 1e-9)) return Math.min(a, b);
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+}
+
+/**
+ * Polar radius of a regular rounded polygon inscribed in circumradius R.
+ * Flats sit at apothem R * cos(pi / sides); round in [0, 1] fillets corners with
+ * circular arcs of radius round * apothem (0 = sharp polygon, 1 = inscribed circle).
+ */
+export function rPoly(phi, R, sides = 8, round = 0.15, angle = 0) {
+  const n = Math.max(3, Math.round(sides));
+  const half = Math.PI / n;
+  const sector = 2 * half;
+  let u = (phi - angle) % sector;
+  if (u < 0) u += sector;
+  if (u > half) u -= sector;
+  const au = Math.abs(u);
+  const ap = R * Math.cos(half);
+  const c = Math.max(0, Math.min(1, round));
+  if (c <= 1e-9) return ap / Math.cos(au);
+  const rf = c * ap;
+  if (c >= 1 - 1e-9) return ap;
+  const d = (ap - rf) / Math.cos(half);
+  const ut = Math.atan((1 - c) * Math.tan(half));
+  if (au <= ut) return ap / Math.cos(au);
+  const delta = half - au;
+  const proj = d * Math.cos(delta);
+  const perp = d * Math.sin(delta);
+  return proj + Math.sqrt(Math.max(0, rf * rf - perp * perp));
+}
+
+/**
+ * Polar radius of a D-shaped shaft bore: circle of radius R with one flat at
+ * distance `flat` (< R) along `angle`, smoothly rounded at the corners when round > 0.
+ */
+export function rD(phi, R, flat, angle = 0, round = 0.05) {
+  const f = Math.max(1e-3, Math.min(R, flat));
+  const cu = Math.cos(phi - angle);
+  if (cu <= 1e-6) return R;
+  const rFlat = f / cu;
+  return smin(R, rFlat, Math.max(0, round) * R);
+}
+
+/**
+ * Polar radius of a double-D shaft bore: circle of radius R with two opposing flats
+ * at distance `flat` (< R) along `angle` and `angle + pi`.
+ */
+export function rDoubleD(phi, R, flat, angle = 0, round = 0.05) {
+  const f = Math.max(1e-3, Math.min(R, flat));
+  const cu = Math.abs(Math.cos(phi - angle));
+  if (cu <= 1e-6) return R;
+  const rFlat = f / cu;
+  return smin(R, rFlat, Math.max(0, round) * R);
+}
+
+/** Polar radius of a fluted circle: outer peaks at R, valleys at R - depth. */
+export function rFlute(phi, R, count = 12, depth = 0.5, angle = 0) {
+  return R + depth * 0.5 * (Math.cos(count * (phi - angle)) - 1);
+}
+
+function asPolarFn(v, fallback) {
+  if (typeof v === "function") return v;
+  const r = Number.isFinite(Number(v)) ? Number(v) : fallback;
+  return () => r;
+}
+
+function evalPolar(fn, phi, z, dzdphi, out) {
+  const v = fn(phi, z);
+  let r, dr;
+  if (Array.isArray(v)) {
+    r = Number(v[0]);
+    dr = Number(v[1]);
+  } else {
+    r = Number(v);
+    const vp = fn(phi + POLAR_EPS, z + POLAR_EPS * dzdphi);
+    const vm = fn(phi - POLAR_EPS, z - POLAR_EPS * dzdphi);
+    const rp = Array.isArray(vp) ? Number(vp[0]) : Number(vp);
+    const rm = Array.isArray(vm) ? Number(vm[0]) : Number(vm);
+    dr = (rp - rm) / (2 * POLAR_EPS);
+  }
+  const rSafe = Math.max(1e-4, r);
+  const c = Math.cos(phi), s = Math.sin(phi);
+  out[0] = rSafe * c;
+  out[1] = rSafe * s;
+  out[2] = phi + Math.PI / 2 - Math.atan2(dr, rSafe);
+  out[3] = z;
+  return rSafe;
+}
+
+function wrapPiLocal(a) {
+  let d = a % TAU;
+  if (d > Math.PI) d -= TAU;
+  else if (d <= -Math.PI) d += TAU;
+  return d;
+}
+
+export class ProfiledSpokeMesh extends Block {
+  /**
+   * Polar-profiled SpokeMesh whose outer and inner cross-sections can vary continuously
+   * with angle phi and height z: rOuter(phi, z), rInner(phi, z).
+   *
+   * Centered at (0, 0) with startPose() on the outer rim at (phi = 0, z = z0),
+   * so placeat([x, y, 0], mesh) centers the part at (x, y) with no leading travel.
+   */
+  constructor(opts = {}, fields = {}) {
+    super("profiledSpokeMesh", fields);
+    this.rOuter = asPolarFn(opts.rOuter, 12);
+    this.rInner = asPolarFn(opts.rInner, 6);
+    this.H = Number(opts.H) > 0 ? Number(opts.H) : 20;
+    this.hl = Number(opts.hl) > 0 ? Number(opts.hl) : 0.2;
+    this.z0 = Number.isFinite(Number(opts.z0)) ? Number(opts.z0) : 0;
+    this.n = Math.max(3, Math.round(Number(opts.n) || 17));
+    this.m = Math.max(3, Math.round(Number(opts.m) || 5));
+    this.rfo = Number(opts.rfo) >= 0 ? Number(opts.rfo) : 1;
+    this.rfi = Number(opts.rfi) >= 0 ? Number(opts.rfi) : 0.5;
+    this.gfo = Number.isFinite(Number(opts.gfo)) ? Number(opts.gfo) : 0.5;
+    this.gfi = Number.isFinite(Number(opts.gfi)) ? Number(opts.gfi) : 0.5;
+    this.sa = Number.isFinite(Number(opts.sa)) ? Number(opts.sa) : 0;
+    this.wo = Number(opts.wo) > 0 ? Number(opts.wo) : 0.6;
+    this.wi = Number(opts.wi) > 0 ? Number(opts.wi) : 0.6;
+    this.p = Number(opts.p) > 0 ? Number(opts.p) : 1;
+    this.speed = opts.speed;
+  }
+
+  startPose() {
+    const out = [0, 0, 0, 0];
+    const dzdphi = (this.hl / this.m) / TAU;
+    evalPolar(this.rOuter, 0, this.z0, dzdphi, out);
+    return out;
+  }
+
+  computeInterface(_ctx) {
+    return { dx: 0, dy: 0, dtheta: 0, dz: this.H };
+  }
+
+  *arcs(ctx = {}) {
+    const H = this.H, hl = this.hl, z0 = this.z0;
+    const n = this.n, m = this.m;
+    const zPerTurn = hl / m;
+    const dzdphi = zPerTurn / TAU;
+    const dphi = (TAU * m + this.sa) / (n * m);
+    const go = this.rfo * this.gfo;
+    const gi = this.rfi * this.gfi;
+    const nl = Math.max(1, Math.round(H / hl));
+
+    const zRawOf = (phi) => (phi / TAU) * zPerTurn;
+    const beadZ = (zRaw) => z0 + Math.min(Math.max(zRaw, 0), H);
+    const beadHl = (zRaw) => Math.max(0, Math.min(hl, H, zRaw, H + hl - zRaw));
+    const gapAng = (g, r) => Math.min(0.4 * dphi, g / Math.max(1, r));
+
+    const extra = {};
+    const row = [0, 0, extra];
+    if (this.speed != null) extra.speed = this.speed;
+    const spoke = new Ata();
+
+    // Scratch poses reused across the entire run
+    const pO = [0, 0, 0, 0];
+    const pI = [0, 0, 0, 0];
+    const pA = [0, 0, 0, 0];
+    const pB = [0, 0, 0, 0];
+    const pM = [0, 0, 0, 0];
+
+    const evalO = (phi, out) => {
+      const zr = zRawOf(phi);
+      const z = beadZ(zr);
+      return evalPolar(this.rOuter, phi, z, zr > 0 && zr < H ? dzdphi : 0, out);
+    };
+    const evalI = (phi, out) => {
+      const zr = zRawOf(phi);
+      const z = beadZ(zr);
+      return evalPolar(this.rInner, phi, z, zr > 0 && zr < H ? dzdphi : 0, out);
+    };
+
+    const emitRim = function* (evalFn, phi0, phi1, width, depth) {
+      if (!(phi1 > phi0 + 1e-9)) return;
+      const zr0 = zRawOf(phi0), zr1 = zRawOf(phi1);
+      const zA = beadZ(zr0), zB = beadZ(zr1);
+      const hlA = beadHl(zr0), hlB = beadHl(zr1);
+      evalFn(phi0, pA);
+      evalFn(phi1, pB);
+      const dh = wrapPiLocal(pB[2] - pA[2]);
+      if (depth < 3 && (phi1 - phi0 > 0.55 || Math.abs(dh) > 0.6)) {
+        const phiMid = 0.5 * (phi0 + phi1);
+        yield* emitRim(evalFn, phi0, phiMid, width, depth + 1);
+        yield* emitRim(evalFn, phiMid, phi1, width, depth + 1);
+        return;
+      }
+      const dx = pB[0] - pA[0], dy = pB[1] - pA[1];
+      const chord = Math.hypot(dx, dy);
+      if (chord < 1e-9) return;
+      const c = Math.cos(pA[2]), s = Math.sin(pA[2]);
+      const rx = dx * c + dy * s, ry = -dx * s + dy * c;
+      const hit = computeBiarc(
+        { x: 0, y: 0 }, { x: 1, y: 0 },
+        { x: rx, y: ry }, { x: Math.cos(dh), y: Math.sin(dh) },
+        { p: this.p },
+      );
+      const dz = zB - zA, dhl = hlB - hlA;
+      if (hit && hit.a0 && hit.a1 && Math.abs(hit.a0.Δθ) <= Math.PI && Math.abs(hit.a1.Δθ) <= Math.PI) {
+        const s0 = hit.a0.s, da0 = hit.a0.Δθ;
+        const s1 = hit.a1.s, da1 = hit.a1.Δθ;
+        const total = Math.abs(s0) + Math.abs(s1);
+        const f0 = total > 1e-12 ? Math.abs(s0) / total : 0.5;
+        const f1 = 1 - f0;
+        if (Math.abs(s0) > 1e-12 || Math.abs(da0) > 1e-12) {
+          extra.width = width; extra.dw = 0;
+          extra.hl = hlA + dhl * (f0 * 0.5); extra.dhl = dhl * f0;
+          extra.dz = dz * f0;
+          row[0] = s0; row[1] = da0; row[2] = extra;
+          yield row;
+        }
+        if (Math.abs(s1) > 1e-12 || Math.abs(da1) > 1e-12) {
+          extra.width = width; extra.dw = 0;
+          extra.hl = hlA + dhl * (f0 + f1 * 0.5); extra.dhl = dhl * f1;
+          extra.dz = dz * f1;
+          row[0] = s1; row[1] = da1; row[2] = extra;
+          yield row;
+        }
+      } else {
+        // Fallback chord turn-line-turn
+        const aim = Math.atan2(ry, rx);
+        if (Math.abs(aim) > 1e-12) {
+          extra.width = width; extra.dw = 0; extra.hl = hlA; extra.dhl = 0; extra.dz = 0;
+          row[0] = 0; row[1] = aim; row[2] = extra;
+          yield row;
+        }
+        extra.width = width; extra.dw = 0; extra.hl = 0.5 * (hlA + hlB); extra.dhl = dhl; extra.dz = dz;
+        row[0] = chord; row[1] = 0; row[2] = extra;
+        yield row;
+        const tail = wrapPiLocal(dh - aim);
+        if (Math.abs(tail) > 1e-12) {
+          extra.width = width; extra.dw = 0; extra.hl = hlB; extra.dhl = 0; extra.dz = 0;
+          row[0] = 0; row[1] = tail; row[2] = extra;
+          yield row;
+        }
+      }
+    }.bind(this);
+
+    const emitSpoke = function* (from, to, r0, r1, wFrom, wTo, hlFrom, hlTo) {
+      const dist = Math.hypot(to[0] - from[0], to[1] - from[1]);
+      const sumR = Math.abs(r0) + Math.abs(r1);
+      let eff0 = r0, eff1 = r1;
+      if (sumR > 0.8 * dist && dist > 1e-6) {
+        const sc = (0.8 * dist) / sumR;
+        eff0 = r0 * sc;
+        eff1 = r1 * sc;
+      }
+      spoke.init(from, to, eff0, eff1, Infinity);
+      const kids = spoke.children;
+      let total = 0;
+      for (let j = 0; j < 3; j++) total += Math.abs(kids[j].s);
+      const dz = to[3] - from[3];
+      const dw = wTo - wFrom;
+      const dhl = hlTo - hlFrom;
+      const wMid = 0.5 * (wFrom + wTo);
+      const hlMid = 0.5 * (hlFrom + hlTo);
+      let acc = 0;
+      for (let j = 0; j < 3; j++) {
+        const len = kids[j].s, da = kids[j].dtheta;
+        if (Math.abs(len) < 1e-12 && Math.abs(da) < 1e-12) continue;
+        const f = total > 1e-12 ? Math.abs(len) / total : 0;
+        const fMid = total > 1e-12 ? (acc + Math.abs(len) * 0.5) / total : 0.5;
+        extra.width = dw ? wFrom + dw * fMid : wMid;
+        extra.dw = dw * f;
+        extra.hl = dhl ? hlFrom + dhl * fMid : hlMid;
+        extra.dhl = dhl * f;
+        extra.dz = dz * f;
+        row[0] = len; row[1] = da; row[2] = extra;
+        yield row;
+        acc += Math.abs(len);
+      }
+    };
+
+    // Nominal centers advance by exact m * dphi per iteration (no phase drift as r(z) varies)
+    let phiO = 0.5 * dphi;
+    let phiI = ((m - 1) * 0.5) * dphi;
+
+    // Initial outer rim from phi = 0 to first spoke departure
+    let rO = evalO(phiO, pM);
+    let phiOEnd = Math.max(0, phiO - gapAng(go, rO));
+    yield* emitRim(evalO, 0, phiOEnd, this.wo, 0);
+
+    for (let i = 0; i < n * (nl + 1); i++) {
+      // 1. Spoke O -> I
+      const phiODep = phiO - gapAng(go, evalO(phiO, pM));
+      const phiIArr = phiI + gapAng(gi, evalI(phiI, pM));
+      evalO(phiODep, pO);
+      evalI(phiIArr, pI);
+      const hlODep = beadHl(zRawOf(phiODep));
+      const hlIArr = beadHl(zRawOf(phiIArr));
+      yield* emitSpoke(pO, pI, this.rfo, -this.rfi, this.wo, this.wi, hlODep, hlIArr);
+
+      // 2. Inner rim
+      const phiINext = phiI + dphi;
+      const phiIDep = phiINext - gapAng(gi, evalI(phiINext, pM));
+      yield* emitRim(evalI, phiIArr, phiIDep, this.wi, 0);
+
+      // 3. Spoke I -> O
+      const phiOMid = phiO + (m - 1) * dphi;
+      const phiOArr = phiOMid + gapAng(go, evalO(phiOMid, pM));
+      evalI(phiIDep, pI);
+      evalO(phiOArr, pO);
+      const hlIDep = beadHl(zRawOf(phiIDep));
+      const hlOArr = beadHl(zRawOf(phiOArr));
+      yield* emitSpoke(pI, pO, -this.rfi, this.rfo, this.wi, this.wo, hlIDep, hlOArr);
+
+      // 4. Outer rim
+      const phiONext = phiO + m * dphi;
+      const phiONextDep = phiONext - gapAng(go, evalO(phiONext, pM));
+      yield* emitRim(evalO, phiOArr, phiONextDep, this.wo, 0);
+
+      phiO = phiONext;
+      phiI += m * dphi;
+      if (zRawOf(phiO) > H + hl && zRawOf(phiI) > H + hl) break;
+    }
+  }
+}
+
+/** v111: profiledSpokeMesh(opts) — polar-profiled SpokeMesh with rOuter(phi, z) and rInner(phi, z). */
+export function profiledSpokeMesh(opts = {}) {
+  return new ProfiledSpokeMesh(opts);
 }
