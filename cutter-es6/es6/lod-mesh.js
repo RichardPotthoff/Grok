@@ -816,8 +816,12 @@ function addProfiledSpokeMeshSurface(tri, blk, pose, tol) {
   const z0 = Number.isFinite(blk.z0) ? blk.z0 : 0;
   const H = blk.H > 0 ? blk.H : 20;
   const z1 = z0 + H;
-  const hwo = Math.abs(blk.wo || 0.6) * 0.5;
-  const hwi = Math.abs(blk.wi || 0.6) * 0.5;
+  // v115: use autoWidth-effective wo(z)/wi(z) so the surface matches the printed plastic edge
+  const lp = { wo: blk.wo || 0.6, wi: blk.wi || 0.6, speed: undefined };
+  const widthsAt = (z) => {
+    if (typeof blk.layerWidths === "function") blk.layerWidths(z, lp);
+    return lp;
+  };
   const TAU = 2 * Math.PI;
   const evalR = (fn, phi, z) => {
     const v = fn(phi, z);
@@ -836,7 +840,7 @@ function addProfiledSpokeMeshSurface(tri, blk, pose, tol) {
   for (let k = 0; k <= 4; k++) {
     const z = z0 + (H * k) / 4;
     for (let i = 0; i < 8; i++) {
-      const r = evalR(blk.rOuter, (TAU * i) / 8, z) + hwo;
+      const r = evalR(blk.rOuter, (TAU * i) / 8, z) + Math.abs(widthsAt(z).wo) * 0.5;
       if (r > rMax) rMax = r;
     }
   }
@@ -857,13 +861,15 @@ function addProfiledSpokeMeshSurface(tri, blk, pose, tol) {
   }
 
   // Build one side wall (outward = true for outer, false for inner)
-  const buildWall = (fn, radialOffset, outward) => {
+  const buildWall = (fn, outward) => {
     const base = tri.verts.length / 6;
     const sign = outward ? 1 : -1;
     for (let k = 0; k <= nZ; k++) {
       const z = z0 + (H * k) / nZ;
       const zm = Math.max(z0, z - epsZ), zp = Math.min(z1, z + epsZ);
       const dzDen = Math.max(1e-9, zp - zm);
+      const w = widthsAt(z);
+      const radialOffset = outward ? Math.abs(w.wo) * 0.5 : -Math.abs(w.wi) * 0.5;
       for (let i = 0; i < nPhi; i++) {
         const phi = phis[i], c = cosA[i], s = sinA[i];
         const r = Math.max(0.05, evalR(fn, phi, z) + radialOffset);
@@ -899,16 +905,17 @@ function addProfiledSpokeMeshSurface(tri, blk, pose, tol) {
     }
   };
 
-  buildWall(blk.rOuter, hwo, true);
-  buildWall(blk.rInner, -hwi, false);
+  buildWall(blk.rOuter, true);
+  buildWall(blk.rInner, false);
 
   // Sharp top (+z) and bottom (-z) annular caps
   for (const [z, sgn] of [[z1, 1], [z0, -1]]) {
     const capBase = tri.verts.length / 6;
     for (let i = 0; i < nPhi; i++) {
       const phi = phis[i], c = cosA[i], s = sinA[i];
-      const ri = Math.max(0.05, evalR(blk.rInner, phi, z) - hwi);
-      const ro = Math.max(ri + 0.05, evalR(blk.rOuter, phi, z) + hwo);
+      const w = widthsAt(z);
+      const ri = Math.max(0.05, evalR(blk.rInner, phi, z) - Math.abs(w.wi) * 0.5);
+      const ro = Math.max(ri + 0.05, evalR(blk.rOuter, phi, z) + Math.abs(w.wo) * 0.5);
       const ixl = ri * c, iyl = ri * s;
       const oxl = ro * c, oyl = ro * s;
       tri.addVert(cx + ixl * c0 - iyl * s0, cy + ixl * s0 + iyl * c0, z, 0, 0, sgn);

@@ -41,12 +41,13 @@ export function buildNewPlateScript(snippet, opts = {}) {
   const snip = String(snippet || "{}").trim();
   const usesThreadShell = /\bthreadShell\s*\(/.test(snip);
   const bwImports = usesThreadShell ? "printInfo, threadShell" : "printInfo";
+  const blockExtra = ["helix", "seg"].filter((k) => new RegExp("\\b" + k + "\\s*\\(").test(snip));
   const spokeUsed = ["profiledSpokeMesh", "profiledHelix", "rPoly", "rD", "rDoubleD", "rFlute", "smoothstep", "lerp", "spiralDisk", "spiralAnnulus", "fourierProfile", "envelopeFromPath", "splitClosedOutline", "spokeCountForSides"].filter((k) => new RegExp("\\b" + k + "\\b").test(snip));
   const spokeLine = spokeUsed.length ? `const { ${spokeUsed.join(", ")} } = await load("spoke");` : null;
 
   return [
     `// Printable plate: ${name}`,
-    `const { placeat, seq${/\bstack\b/.test(snip) ? ', stack' : ''} } = await load("blocks");`,
+    `const { placeat, seq${/\bstack\b/.test(snip) ? ', stack' : ''}${blockExtra.length ? ", " + blockExtra.join(", ") : ""} } = await load("blocks");`,
     `const { ${bwImports} } = await load("brickwork");`,
     ...(spokeLine ? [spokeLine] : []),
     `const { HotendPrimer } = await load("Examples/hotendPrimer");`,
@@ -98,10 +99,14 @@ export function insertIntoPlateScript(source, snippet, opts = {}) {
   if (spokeMissing.length) {
     lines.push(`const { ${spokeMissing.join(", ")} } = await load("spoke");`);
   }
+  const blockMissing = ["helix", "seg"].filter((k) => new RegExp("\\b" + k + "\\s*\\(").test(snip) && !new RegExp("\\b" + k + "\\b").test(src));
   if (!/\bplaceat\b/.test(src)) {
-    lines.push(`const { placeat${/\bstack\b/.test(snip) ? ", stack" : ""} } = await load("blocks");`);
-  } else if (/\bstack\b/.test(snip) && !/\bstack\b/.test(src)) {
-    lines.push(`const { stack } = await load("blocks");`);
+    lines.push(`const { placeat${/\bstack\b/.test(snip) ? ", stack" : ""}${blockMissing.length ? ", " + blockMissing.join(", ") : ""} } = await load("blocks");`);
+  } else {
+    const extra = [];
+    if (/\bstack\b/.test(snip) && !/\bstack\b/.test(src)) extra.push("stack");
+    extra.push(...blockMissing);
+    if (extra.length) lines.push(`const { ${extra.join(", ")} } = await load("blocks");`);
   }
   lines.push(`// Added from Params`);
   lines.push(`const ${varName} = ${snip};`);

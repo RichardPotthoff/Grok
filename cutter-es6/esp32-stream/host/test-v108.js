@@ -15,8 +15,9 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
 const near = (a, b, m, e = 1e-6) => ok(Math.abs(a - b) < e, m + " (" + a + " vs " + b + ")");
 // v108p: --only <tag> runs just the sections gated with section(tag) (and leaves ungated earlier sections alone only if wrapped)
 const onlyIx = process.argv.indexOf("--only");
-const ONLY = onlyIx >= 0 ? String(process.argv[onlyIx + 1] || "") : "";
-const section = (tag) => !ONLY || ONLY === tag;
+const ONLY = [];
+for (let i = 0; i < process.argv.length; i++) if (process.argv[i] === "--only") ONLY.push(String(process.argv[i + 1] || ""));
+const section = (tag) => !ONLY.length || ONLY.includes(tag);
 const seg = (s, a = 0, f) => new Arc(s, a, f);
 const seq = (...a) => new Seq(a);
 
@@ -36,7 +37,7 @@ function walk(block) {
 const same = (a, b) => JSON.stringify(a.map((p) => p.map((v) => +v.toFixed(6)))) === JSON.stringify(b.map((p) => p.map((v) => +v.toFixed(6))));
 
 // nested placeat collapses at construction: one travel, same result as the composed pose
-if (!ONLY) { // v108p: --only <tag> skips the earlier sections
+if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
 {
   const part = seg(10, 2 * Math.PI);
   part.start = [0, -10 / (2 * Math.PI), 0, null];
@@ -1010,7 +1011,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v114-20261226") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v115-20261226") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1099,7 +1100,7 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v114-20261226"), "v108p: SW cache name (v109c)");
+  ok(sw.includes("cutter-offline-v115-20261226"), "v108p: SW cache name (v109c)");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
@@ -1142,7 +1143,7 @@ if (section("v109")) {
   }
   ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v114-20261226"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v115-20261226"), "v109: SW cache name");
 }
 
 
@@ -1184,7 +1185,7 @@ if (section("v109a")) {
   ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
   ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
   const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(swa.includes("cutter-offline-v114-20261226"), "v109a: SW cache name (v109b)");
+  ok(swa.includes("cutter-offline-v115-20261226"), "v109a: SW cache name (v109b)");
 }
 
 
@@ -2239,7 +2240,7 @@ if (section("v113")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlate" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v113: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v114-20261226"), "v113: SW cache bumped to v114");
+    ok(sw.includes("cutter-offline-v115-20261226"), "v113: SW cache bumped to v114");
   }
 }
 
@@ -2439,7 +2440,7 @@ if (section("v114")) {
     const ex = repl.result;
     const [botCap, meshPart, topCollar] = ex.handle.parts;
     near(botCap.R, meshPart.rOuter(0, botCap.H) + meshPart.wo * 0.5, "v114: scriberHandle bottom spiralAnnulus flush with mesh outer edge", 1e-6);
-    near(topCollar.R, meshPart.rOuter(0, topCollar.z0) + meshPart.wo * 0.5, "v114: scriberHandle top conical collar flush with mesh outer edge", 1e-6);
+    near(topCollar.R, meshPart.rOuter(0, topCollar.z0) + meshPart.layerWidths(topCollar.z0).wo * 0.5, "v114: scriberHandle top conical collar flush with mesh outer edge (v115 effective wo)", 1e-6);
     ok(topCollar.rTop != null && topCollar.rTop < topCollar.R - 0.5 && topCollar.rTop > topCollar.rIn + 0.9,
       "v114: scriberHandle top collar tapers as full cone (R=" + topCollar.R.toFixed(2) + " -> rTop=" + topCollar.rTop.toFixed(2) + ")");
     const sm = L.surfaceMesh(ex.block, { tol: 0.05 });
@@ -2457,40 +2458,226 @@ if (section("v114")) {
     ok(ex && ex.gallery === true && ex.cap && ex.cap.type === "stack" && ex.cap.parts.length === 4,
       "v114: scriberCap has 4 stacked parts");
     const [base, body, trans, sleeve] = ex.cap.parts;
-    ok(base.type === "spiralDisk" && base.layers === 5 && base.R >= 12.0,
+    ok(base.type === "spiralDisk" && base.layers === 5 && base.R >= 9.5,
       "v114: scriberCap Part 1 is 5-layer spiralDisk (OD=" + (2 * base.R).toFixed(1) + " mm)");
     ok(body.type === "profiledSpokeMesh" && body.n === 18 && body.m === 5,
       "v114: scriberCap Part 2 is hex ProfiledSpokeMesh (n=18, m=5)");
-    near(base.R, body.rOuter(0, base.H) + body.wo * 0.5, "v114: scriberCap base disk flush with hex body outer edge", 1e-6);
+    near(base.R, body.rOuter(0, base.H) + body.layerWidths(base.H).wo * 0.5, "v114: scriberCap base disk flush with hex body outer edge", 1e-6);
     ok(trans.type === "spiralAnnulus" && trans.layers === 3 && trans.R === base.R,
       "v114: scriberCap Part 3 is 3-layer flush spiralAnnulus");
-    ok(sleeve.type === "profiledHelix", "v114: scriberCap Part 4 is single-wall profiledHelix");
-    // Cap inner bore slightly smaller than helix inner bore for solid support
-    const rHelixIn = sleeve.r(Math.PI / 2, sleeve.z0 + 1) - sleeve.w * 0.5;
-    ok(trans.rIn < rHelixIn - 0.2, "v114: scriberCap transition ID (" + trans.rIn.toFixed(2) + ") < helix ID (" + rHelixIn.toFixed(2) + ") for support");
-    // 180 deg opposing snap protrusions at detentZ = 9 mm
-    const bumpZ = sleeve.z0 + 9.0;
-    const r0 = sleeve.r(0, bumpZ), r90 = sleeve.r(Math.PI / 2, bumpZ), r180 = sleeve.r(Math.PI, bumpZ);
-    near(r0, r180, "v114: scriberCap helix snap bumps symmetric 180 deg apart", 1e-6);
-    ok(r0 > r90 + 0.45, "v114: scriberCap helix snap bumps protrude at 0/180 deg (" + r0.toFixed(2) + " vs " + r90.toFixed(2) + ")");
+    ok(sleeve.type === "placeat" && sleeve.of && sleeve.of.type === "helix", "v114: scriberCap Part 4 is plain cookie-cutter helix blade (v115)");
+    const blade = sleeve.of;
+    const rBladeIn = Math.abs(sleeve.at[1]) - blade.ew_bottom * 0.5;
+    ok(trans.rIn < rBladeIn - 0.2, "v114: scriberCap transition ID (" + trans.rIn.toFixed(2) + ") < blade ID (" + rBladeIn.toFixed(2) + ") for support (v115)");
     // SurfaceMesh fallback=0 and all 4 parts centered at (100, 100)
     const sm = L.surfaceMesh(ex.block, { tol: 0.05 });
-    ok(sm.kind === "surface" && sm.counts.fallback === 0 && sm.counts.spiralCap === 2 && sm.counts.profiledSpoke === 1 && sm.counts.profiledHelix === 1,
-      "v114: scriberCap surfaceMesh fallback=0 (2 spiralCap + 1 profiledSpoke + 1 profiledHelix, tris=" + (sm.indices.length / 3) + ")");
+    ok(sm.kind === "surface" && sm.counts.fallback === 0 && sm.counts.spiralCap === 2 && sm.counts.profiledSpoke === 1 && sm.counts.helix === 1,
+      "v114: scriberCap surfaceMesh fallback=0 (2 spiralCap + 1 profiledSpoke + 1 helix, tris=" + (sm.indices.length / 3) + ")");
     const ctr = meshCenterXY(sm);
     ok(Math.abs(ctr.cx - 100) < 0.1 && Math.abs(ctr.cy - 100) < 0.1,
       "v114: scriberCap surfaceMesh centered at (100,100) (got " + ctr.cx.toFixed(3) + "," + ctr.cy.toFixed(3) + ")");
     const snip = ex.snippet({ rCap: 13, bumpHeight: 0.5 });
-    ok(snip.includes("profiledHelix(") && snip.includes("spiralAnnulus("), "v114: scriberCap snippet emits all 4 parts");
+    ok(snip.includes("helix(") && snip.includes("spiralAnnulus("), "v114: scriberCap snippet emits all 4 parts");
     const plateSrc = P.buildNewPlateScript(snip, { name: "scriberCapPlateV114", x: 100, y: 100 });
-    ok(plateSrc.includes("profiledHelix"), "v114: plate-snippet auto-imports profiledHelix");
+    ok(plateSrc.includes("helix"), "v114: plate-snippet auto-imports helix");
     await repl.run(plateSrc, { scriptName: "scriberCapPlateV114" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 1500, "v114: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v114-20261226"), "v114: SW cache bumped to cutter-offline-v114-20261226");
+    ok(sw.includes("cutter-offline-v115-20261226"), "v114: SW cache bumped to cutter-offline-v115-20261226");
   }
 }
 
-console.log(ONLY ? "v108 --only " + ONLY + ": " + n + " checks passed" : "v108: all " + n + " checks passed");
+// ---- v115: handle top step (effective wo), bulged scriberCap, plain cookie-cutter blade ----
+if (section("v115")) {
+  const S = await import("../../es6/spoke-mesh.js");
+  const L = await import("../../es6/lod-mesh.js");
+  const P = await import("../../es6/plate-snippet.js");
+  const { DrawingRepl, EXAMPLES } = await import("../../es6/drawing-repl.js");
+  const { readFileSync } = await import("node:fs");
+
+  const sampleWalk = (block) => {
+    let x = 0, y = 0, th = 0, z = 0;
+    const pts = [];
+    for (const [s, da = 0, e] of block.arcs()) {
+      const steps = Math.max(1, Math.ceil(Math.abs(da) / 0.12));
+      const z0 = z;
+      for (let k = 0; k <= steps; k++) {
+        const ss = s * k / steps, dd = da * k / steps;
+        const h = dd / 2, ch = Math.abs(h) < 1e-12 ? ss : (ss * Math.sin(h)) / h;
+        const xx = x + ch * Math.cos(th + h), yy = y + ch * Math.sin(th + h);
+        if (e && e.width > 0 && Math.abs(s) > 1e-9) {
+          const wStart = e.width - (e.dw || 0) * 0.5;
+          const wEnd = e.width + (e.dw || 0) * 0.5;
+          const w = wStart + (wEnd - wStart) * (k / steps);
+          pts.push({ x: xx, y: yy, z: z0 + ((e.dz || 0) * k) / steps, w, r: Math.hypot(xx - 100, yy - 100), full: Math.abs(da) > 6 });
+        }
+      }
+      const h = da / 2, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+      x += ch * Math.cos(th + h); y += ch * Math.sin(th + h); th += da;
+      if (e) { if (e.z != null) z = e.z; else if (e.dz) z += e.dz; }
+    }
+    return pts;
+  };
+  const surfOuter = (sm, z, tol, rLo, rHi) => {
+    const v = sm.vertices;
+    let best = -1;
+    for (let i = 0; i < v.length; i += 6) {
+      if (Math.abs(v[i + 2] - z) > tol) continue;
+      const r = Math.hypot(v[i] - 100, v[i + 1] - 100);
+      if (r < rLo || r > rHi) continue;
+      if (r > best) best = r;
+    }
+    return best;
+  };
+  const surfBand = (sm, z0, z1, rLo, rHi) => {
+    const v = sm.vertices;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, maxR = 0, n = 0;
+    for (let i = 0; i < v.length; i += 6) {
+      const z = v[i + 2];
+      if (z < z0 || z > z1) continue;
+      const r = Math.hypot(v[i] - 100, v[i + 1] - 100);
+      if (r < rLo || r > rHi) continue;
+      minX = Math.min(minX, v[i]); maxX = Math.max(maxX, v[i]);
+      minY = Math.min(minY, v[i + 1]); maxY = Math.max(maxY, v[i + 1]);
+      maxR = Math.max(maxR, r); n++;
+    }
+    return { cx: 0.5 * (minX + maxX), cy: 0.5 * (minY + maxY), maxR, n };
+  };
+
+  // (a) scriberHandle top collar flush with autoWidth-effective mesh outer plastic
+  {
+    const repl = new DrawingRepl();
+    repl.consumeResult = false;
+    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "Examples/Mechanical/scriberHandle" });
+    const ex = repl.result;
+    const [botCap, meshPart, topCollar] = ex.handle.parts;
+    const zc = topCollar.z0;
+    const woTop = meshPart.layerWidths(zc).wo;
+    ok(woTop < 0.85 - 0.05, "v115: autoWidth reduces handle wo at the top neck (" + woTop.toFixed(3) + " < 0.85)");
+    const pts = sampleWalk(ex.block);
+    let meshOuter = -1;
+    for (const p of pts) {
+      if (Math.abs(p.z - zc) > 0.05 || p.r < 4.5 || p.z > zc + 0.02) continue;
+      meshOuter = Math.max(meshOuter, p.r + p.w / 2);
+    }
+    ok(Math.abs(meshOuter - topCollar.R) < 0.05,
+      "v115: handle mesh outer plastic at zCollar " + meshOuter.toFixed(3) + " matches collar R " + topCollar.R.toFixed(3));
+    let botOuter = -1;
+    for (const p of pts) {
+      if (Math.abs(p.z - botCap.H) > 0.05 || p.r < 6) continue;
+      if (p.z > botCap.H + 0.05) continue;
+      botOuter = Math.max(botOuter, p.r + p.w / 2);
+    }
+    ok(Math.abs(botOuter - botCap.R) < 0.05,
+      "v115: handle bottom cap stays flush (mesh " + botOuter.toFixed(3) + " vs cap " + botCap.R.toFixed(3) + ")");
+    const sm = L.surfaceMesh(ex.block, { tol: 0.05 });
+    const surfMesh = surfOuter(sm, zc, 0.02, 4.5, 8);
+    ok(Math.abs(surfMesh - topCollar.R) < 0.05,
+      "v115: handle Surface-view outer radius at zCollar " + surfMesh.toFixed(3) + " matches collar R " + topCollar.R.toFixed(3));
+    const surfBot = surfOuter(sm, botCap.H, 0.02, 6, 12);
+    ok(Math.abs(surfBot - botCap.R) < 0.05,
+      "v115: handle Surface-view bottom stays flush (" + surfBot.toFixed(3) + " vs " + botCap.R.toFixed(3) + ")");
+    const snip = ex.snippet();
+    ok(snip.includes("R: " + String(Number(topCollar.R.toPrecision(6)))),
+      "v115: handle snippet collar R uses effective outer radius");
+  }
+
+  // (b, c) bulged scriberCap + plain blade
+  {
+    const repl = new DrawingRepl();
+    repl.consumeResult = false;
+    await repl.run(EXAMPLES["Examples/Mechanical/scriberCap"], { scriptName: "Examples/Mechanical/scriberCap" });
+    const ex = repl.result;
+    const [base, body, trans, placed] = ex.cap.parts;
+    const blade = placed.of;
+    ok(placed.type === "placeat" && blade.type === "helix", "v115: scriberCap sleeve is a centered plain helix blade");
+    near(blade.ew_bottom, 1.0, "v115: blade ew_bottom = 1.0", 1e-9);
+    near(blade.ew_top, 0.5, "v115: blade ew_top = 0.5", 1e-9);
+
+    const zMid = body.z0 + body.H / 2;
+    const woMid = body.layerWidths(zMid).wo;
+    let midMax = 0;
+    for (let i = 0; i < 72; i++) midMax = Math.max(midMax, body.rOuter((2 * Math.PI * i) / 72, zMid) + woMid * 0.5);
+    ok(midMax > 12.5, "v115: hex bulge vertex radius stays at the previous middle (" + midMax.toFixed(3) + ")");
+    const endPlastic = (z) => {
+      const wo = body.layerWidths(z).wo;
+      let mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < 72; i++) {
+        const rr = body.rOuter((2 * Math.PI * i) / 72, z) + wo * 0.5;
+        mn = Math.min(mn, rr); mx = Math.max(mx, rr);
+      }
+      return { mn, mx };
+    };
+    const e0 = endPlastic(body.z0), e1 = endPlastic(body.z0 + body.H);
+    ok(Math.abs(e0.mx - 10) < 0.05 && Math.abs(e0.mx - e0.mn) < 0.02,
+      "v115: cap body bottom is circular OD ~20 (r=" + e0.mx.toFixed(3) + ")");
+    ok(Math.abs(e1.mx - 10) < 0.05 && Math.abs(e1.mx - e1.mn) < 0.02,
+      "v115: cap body top is circular OD ~20 (r=" + e1.mx.toFixed(3) + ")");
+    near(base.R, e0.mx, "v115: bottom spiralDisk flush with body end", 0.05);
+    ok(base.chamferBottom >= base.H - 1e-9, "v115: bottom disk chamfers toward z=0");
+    near(trans.R, e1.mx, "v115: top spiralAnnulus flush with body end", 0.05);
+    ok(trans.rTop != null && trans.rTop < trans.R - 0.3, "v115: top annulus tapers inward toward the blade (rTop=" + trans.rTop.toFixed(2) + ")");
+
+    const sm = L.surfaceMesh(ex.block, { tol: 0.05 });
+    ok(sm.counts.fallback === 0 && sm.counts.helix === 1, "v115: scriberCap surface includes helix blade, fallback=0");
+    const surfBaseBot = surfOuter(sm, 0, 0.02, 0, 20);
+    const surfBaseTop = surfOuter(sm, base.H, 0.02, 0, 20);
+    ok(surfBaseBot < surfBaseTop - 0.4, "v115: surface bottom disk tapers down toward z=0 (" + surfBaseBot.toFixed(2) + " < " + surfBaseTop.toFixed(2) + ")");
+    const zSleeve = trans.z0 + trans.H;
+    const surfTransBot = surfOuter(sm, trans.z0, 0.02, 6, 20);
+    const surfTransTop = surfOuter(sm, zSleeve, 0.02, 6, 20);
+    ok(surfTransTop < surfTransBot - 0.3, "v115: surface top annulus tapers toward zSleeve (" + surfTransTop.toFixed(2) + " < " + surfTransBot.toFixed(2) + ")");
+
+    const pts = sampleWalk(ex.block);
+    const bladePts = pts.filter((p) => p.full && p.z >= zSleeve - 1e-4 && p.r > 3.0 && p.r < 4.6);
+    ok(bladePts.length > 20, "v115: blade arcs present (" + bladePts.length + ")");
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of bladePts) {
+      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+    }
+    ok(Math.abs(0.5 * (minX + maxX) - 100) < 0.05 && Math.abs(0.5 * (minY + maxY) - 100) < 0.05,
+      "v115: blade centered at (100,100) in Full view");
+    const botBlade = bladePts.filter((p) => p.z < zSleeve + 0.02);
+    const topBlade = bladePts.filter((p) => p.z > zSleeve + blade.H - 0.02);
+    const botOut = Math.max(...botBlade.map((p) => p.r + p.w / 2));
+    const topOut = Math.max(...topBlade.map((p) => p.r + p.w / 2));
+
+    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "Examples/Mechanical/scriberHandle" });
+    const handle = repl.result;
+    const hpts = sampleWalk(handle.block);
+    let bore = Infinity;
+    for (const p of hpts) {
+      if (p.z < 14 || p.z > 40 || p.r > 6) continue;
+      bore = Math.min(bore, p.r - p.w / 2);
+    }
+    near(bore, 4.225, "v115: handle straight inside plastic radius", 0.01);
+    ok(Math.abs(botOut - bore) < 0.02, "v115: blade bottom outer radius " + botOut.toFixed(3) + " equals handle straight ID " + bore.toFixed(3));
+    ok(Math.abs((botOut - topOut) - 0.25) < 0.02, "v115: blade top outer radius is 0.25 mm smaller (" + topOut.toFixed(3) + ")");
+
+    const sb = surfBand(sm, zSleeve, zSleeve + 0.02, 2.5, 5.2);
+    ok(sb.n > 10 && Math.abs(sb.cx - 100) < 0.05 && Math.abs(sb.cy - 100) < 0.05,
+      "v115: blade centered at (100,100) in Surface view (" + sb.cx.toFixed(3) + "," + sb.cy.toFixed(3) + ")");
+    near(sb.maxR, bore, "v115: Surface-view blade bottom outer radius matches handle bore", 0.03);
+    const st = surfBand(sm, zSleeve + blade.H - 0.02, zSleeve + blade.H + 0.05, 2.5, 5.2);
+    near(st.maxR, topOut, "v115: Surface-view blade top outer radius", 0.03);
+
+    const rBladeIn = Math.abs(placed.at[1]) - blade.ew_bottom * 0.5;
+    ok(trans.rIn <= rBladeIn - 0.25, "v115: transition ID " + trans.rIn.toFixed(2) + " supports blade base ID " + rBladeIn.toFixed(2));
+
+    const snip = ex.snippet();
+    ok(snip.includes("helix(") && snip.includes("seg(") && !snip.includes("profiledHelix"), "v115: scriberCap snippet uses plain helix");
+    ok(!snip.includes("bumpHeight") && !EXAMPLES["Examples/Mechanical/scriberCap"].includes("bumpHeight"), "v115: detent bump params removed");
+    const plateSrc = P.buildNewPlateScript(snip, { name: "scriberCapPlateV115", x: 100, y: 100 });
+    ok(/\bhelix\b/.test(plateSrc) && /\bseg\b/.test(plateSrc), "v115: plate-snippet auto-imports helix and seg");
+    await repl.run(plateSrc, { scriptName: "scriberCapPlateV115" });
+    ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v115: generated scriberCap plate script runs cleanly");
+    const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
+    ok(sw.includes("cutter-offline-v115-20261226"), "v115: SW cache bumped to cutter-offline-v115-20261226");
+    ok(typeof S.profiledHelix === "function", "v115: ProfiledHelix remains exported");
+  }
+}
+
+console.log(ONLY.length ? "v108 --only " + ONLY.join(",") + ": " + n + " checks passed" : "v108: all " + n + " checks passed");
 process.exit(0);
 

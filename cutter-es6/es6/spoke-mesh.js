@@ -700,6 +700,12 @@ export class ProfiledSpokeMesh extends Block {
     return { dx: 0, dy: 0, dtheta: 0, dz: this.H };
   }
 
+  /** v115: effective extrusion widths at height z (autoWidth may scale wo/wi down). */
+  layerWidths(z, out = { wo: this.wo, wi: this.wi, speed: this.speed }) {
+    this._layerParams(z, out);
+    return out;
+  }
+
   /**
    * v112: evaluate local layer cross-section area, perimeter, spoke lengths,
    * auto-capped extrusion widths (woEff, wiEff), and cooling-throttled feed rate.

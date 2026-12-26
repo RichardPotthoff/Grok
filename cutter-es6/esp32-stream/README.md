@@ -1685,3 +1685,9 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 - Added single-wall `ProfiledHelix` / `profiledHelix(opts)` (`es6/spoke-mesh.js`, `load("spoke")`, `printInfo`, `plate-snippet.js`).
 - Updated `Examples/Mechanical/scriberHandle` (flush disk/mesh OD + full-height conical top collar) and rebuilt `Examples/Mechanical/scriberCap` as a 4-part ~25 mm OD cap (5L `spiralDisk` + hex `ProfiledSpokeMesh` + 3L `spiralAnnulus` + single-wall `profiledHelix` with 180° snap bumps).
 - Host `xst_instr` benchmarks (arcs + G-code; delta live RAM above baseline): `scriberHandle` (140,522 lines) 7,514 ms, **+33.5 KB** delta peak (+1.8 KB after GC, 20.1 KB stack); `scriberCap` (33,463 lines) 1,455 ms, **+35.1 KB** delta peak (+1.8 KB after GC, 19.5 KB stack); `spiralDisk` 17 ms (+11.7 KB); `spiralAnnulus` 13 ms (+11.8 KB); `profiledHelix` 458 ms (+16.6 KB). All 1,308 `test-v108.js` checks pass.
+
+### v115 (2026-12-26)
+- Fixed the `scriberHandle` top step: the conical collar now matches the `autoWidth`-effective outer plastic edge of `ProfiledSpokeMesh` at `zCollar` (about 6.296 mm, previously 6.425 mm) in Full and Surface views, via `layerWidths(z)`.
+- Reshaped `scriberCap` with a hex bulge in the middle and circular ends of OD 20 mm (`rCapEnd = 10`), with the bottom disk and top annulus matching those ends and tapering further toward the outside.
+- Replaced the detent sleeve with a plain cookie-cutter `helix` blade (`ew_bottom = 1.0`, `ew_top = 0.5`) whose bottom outside radius equals the handle straight-section inside plastic radius (4.225 mm).
+- `test-v108.js`: 1,340 checks pass. SW `cutter-offline-v115-20261226`.
