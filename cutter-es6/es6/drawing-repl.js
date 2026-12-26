@@ -1070,6 +1070,7 @@ function build(values = {}) {
     snippet,
     handle,
     block: part,
+    print3D: () => part, // v116: job-runner print contract
     printer: PRINTER,
     render3D: (ui, p) => ui.show3D(part, p),
     render2D: (ui) => {
@@ -1268,6 +1269,7 @@ function build(values = {}) {
     snippet,
     cap,
     block: part,
+    print3D: () => part, // v116: job-runner print contract
     printer: PRINTER,
     render3D: (ui, p) => ui.show3D(part, p),
     render2D: (ui) => {

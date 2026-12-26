@@ -3,6 +3,8 @@
 # the /scripts store and POST /job, with the memory numbers the ESP32 reports for each compile.
 #   sh pi/job-smoke.sh 10.0.0.39            store + compile only (start:false; nothing goes to the printer)
 #   sh pi/job-smoke.sh 10.0.0.39 --print    also streams the duck job (paced):
+#   sh pi/job-smoke.sh 10.0.0.39 --print duck   same as --print
+#   sh pi/job-smoke.sh 10.0.0.39 --print cap    streams the compact 4-part scriberCap job (paced) instead of the duck
 #        start printer_sim.py first, e.g.   python3 pi/printer_sim.py --port /dev/gcode-uart --buffer 4 --speed 20000 --idle 30
 # v94: a job that does not fit the free heap is answered 503 (phase "memory", with the numbers) or, when a restart
 # would give it enough, 202 + a restart: this script then waits for the new boot and shows job.last.
@@ -10,6 +12,7 @@
 # v95: after a job's stream ends the board restarts (fresh heap); the last job / stream result is kept in /status.
 # v96: the error jobs go through job() too (a 202 waits for the new boot); GET /run?name=jobscript&start=0 runs a saved job script.
 # Leaves jobscript.js on the board too.
+# v116: compile-only spiralDisk + conical spiralAnnulus, 4-part scriberCap and scriberHandle jobs; --print cap streams the cap.
 set -u
 cd "$(dirname "$0")/.."
 B=${1:?board address, e.g. 10.0.0.39}; U=http://$B; PRINT=${2:-}
@@ -46,8 +49,21 @@ echo "duck via device library (compile only):"; job duck $T/job-lib-nostart.json
 python3 -c "import json,sys; open(sys.argv[2],'w').write(json.load(open(sys.argv[1]))['script'])" $T/job-lib-nostart.json $T/jobscript.js
 echo "PUT jobscript.js:"; curl -s -o $T/r -X PUT --data-binary @$T/jobscript.js $U/scripts/jobscript.js; show put ok,name,size,error
 echo "GET /run jobscript.js (compile only):"; job run "/run?name=jobscript&start=0" run ok,ms,cursor,error
+# v116: compact spiral / scriber jobs, compile only (job-cap-nostart.json is job-cap.json with start:false)
+python3 - "$T/job-cap.json" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p)); d["start"] = False; json.dump(d, open(p.replace(".json", "-nostart.json"), "w"))
+PY
+echo "spiralDisk + conical spiralAnnulus (compile only):"; job spiral $T/job-spiral.json job
+echo "scriberCap 4-part (compile only):"; job cap $T/job-cap-nostart.json job
+echo "scriberHandle (compile only):"; job handle $T/job-handle.json job
+WHAT=${3:-duck}
 if [ "$PRINT" = --print ]; then
-  echo "duck via device library (paced stream):"; job duck $T/job-lib.json job ok,started,error
+  case "$WHAT" in
+    duck) echo "duck via device library (paced stream):"; job duck $T/job-lib.json job ok,started,error ;;
+    cap)  echo "scriberCap 4-part (paced stream):"; job cap $T/job-cap.json job ok,started,error ;;
+    *) echo "unknown --print target '$WHAT' (duck or cap)"; rm -rf $T; exit 1 ;;
+  esac
   for i in $(seq 1 3600); do curl -s -o $T/r $U/status; [ "$(python3 -c "import json; print(json.load(open('$T/r'))['state'])")" != running ] && break; sleep 2; done
   show final state,lines,bytes,fnv,memdiag,heap,peak
 fi

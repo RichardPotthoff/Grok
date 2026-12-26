@@ -776,3 +776,13 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Plate snippets:** `plate-snippet.js` auto-imports `helix` and `seg` from `blocks` when a snippet calls them.
 - **Tests, SW & Bundler:** `test-v108.js` all 1,340 checks pass (34 new `--only v115` checks); `sw.js` bumped to `cutter-offline-v115-20261226`; `es6_iife_drawing_anyui.py` builds cleanly.
 - **Benchmarks (arcs + G-code; XS delta live RAM above the loaded-module baseline, sampled with GC):** `scriberHandle` (71,309 arcs / 140,337 lines): Node 366 ms; XS 7,432 ms, peak live +67.1 KB (+37.7 KB after GC, stack peak 20.7 KB). `scriberCap` (11,294 arcs / 29,265 lines): Node 70 ms; XS 1,062 ms, peak live +72.5 KB (+42.6 KB after GC, stack peak 20.9 KB).
+
+### v116 (2026-12-26) — `print3D` on the scriber examples, ESP32 smoke fixtures for the spiral / scriber jobs
+- **Print contract (`es6/drawing-repl.js`):** `scriberHandle` and `scriberCap` now return `print3D: () => part` next to `block: part`, so `job-runner.js` can print them (it only calls `print3D`).
+- **Fixtures (`esp32-stream/host/job-fixtures.py`):** added compact jobs, each returning `{ print3D, printer: { tol: 0.05, nominalWidth: 0.7, nominalSpeed: 20, maxSpeed: 30 } }`:
+  - `job-spiral.json` (`start: false`): 3-layer `spiralDisk` + 3-layer conical `spiralAnnulus` (`rTop`).
+  - `job-cap.json` (`mode: "paced"`, streams with `--print cap`): snippet-style v115 4-part `scriberCap`.
+  - `job-handle.json` (`start: false`, compile only): snippet-style v115 `scriberHandle`.
+  - Also fixed the generator: `SPINE_PRINT_SCRIPT` left `es6/drawing-repl.js` in the v108i Examples reorg, so `job-fixtures.py` failed with `ValueError`. The same spine text is now kept in `job-fixtures.py`; `duck.js`, `job-lib.json`, `job-full.json`, `job-syntax.json`, `job-runtime.json`, `job-nothing.json` and `big.js` are byte-identical to the pre-v108i output.
+- **Smoke test (`esp32-stream/pi/job-smoke.sh`):** after `GET /run jobscript.js`, compile-only checks for spiral, scriberCap (a `start: false` copy) and scriberHandle. `--print` / `--print duck` still streams the duck; `--print cap` streams the cap and prints `final`.
+- **Tests:** `test-v108.js --only v116`; `sw.js` bumped to `cutter-offline-v116-20261226`.

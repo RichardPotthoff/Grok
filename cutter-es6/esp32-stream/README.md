@@ -1691,3 +1691,9 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 - Reshaped `scriberCap` with a hex bulge in the middle and circular ends of OD 20 mm (`rCapEnd = 10`), with the bottom disk and top annulus matching those ends and tapering further toward the outside.
 - Replaced the detent sleeve with a plain cookie-cutter `helix` blade (`ew_bottom = 1.0`, `ew_top = 0.5`) whose bottom outside radius equals the handle straight-section inside plastic radius (4.225 mm).
 - `test-v108.js`: 1,340 checks pass. SW `cutter-offline-v115-20261226`.
+
+### v116 (2026-12-26)
+- `scriberHandle` and `scriberCap` return `print3D: () => part` (job-runner print contract).
+- `host/job-fixtures.py` also writes `job-spiral.json`, `job-cap.json` and `job-handle.json` (compact, < 2.5 KB scripts). It works again: the duck spine text, which left `es6/drawing-repl.js` in v108i, is kept in the generator, and the old fixtures are byte-identical.
+- `pi/job-smoke.sh 10.0.0.39` also compiles the spiral, cap and handle jobs (nothing to the UART). `--print` or `--print duck` streams the duck; `--print cap` streams the 4-part scriberCap.
+- Reflash (`~/bin/flash-cutter.sh`) so the board has v116 (`es6/spiral-disk`, updated `es6/spoke-mesh`).

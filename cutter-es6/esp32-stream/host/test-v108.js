@@ -1011,7 +1011,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v115-20261226") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v116-20261226") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1100,7 +1100,7 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v115-20261226"), "v108p: SW cache name (v109c)");
+  ok(sw.includes("cutter-offline-v116-20261226"), "v108p: SW cache name (v109c)");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
@@ -1143,7 +1143,7 @@ if (section("v109")) {
   }
   ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v115-20261226"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v116-20261226"), "v109: SW cache name");
 }
 
 
@@ -1185,7 +1185,7 @@ if (section("v109a")) {
   ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
   ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
   const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(swa.includes("cutter-offline-v115-20261226"), "v109a: SW cache name (v109b)");
+  ok(swa.includes("cutter-offline-v116-20261226"), "v109a: SW cache name (v109b)");
 }
 
 
@@ -2240,7 +2240,7 @@ if (section("v113")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlate" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v113: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v115-20261226"), "v113: SW cache bumped to v114");
+    ok(sw.includes("cutter-offline-v116-20261226"), "v113: SW cache bumped to v114");
   }
 }
 
@@ -2483,7 +2483,7 @@ if (section("v114")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlateV114" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 1500, "v114: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v115-20261226"), "v114: SW cache bumped to cutter-offline-v115-20261226");
+    ok(sw.includes("cutter-offline-v116-20261226"), "v114: SW cache bumped to cutter-offline-v115-20261226");
   }
 }
 
@@ -2673,9 +2673,67 @@ if (section("v115")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlateV115" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v115: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v115-20261226"), "v115: SW cache bumped to cutter-offline-v115-20261226");
+    ok(sw.includes("cutter-offline-v116-20261226"), "v115: SW cache bumped to cutter-offline-v115-20261226");
     ok(typeof S.profiledHelix === "function", "v115: ProfiledHelix remains exported");
   }
+}
+
+// ---- v116: print3D on scriberHandle / scriberCap, compact ESP32 smoke fixtures ----
+if (section("v116")) {
+  const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join, dirname } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const { spawnSync } = await import("node:child_process");
+  const { makeJobRunner, compileNeed } = await import("../job-runner.js");
+  const here = dirname(fileURLToPath(import.meta.url));
+
+  const repl = new DrawingRepl({});
+  for (const name of ["scriberHandle", "scriberCap"]) {
+    await repl.run(EXAMPLES["Examples/Mechanical/" + name], { scriptName: name });
+    const r = repl.result;
+    ok(typeof r.print3D === "function", "v116: " + name + " returns print3D");
+    const b = typeof r.print3D === "function" ? r.print3D() : null;
+    ok(b && typeof b.arcs === "function" && b === r.block, "v116: " + name + " print3D() returns its block");
+  }
+
+  const T = mkdtempSync(join(tmpdir(), "v116fx-"));
+  try {
+    const gen = spawnSync("python3", [join(here, "job-fixtures.py"), T], { encoding: "utf8" });
+    ok(gen.status === 0, "v116: job-fixtures.py runs (" + (gen.stderr || "").trim().slice(0, 120) + ")");
+    const runner = makeJobRunner({ DrawingRepl, printerDefaults, store: null, log: () => {} });
+    for (const [file, startFalse] of [["job-spiral.json", true], ["job-cap.json", false], ["job-handle.json", true]]) {
+      let job = null;
+      try { job = JSON.parse(readFileSync(join(T, file), "utf8")); } catch (e) { job = null; }
+      ok(job && typeof job.script === "string", "v116: job-fixtures.py writes " + file);
+      if (!job) continue;
+      ok(job.script.length < 2500, "v116: " + file + " script is compact (" + job.script.length + " chars)");
+      ok(compileNeed(job.script.length) < 60000, "v116: " + file + " compileNeed " + compileNeed(job.script.length) + " < 60000");
+      if (startFalse) ok(job.start === false, "v116: " + file + " is compile-only (start: false)");
+      else ok(job.start !== false && job.mode === "paced", "v116: job-cap.json streams paced (no start: false)");
+      const res = await runner.run(job);
+      ok(res.ok && res.via === "print3D" && typeof res.block.arcs === "function", "v116: " + file + " runs through makeJobRunner" + (res.ok ? "" : ": " + JSON.stringify(res.error)));
+      if (res.ok) {
+        let lines = 0;
+        for (const _ of gcodeLines(res.block, res.printer)) lines++;
+        ok(lines > 100, "v116: " + file + " produces G-code (" + lines + " lines)");
+      }
+    }
+    for (const f of ["duck.js", "job-lib.json", "job-full.json"]) {
+      let good = false;
+      try { good = readFileSync(join(T, f), "utf8").length > 0; } catch (e) {}
+      ok(good, "v116: existing fixture " + f + " is still generated");
+    }
+  } finally {
+    rmSync(T, { recursive: true, force: true });
+  }
+  const sh = spawnSync("sh", ["-n", join(here, "../pi/job-smoke.sh")], { encoding: "utf8" });
+  ok(sh.status === 0, "v116: sh -n pi/job-smoke.sh");
+  const smoke = readFileSync(join(here, "../pi/job-smoke.sh"), "utf8");
+  ok(smoke.includes("job-spiral.json") && smoke.includes("job-cap-nostart.json") && smoke.includes("job-handle.json"), "v116: job-smoke.sh compiles spiral, cap and handle");
+  ok(smoke.includes("--print cap") && smoke.includes("$T/job-cap.json"), "v116: job-smoke.sh --print cap streams the cap");
+  const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
+  ok(sw.includes("cutter-offline-v116-20261226"), "v116: SW cache bumped to cutter-offline-v116-20261226");
 }
 
 console.log(ONLY.length ? "v108 --only " + ONLY.join(",") + ": " + n + " checks passed" : "v108: all " + n + " checks passed");
