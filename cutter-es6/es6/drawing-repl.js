@@ -851,117 +851,170 @@ function build(vals = {}) {
 return build(DEFAULTS);
 `;
 
-export const SCRIBER_HANDLE_SCRIPT = `// v111: parametric scriber tool handle using profiledSpokeMesh.
-// Morphs from a conical cylindrical neck into a swelled rounded-polygon grip and back to a smooth
-// top rim with a snap-cap groove, over a stepped inner bore (tight metal insert -> wider tip storage).
-// Open the Params pane on either side rail to adjust dimensions, Copy snippet, or Add to Plate.
-const { placeat } = await load("blocks");
+export const SCRIBER_HANDLE_SCRIPT = `// Examples/Mechanical/scriberHandle — parametric scriber handle (v112)
+// Flipped wide-side down on the build plate with a 45° bottom chamfer (anti-Elephant's-Foot),
+// spiralAnnulus end caps, Fourier-harmonic faceted grip, inside snap-cap detent groove,
+// coprime spoke count, auto extrusion width cap, and surface-area cooling throttle.
+
+const {
+  profiledSpokeMesh, spiralAnnulus, fourierProfile,
+  spokeCountForSides, smoothstep, lerp,
+} = await load("spoke");
+const { placeat, stack } = await load("blocks");
 const { printInfo } = await load("brickwork");
-const { profiledSpokeMesh, rPoly, smoothstep, lerp } = await load("spoke");
 
 const DEFAULTS = {
-  height: 85,
-  rNeck: 6.0,
-  rGrip: 10.0,
-  sides: 8,
-  octRound: 0.25,
-  rInsert: 3.2,
-  insertDepth: 20,
-  rStorage: 5.5,
-  n: 17,
-  m: 5,
-  hl: 0.2,
-  wo: 0.65,
-  wi: 0.6,
+  height:      85,
+  rGrip:       10.0,
+  rNeck:       5.2,
+  sides:       8,
+  facetAmp:    0.55,
+  rStorage:    6.0,
+  rInsert:     2.8,
+  insertDepth: 22,
+  detentDepth: 0.6,
+  capLayers:   3,
+  targetN:     17,
+  m:           5,
+  hl:          0.2,
+  wo:          0.65,
+  wi:          0.60,
 };
 
 const params = {
-  height:      { label: "Height",         value: DEFAULTS.height,      min: 25,  max: 140,  step: 1,    unit: "mm" },
-  rNeck:       { label: "Neck radius",    value: DEFAULTS.rNeck,       min: 3.5, max: 12,   step: 0.2,  unit: "mm" },
-  rGrip:       { label: "Grip radius",    value: DEFAULTS.rGrip,       min: 6,   max: 18,   step: 0.2,  unit: "mm" },
-  sides:       { label: "Grip sides",     value: DEFAULTS.sides,       min: 3,   max: 12,   step: 1 },
-  octRound:    { label: "Corner round",   value: DEFAULTS.octRound,    min: 0,   max: 1,    step: 0.05 },
-  rInsert:     { label: "Insert bore R",  value: DEFAULTS.rInsert,     min: 1.5, max: 8,    step: 0.1,  unit: "mm" },
-  insertDepth: { label: "Insert depth",   value: DEFAULTS.insertDepth, min: 5,   max: 50,   step: 1,    unit: "mm" },
-  rStorage:    { label: "Storage bore R", value: DEFAULTS.rStorage,    min: 2,   max: 12,   step: 0.1,  unit: "mm" },
-  n:           { label: "Spokes (n)",     value: DEFAULTS.n,           min: 7,   max: 29,   step: 1 },
-  m:           { label: "Turns/pat (m)",  value: DEFAULTS.m,           min: 3,   max: 9,    step: 1 },
-  hl:          { label: "Layer height",   value: DEFAULTS.hl,          min: 0.1, max: 0.35, step: 0.02, unit: "mm" },
-  wo:          { label: "Outer width",    value: DEFAULTS.wo,          min: 0.35,max: 1.0,  step: 0.05, unit: "mm" },
-  wi:          { label: "Inner width",    value: DEFAULTS.wi,          min: 0.35,max: 1.0,  step: 0.05, unit: "mm" },
+  height:      { label: "Total height",   value: DEFAULTS.height,      min: 40,   max: 140,  step: 1,    unit: "mm" },
+  rGrip:       { label: "Grip radius",    value: DEFAULTS.rGrip,       min: 6,    max: 18,   step: 0.2,  unit: "mm" },
+  rNeck:       { label: "Tip radius",     value: DEFAULTS.rNeck,       min: 3.5,  max: 12,   step: 0.2,  unit: "mm" },
+  sides:       { label: "Grip sides",     value: DEFAULTS.sides,       min: 3,    max: 12,   step: 1 },
+  facetAmp:    { label: "Facet depth",    value: DEFAULTS.facetAmp,    min: 0,    max: 1.4,  step: 0.05, unit: "mm" },
+  rStorage:    { label: "Storage bore R", value: DEFAULTS.rStorage,    min: 2,    max: 12,   step: 0.1,  unit: "mm" },
+  rInsert:     { label: "Insert bore R",  value: DEFAULTS.rInsert,     min: 1.5,  max: 8,    step: 0.1,  unit: "mm" },
+  insertDepth: { label: "Insert depth",   value: DEFAULTS.insertDepth, min: 5,    max: 50,   step: 1,    unit: "mm" },
+  detentDepth: { label: "Detent depth",   value: DEFAULTS.detentDepth, min: 0,    max: 1.2,  step: 0.05, unit: "mm" },
+  capLayers:   { label: "Cap layers",     value: DEFAULTS.capLayers,   min: 0,    max: 5,    step: 1 },
+  targetN:     { label: "Target spokes",  value: DEFAULTS.targetN,     min: 7,    max: 29,   step: 1 },
+  m:           { label: "Target turns m", value: DEFAULTS.m,           min: 3,    max: 9,    step: 1 },
+  hl:          { label: "Layer height",   value: DEFAULTS.hl,          min: 0.1,  max: 0.35, step: 0.02, unit: "mm" },
+  wo:          { label: "Outer width",    value: DEFAULTS.wo,          min: 0.35, max: 1.0,  step: 0.05, unit: "mm" },
+  wi:          { label: "Inner width",    value: DEFAULTS.wi,          min: 0.35, max: 1.0,  step: 0.05, unit: "mm" },
 };
 
 const PRINTER = { tol: 0.05, nominalWidth: 0.65, nominalSpeed: 20, maxSpeed: 30 };
 
-function makeOpts(v = {}) {
+function makeParts(v = {}) {
   const o = { ...DEFAULTS, ...v };
   const H = o.height;
+  const hl = o.hl;
+  const capLayers = Math.max(0, Math.round(o.capLayers));
+  const capH = capLayers * hl;
+  const chamferZ = 2 * hl; // 45° bottom chamfer (~2 layer heights) against Elephant's Foot
   const neckH = Math.min(H * 0.28, Math.max(8, H * 0.22));
-  const topRim = Math.min(8, H * 0.12);
+  const baseRim = Math.min(8, H * 0.12);
   const sides = Math.max(3, Math.round(o.sides));
-  const octRound = o.octRound;
   const rNeck = o.rNeck;
   const rGrip = Math.max(o.rGrip, rNeck + 0.5);
   const rIns = Math.min(o.rInsert, rNeck - 1.2);
-  const rSto = Math.min(o.rStorage, rGrip * Math.cos(Math.PI / sides) - 1.6);
-  const insD = Math.min(o.insertDepth, H - 6);
-  const chamfer = Math.max(1.5, Math.abs(rSto - rIns));
+  const rSto = Math.min(o.rStorage, rGrip - o.facetAmp - 1.6);
+  const insD = Math.min(o.insertDepth, H - 8);
+  const boreTrans = Math.max(1.5, Math.abs(rSto - rIns));
+  const { n, m } = spokeCountForSides(sides, o.targetN, o.m);
+  const cooling = { speed: 20, minSpeed: 6, kCool: 0.05 };
 
-  const rOuter = (phi, z) => {
-    const tNeck = smoothstep(0, neckH, z);
-    const swell = Math.sin(Math.PI * smoothstep(neckH * 0.6, H, z)) * (rGrip * 0.06);
-    const topTaper = 1 - 0.08 * smoothstep(H - topRim * 2.2, H, z);
-    const rEnv = lerp(rNeck, rGrip, tNeck) * topTaper + swell;
-    // Morph circle -> rounded polygon in grip zone -> smooth cylinder at top rim
-    const polyBlend = smoothstep(neckH * 0.7, neckH * 1.45, z) * (1 - smoothstep(H - topRim * 1.8, H - topRim * 0.6, z));
-    const rShape = lerp(rEnv, rPoly(phi, rEnv, sides, octRound), polyBlend);
-    // Subtle snap-cap groove near the top rim
-    const groove = 0.35 * Math.exp(-Math.pow((z - (H - 2.6)) / 0.9, 2));
-    return Math.max(rIns + 1.2, rShape - groove);
+  // Outer profile via Fourier harmonics + z-envelopes (wide grip at bottom z=0, narrow tip at top z=H)
+  const rBase = (z) => {
+    const tTip = smoothstep(H - neckH, H, z);
+    const swell = Math.sin(Math.PI * smoothstep(0, H - neckH * 0.6, z)) * (rGrip * 0.06);
+    const baseTaper = 1 - 0.04 * (1 - smoothstep(0, baseRim * 1.8, z));
+    const ch = Math.max(0, chamferZ - z);
+    return Math.max(rIns + 1.2, lerp(rGrip * baseTaper, rNeck, tTip) + swell - ch);
   };
+  const facetEnv = (z) => {
+    const on = smoothstep(baseRim * 0.7, baseRim * 1.6, z);
+    const off = 1 - smoothstep(H - neckH * 1.35, H - neckH * 0.6, z);
+    return o.facetAmp * on * off;
+  };
+  const rOuter = fourierProfile({
+    base: rBase,
+    harmonics: [
+      { k: sides, amp: (z) => -facetEnv(z) },
+      { k: 2 * sides, amp: (z) => 0.18 * facetEnv(z) },
+    ],
+  });
 
+  // Inner bore: wide storage bore at bottom (with inside snap-cap detent groove) -> narrow insert bore at top
+  const detentZ = capH + 3.2;
   const rInner = (_phi, z) => {
-    const t = smoothstep(insD, insD + chamfer, z);
-    return Math.max(1.0, lerp(rIns, rSto, t));
+    const tBore = smoothstep(H - insD - boreTrans, H - insD, z);
+    const bore = lerp(rSto, rIns, tBore);
+    const detent = o.detentDepth * Math.exp(-Math.pow((z - detentZ) / 0.9, 2));
+    return Math.max(1.0, Math.min(rBase(z) - 1.2, bore + detent));
   };
 
-  return {
+  const parts = [];
+  if (capLayers > 0) {
+    parts.push(spiralAnnulus({
+      R: rBase(capH), rIn: rSto, layers: capLayers, hl, z0: 0,
+      w: o.wo, chamferBottom: chamferZ, cooling,
+    }));
+  }
+  const meshH = Math.max(hl * 4, H - 2 * capH);
+  const mesh = profiledSpokeMesh({
     rOuter, rInner,
-    H, hl: o.hl, n: Math.round(o.n), m: Math.round(o.m),
+    H: meshH, hl, z0: capH, n, m,
     rfo: 1.0, rfi: 0.5, gfo: 0.5, gfi: 0.5,
-    wo: o.wo, wi: o.wi,
-  };
+    wo: o.wo, wi: o.wi, autoWidth: true, cooling,
+  });
+  parts.push(mesh);
+  if (capLayers > 0) {
+    parts.push(spiralAnnulus({
+      R: rNeck, rIn: rIns, layers: capLayers, hl, z0: capH + meshH,
+      w: o.wo, cooling,
+    }));
+  }
+  return { handle: parts.length > 1 ? stack(...parts) : mesh, mesh, n, m, rSto, rIns, chamferZ, capLayers };
 }
 
 function snippet(values = {}) {
   const o = { ...DEFAULTS, ...values };
   const f = (x) => String(Number(Number(x).toPrecision(6)));
-  const H = o.height;
+  const H = o.height, hl = o.hl;
+  const capLayers = Math.max(0, Math.round(o.capLayers));
+  const capH = capLayers * hl;
+  const chamferZ = 2 * hl;
   const neckH = Math.min(H * 0.28, Math.max(8, H * 0.22));
-  const topRim = Math.min(8, H * 0.12);
+  const baseRim = Math.min(8, H * 0.12);
   const sides = Math.max(3, Math.round(o.sides));
   const rNeck = o.rNeck;
   const rGrip = Math.max(o.rGrip, rNeck + 0.5);
   const rIns = Math.min(o.rInsert, rNeck - 1.2);
-  const rSto = Math.min(o.rStorage, rGrip * Math.cos(Math.PI / sides) - 1.6);
-  const insD = Math.min(o.insertDepth, H - 6);
-  const chamfer = Math.max(1.5, Math.abs(rSto - rIns));
+  const rSto = Math.min(o.rStorage, rGrip - o.facetAmp - 1.6);
+  const insD = Math.min(o.insertDepth, H - 8);
+  const boreTrans = Math.max(1.5, Math.abs(rSto - rIns));
+  const { n, m } = spokeCountForSides(sides, o.targetN, o.m);
+  const meshH = Math.max(hl * 4, H - 2 * capH);
+  const rBot = rGrip * (1 - 0.04 * (1 - smoothstep(0, baseRim * 1.8, capH))) + Math.sin(Math.PI * smoothstep(0, H - neckH * 0.6, capH)) * (rGrip * 0.06);
   return [
-    "profiledSpokeMesh({",
-    "  H: " + f(H) + ", hl: " + f(o.hl) + ", n: " + Math.round(o.n) + ", m: " + Math.round(o.m) + ", wo: " + f(o.wo) + ", wi: " + f(o.wi) + ",",
-    "  rOuter: (phi, z) => {",
-    "    const rEnv = lerp(" + f(rNeck) + ", " + f(rGrip) + ", smoothstep(0, " + f(neckH) + ", z)) * (1 - 0.08 * smoothstep(" + f(H - topRim * 2.2) + ", " + f(H) + ", z)) + Math.sin(Math.PI * smoothstep(" + f(neckH * 0.6) + ", " + f(H) + ", z)) * " + f(rGrip * 0.06) + ";",
-    "    const pb = smoothstep(" + f(neckH * 0.7) + ", " + f(neckH * 1.45) + ", z) * (1 - smoothstep(" + f(H - topRim * 1.8) + ", " + f(H - topRim * 0.6) + ", z));",
-    "    return lerp(rEnv, rPoly(phi, rEnv, " + sides + ", " + f(o.octRound) + "), pb) - 0.35 * Math.exp(-Math.pow((z - " + f(H - 2.6) + ") / 0.9, 2));",
-    "  },",
-    "  rInner: (_phi, z) => lerp(" + f(rIns) + ", " + f(rSto) + ", smoothstep(" + f(insD) + ", " + f(insD + chamfer) + ", z)),",
-    "})",
+    "stack(",
+    ...(capLayers > 0 ? ["  spiralAnnulus({ R: " + f(rBot) + ", rIn: " + f(rSto) + ", layers: " + capLayers + ", hl: " + f(hl) + ", z0: 0, w: " + f(o.wo) + ", chamferBottom: " + f(chamferZ) + ", cooling: { speed: 20, minSpeed: 6, kCool: 0.05 } }),"] : []),
+    "  profiledSpokeMesh({",
+    "    H: " + f(meshH) + ", hl: " + f(hl) + ", z0: " + f(capH) + ", n: " + n + ", m: " + m + ", wo: " + f(o.wo) + ", wi: " + f(o.wi) + ", autoWidth: true, cooling: { speed: 20, minSpeed: 6, kCool: 0.05 },",
+    "    rOuter: fourierProfile({",
+    "      base: (z) => lerp(" + f(rGrip) + " * (1 - 0.04 * (1 - smoothstep(0, " + f(baseRim * 1.8) + ", z))), " + f(rNeck) + ", smoothstep(" + f(H - neckH) + ", " + f(H) + ", z)) + Math.sin(Math.PI * smoothstep(0, " + f(H - neckH * 0.6) + ", z)) * " + f(rGrip * 0.06) + " - Math.max(0, " + f(chamferZ) + " - z),",
+    "      harmonics: [",
+    "        { k: " + sides + ", amp: (z) => -" + f(o.facetAmp) + " * smoothstep(" + f(baseRim * 0.7) + ", " + f(baseRim * 1.6) + ", z) * (1 - smoothstep(" + f(H - neckH * 1.35) + ", " + f(H - neckH * 0.6) + ", z)) },",
+    "        { k: " + (2 * sides) + ", amp: (z) => " + f(0.18 * o.facetAmp) + " * smoothstep(" + f(baseRim * 0.7) + ", " + f(baseRim * 1.6) + ", z) * (1 - smoothstep(" + f(H - neckH * 1.35) + ", " + f(H - neckH * 0.6) + ", z)) },",
+    "      ],",
+    "    }),",
+    "    rInner: (_phi, z) => lerp(" + f(rSto) + ", " + f(rIns) + ", smoothstep(" + f(H - insD - boreTrans) + ", " + f(H - insD) + ", z)) + " + f(o.detentDepth) + " * Math.exp(-Math.pow((z - " + f(capH + 3.2) + ") / 0.9, 2)),",
+    "  }),",
+    ...(capLayers > 0 ? ["  spiralAnnulus({ R: " + f(rNeck) + ", rIn: " + f(rIns) + ", layers: " + capLayers + ", hl: " + f(hl) + ", z0: " + f(capH + meshH) + ", w: " + f(o.wo) + ", cooling: { speed: 20, minSpeed: 6, kCool: 0.05 } }),"] : []),
+    ")",
   ].join("\\n");
 }
 
 function build(values = {}) {
   const o = { ...DEFAULTS, ...values };
-  const handle = profiledSpokeMesh(makeOpts(o));
+  const { handle, n, m, rSto, rIns, capLayers } = makeParts(o);
   const part = placeat([100, 100, 0], handle);
   return {
     name: "scriberHandle",
@@ -979,7 +1032,7 @@ function build(values = {}) {
     renderGalleryPreview: (ui) => ui.show3D(handle, { lod: "surface" }),
     info: (p) => ({
       ...printInfo(part, p),
-      detail: "H " + o.height + " mm, grip Ø" + (2 * o.rGrip).toFixed(1) + " (" + Math.round(o.sides) + "-sided), bore Ø" + (2 * o.rInsert).toFixed(1) + "→Ø" + (2 * o.rStorage).toFixed(1) + " mm",
+      detail: "H " + o.height + " mm, grip Ø" + (2 * o.rGrip).toFixed(1) + "→Ø" + (2 * o.rNeck).toFixed(1) + " (" + Math.round(o.sides) + "-sided, n=" + n + "/m=" + m + "), bore Ø" + (2 * rSto).toFixed(1) + "→Ø" + (2 * rIns).toFixed(1) + " mm, " + capLayers + "-layer caps",
     }),
   };
 }

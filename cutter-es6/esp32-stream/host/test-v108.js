@@ -727,7 +727,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(/lod: "surface", \/\/ v108h/.test(cls), "v108k: Preview3dWidget default lod is surface");
   ok(replSrc.includes("lod: data.lod,") && replSrc.includes("lod: session.lod,"), "v108k: the chosen LOD is saved and restored with the session");
   ok(main.includes('options: LOD_LABELS') && main.includes('const LOD_LABELS = ["Full", "Lines", "Surface"];'), "v108k: Full / Lines / Surface stay selectable");
-  ok(/cutter-offline-v1(?:0(8[a-z]|9[a-z]?)|10[a-z]?)-2026122[0-9]/.test(sw), "v108k: SW cache name bumped (v108k or later)");
+  ok(/cutter-offline-v1(?:0(8[a-z]|9[a-z]?)|1[0-9][a-z]?)-2026122[0-9]/.test(sw), "v108k: SW cache name bumped (v108k or later)");
 
   // specular: evaluate the Phong fragment shader's light / reflection on vertical walls
   const m = p3.match(/vec3 L = normalize\(vec3\(([-\d.]+), ([-\d.]+), ([-\d.]+)\) \+ 0\.5 \* V\);/);
@@ -861,7 +861,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(!main.includes('toolbar-title">Arc') && !main.includes("const toolbar = new HBox"), "v108l: no Arc title / empty top toolbar");
   ok(main.includes("children: [stageRow],"), "v108l: root layout holds only the stage row");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(/cutter-offline-v1(?:0(8[l-z]|9[a-z]?)|10[a-z]?)-2026122[0-9]/.test(sw), "v108l: SW cache name (v108l or later)");
+  ok(/cutter-offline-v1(?:0(8[l-z]|9[a-z]?)|1[0-9][a-z]?)-2026122[0-9]/.test(sw), "v108l: SW cache name (v108l or later)");
 }
 
 
@@ -1010,7 +1010,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v110b-20261225") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v112-20261226") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1099,7 +1099,7 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v110b-20261225"), "v108p: SW cache name (v109c)");
+  ok(sw.includes("cutter-offline-v112-20261226"), "v108p: SW cache name (v109c)");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
@@ -1142,7 +1142,7 @@ if (section("v109")) {
   }
   ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v110b-20261225"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v112-20261226"), "v109: SW cache name");
 }
 
 
@@ -1184,7 +1184,7 @@ if (section("v109a")) {
   ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
   ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
   const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(swa.includes("cutter-offline-v110b-20261225"), "v109a: SW cache name (v109b)");
+  ok(swa.includes("cutter-offline-v112-20261226"), "v109a: SW cache name (v109b)");
 }
 
 
@@ -1854,11 +1854,225 @@ if (section("v111")) {
     ok(cInfo.volume > 3000 && typeof cInfo.detail === "string" && cInfo.detail.includes("6-sided"),
       "v111: scriberHandle live build() updates geometry & info (" + cInfo.detail + ")");
     const snip = ex.snippet({ height: 50, sides: 6 });
-    ok(snip.includes("profiledSpokeMesh(") && snip.includes("rPoly("), "v111: scriberHandle snippet() emits profiledSpokeMesh");
+    ok(snip.includes("profiledSpokeMesh(") && (snip.includes("rPoly(") || snip.includes("fourierProfile(")), "v111: scriberHandle snippet() emits profiledSpokeMesh");
     const plateSrc = P.buildNewPlateScript(snip, { name: "scriberPlate", x: 100, y: 100 });
     ok(plateSrc.includes('await load("spoke")'), "v111: buildNewPlateScript auto-imports load('spoke')");
     await repl.run(plateSrc, { scriptName: "scriberPlate" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 3000, "v111: generated scriberPlate script runs cleanly");
+  }
+}
+
+
+if (section("v112")) {
+  const S = await import("../../es6/spoke-mesh.js");
+  const D = await import("../../es6/spiral-disk.js");
+  const W = await import("../../es6/brickwork.js");
+  const L = await import("../../es6/lod-mesh.js");
+  const P = await import("../../es6/plate-snippet.js");
+  const B = await import("../../es6/blocks.js");
+
+  // (a) Exports from spoke-mesh.js, spiral-disk.js, and load("spoke")
+  const spSite = siteGet("spoke");
+  for (const k of ["spokeCountForSides", "envelopeFromPath", "splitClosedOutline", "fourierProfile", "SpiralDisk", "SpiralAnnulus", "spiralDisk", "spiralAnnulus", "computeCoolingSpeed"]) {
+    ok(typeof spSite[k] === "function", "v112: load('spoke') exports " + k);
+  }
+
+  // (b) SpiralDisk: outer circle, inward 2w spiral reaching (0,0) with r=w/2, outward mirrored fill, mirrored next layer, exact endPose
+  {
+    const w = 0.65, hl = 0.2, R = 10;
+    const disk = D.spiralDisk({ R, layers: 2, hl, z0: 0, w, overlap: 1.5, wipe: 1.5 });
+    let [x, y, th, z] = disk.startPose();
+    let hitCenter0 = false, hitCenter1 = false, rHalfArcs = 0, wipes = 0;
+    const zSet = new Set();
+    let l0InwardSign = 0, l1InwardSign = 0;
+    for (const [s, da, ex] of disk.arcs()) {
+      const h = 0.5 * da, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+      const nx = x + ch * Math.cos(th + h), ny = y + ch * Math.sin(th + h);
+      const nz = ex && ex.z != null ? ex.z : z + ((ex && ex.dz) || 0);
+      if (ex && ex.width > 0) {
+        zSet.add(nz.toFixed(3));
+        if (ex.hl === 0 && ex.dhl === 0 && s > 0.1) wipes++;
+        if (Math.abs(da) > 0.1) {
+          const rArc = Math.abs(s / da);
+          if (Math.abs(rArc - 0.5 * w) < 1e-6 && Math.abs(Math.abs(da) - Math.PI) < 1e-6) {
+            rHalfArcs++;
+            if (Math.hypot(nx, ny) < 1e-6) {
+              if (nz < 0.3) { hitCenter0 = true; l0InwardSign = Math.sign(da); }
+              else { hitCenter1 = true; l1InwardSign = Math.sign(da); }
+            }
+          }
+        }
+      }
+      x = nx; y = ny; th += da; z = nz;
+    }
+    ok(hitCenter0 && hitCenter1, "v112: SpiralDisk inward spiral reaches exact (0, 0) on both layers");
+    ok(rHalfArcs === 4, "v112: SpiralDisk has exact 4 innermost half-circles of radius w/2 (2 per layer, got " + rHalfArcs + ")");
+    ok(l0InwardSign !== 0 && l1InwardSign === -l0InwardSign, "v112: SpiralDisk mirrors next layer direction");
+    ok(wipes >= 2, "v112: SpiralDisk emits perimeter wipes (" + wipes + ")");
+    ok(zSet.has("0.200") && zSet.has("0.400") && zSet.size === 2, "v112: SpiralDisk layer Zs exact (" + [...zSet].join(",") + ")");
+    const ep = disk.endPose();
+    ok(Math.hypot(x - ep[0], y - ep[1]) < 1e-5 && Math.abs(z - ep[3]) < 1e-6, "v112: SpiralDisk endPose matches final turtle pose");
+    const pi = W.printInfo(disk);
+    const idealVol = Math.PI * R * R * 2 * hl;
+    ok(pi.volume > idealVol * 0.75 && pi.volume < idealVol * 1.15, "v112: printInfo(SpiralDisk) vol=" + pi.volume.toFixed(1) + " vs ideal=" + idealVol.toFixed(1));
+
+    const m = L.surfaceMesh(placeat([100, 100, 0], disk), { tol: 0.05 });
+    ok(m.kind === "surface" && m.counts.fallback === 0 && m.counts.spiralCap === 1 && m.indices.length > 100,
+      "v112: surfaceMesh(SpiralDisk) fallback=0, tris=" + (m.indices.length / 3));
+  }
+
+  // (c) SpiralAnnulus: 1w pitch, 180 deg rotated alternating out->in / in->out, exact endPose, chamferBottom, surfaceMesh
+  {
+    const w = 0.65, hl = 0.2, R = 12, rIn = 5;
+    const ann = D.spiralAnnulus({ R, rIn, layers: 2, hl, z0: 0, w, overlap: 1.5, wipe: 1.5, chamferBottom: 0.4 });
+    let [x, y, th, z] = ann.startPose();
+    let maxTravelBetweenLayers = 0;
+    let prevZ = z;
+    let l0SpiralFirstR = null, l0SpiralLastR = null;
+    let l1SpiralFirstR = null, l1SpiralLastR = null;
+    for (const [s, da, ex] of ann.arcs()) {
+      const h = 0.5 * da, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+      const nx = x + ch * Math.cos(th + h), ny = y + ch * Math.sin(th + h);
+      const nz = ex && ex.z != null ? ex.z : z + ((ex && ex.dz) || 0);
+      if (ex && ex.width === 0 && nz !== prevZ) {
+        maxTravelBetweenLayers = Math.max(maxTravelBetweenLayers, Math.hypot(nx - x, ny - y));
+      }
+      if (ex && ex.width > 0 && ex.hl > 0 && Math.abs(da) > 0.1) {
+        const rStart = Math.hypot(x, y), rEnd = Math.hypot(nx, ny);
+        if (Math.min(rStart, rEnd) > rIn + 0.9 * w && Math.max(rStart, rEnd) < R - 1.0 * w) {
+          if (nz < 0.3) {
+            if (l0SpiralFirstR === null) l0SpiralFirstR = Math.hypot(x, y);
+            l0SpiralLastR = Math.hypot(nx, ny);
+          } else {
+            if (l1SpiralFirstR === null) l1SpiralFirstR = Math.hypot(x, y);
+            l1SpiralLastR = Math.hypot(nx, ny);
+          }
+        }
+      }
+      prevZ = nz;
+      x = nx; y = ny; th += da; z = nz;
+    }
+    ok(l0SpiralFirstR > l0SpiralLastR + 2, "v112: SpiralAnnulus even layer spirals outside->inside (" + l0SpiralFirstR.toFixed(2) + "->" + l0SpiralLastR.toFixed(2) + ")");
+    ok(l1SpiralLastR > l1SpiralFirstR + 2, "v112: SpiralAnnulus odd layer spirals inside->outside (" + l1SpiralFirstR.toFixed(2) + "->" + l1SpiralLastR.toFixed(2) + ")");
+    const ep = ann.endPose();
+    ok(Math.hypot(x - ep[0], y - ep[1]) < 1e-5 && Math.abs(z - ep[3]) < 1e-6, "v112: SpiralAnnulus endPose matches final turtle pose");
+    const m = L.surfaceMesh(placeat([100, 100, 0], ann), { tol: 0.05 });
+    ok(m.kind === "surface" && m.counts.fallback === 0 && m.counts.spiralCap === 1 && m.indices.length > 200,
+      "v112: surfaceMesh(SpiralAnnulus + chamferBottom) fallback=0, tris=" + (m.indices.length / 3));
+  }
+
+  // (d) envelopeFromPath (turtle Seq + bulged polyline), splitClosedOutline, fourierProfile
+  {
+    // Turtle upright profile: start at (r=8, z=0), go up to (r=8, z=10), taper to (r=5, z=20)
+    const tPath = new B.Seq([new B.Arc(0, Math.PI / 2), new B.Arc(10, 0), new B.Arc(0, Math.atan2(3, 10)), new B.Arc(Math.hypot(3, 10), 0)]);
+    const envT = S.envelopeFromPath(tPath, { start: [8, 0, 0] });
+    near(envT.zMin, 0, "v112: envelopeFromPath(turtle) zMin", 1e-6);
+    near(envT.zMax, 20, "v112: envelopeFromPath(turtle) zMax", 1e-6);
+    near(envT(5), 8, "v112: envelopeFromPath(turtle) straight section r(5)=8", 1e-6);
+    near(envT(15), 6.5, "v112: envelopeFromPath(turtle) taper r(15)=6.5", 1e-5);
+    near(envT(1.23, 15), 6.5, "v112: envelopeFromPath callable as (phi, z)", 1e-5);
+
+    // Bulged polyline (semicircle outward bulge from (10, 0) to (10, 20), bulge = -1 bulges right to r=20 at z=10)
+    const envB = S.envelopeFromPath([{ x: 10, y: 0, bulge: 1 }, { x: 10, y: 20 }]);
+    near(envB(0), 10, "v112: envelopeFromPath(bulge) r(0)=10", 1e-4);
+    near(envB(10), 20, "v112: envelopeFromPath(bulge) semicircle peak r(10)=20", 0.03);
+    near(envB(20), 10, "v112: envelopeFromPath(bulge) r(20)=10", 1e-4);
+
+    // splitClosedOutline on an arbitrary closed trapezoid [r=4..12, z=2..22]
+    const split = S.splitClosedOutline([
+      { x: 4, y: 2 },
+      { x: 12, y: 2 },
+      { x: 9, y: 22 },
+      { x: 5, y: 22 },
+    ]);
+    near(split.zMin, 2, "v112: splitClosedOutline zMin", 1e-6);
+    near(split.zMax, 22, "v112: splitClosedOutline zMax", 1e-6);
+    near(split.H, 20, "v112: splitClosedOutline H", 1e-6);
+    near(split.rInner(12), 4.5, "v112: splitClosedOutline rInner(12)=4.5", 1e-5);
+    near(split.rOuter(12), 10.5, "v112: splitClosedOutline rOuter(12)=10.5", 1e-5);
+
+    // fourierProfile with z-envelopes
+    const fp = S.fourierProfile({
+      base: (z) => S.lerp(10, 6, z / 20),
+      harmonics: [
+        { k: 8, amp: (z) => -0.5 * (z / 20) },
+      ],
+    });
+    near(fp(0, 0), 10, "v112: fourierProfile at z=0 (amp=0)", 1e-9);
+    near(fp(0, 20), 5.5, "v112: fourierProfile at z=20, phi=0", 1e-9);
+    near(fp(Math.PI / 8, 20), 6.5, "v112: fourierProfile at z=20, phi=pi/8", 1e-9);
+  }
+
+  // (e) spokeCountForSides, autoWidth fill cap, and surface-area cooling throttle
+  {
+    const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+    for (const sides of [5, 6, 8, 10]) {
+      const { n, m } = S.spokeCountForSides(sides, 17, 5);
+      ok(n % sides === 0, "v112: spokeCountForSides(" + sides + ") n=" + n + " is multiple of sides");
+      ok(gcd(n, m) === 1, "v112: spokeCountForSides(" + sides + ") gcd(" + n + "," + m + ")=1");
+    }
+
+    // autoWidth: deliberately over-packed narrow ring (rO=5, rI=3, n=24, wo=wi=0.8) must reduce width
+    const overPacked = S.profiledSpokeMesh({
+      rOuter: 5, rInner: 3, H: 1.0, hl: 0.2, n: 24, m: 5, wo: 0.8, wi: 0.8, autoWidth: true,
+    });
+    const unCapped = S.profiledSpokeMesh({
+      rOuter: 5, rInner: 3, H: 1.0, hl: 0.2, n: 24, m: 5, wo: 0.8, wi: 0.8, autoWidth: false,
+    });
+    let maxWAuto = 0, maxWOff = 0;
+    for (const [, , ex] of overPacked.arcs()) if (ex && ex.width > maxWAuto) maxWAuto = ex.width;
+    for (const [, , ex] of unCapped.arcs()) if (ex && ex.width > maxWOff) maxWOff = ex.width;
+    ok(maxWAuto < maxWOff - 0.15, "v112: autoWidth caps over-packed narrow ring width (" + maxWAuto.toFixed(3) + " < " + maxWOff.toFixed(3) + ")");
+
+    // cooling: tapered handle (wide r=11 at z=0 -> narrow r=4.5 at z=10) slows feed rate at narrow tip
+    const cooled = S.profiledSpokeMesh({
+      rOuter: (_p, z) => S.lerp(11, 4.5, z / 10),
+      rInner: (_p, z) => S.lerp(6, 2.0, z / 10),
+      H: 10, hl: 0.2, n: 16, m: 5, wo: 0.65, wi: 0.6,
+      cooling: { speed: 20, minSpeed: 5, kCool: 0.05 },
+    });
+    let zCur = 0, wideSpd = 0, narrowSpd = Infinity;
+    for (const [, , ex] of cooled.arcs()) {
+      zCur += (ex && ex.dz) || 0;
+      if (ex && ex.speed != null) {
+        if (zCur < 1.5 && ex.speed > wideSpd) wideSpd = ex.speed;
+        if (zCur > 8.5 && ex.speed < narrowSpd) narrowSpd = ex.speed;
+      }
+    }
+    ok(wideSpd > narrowSpd + 100 && narrowSpd >= 300,
+      "v112: cooling throttles narrow tip (" + (narrowSpd / 60).toFixed(1) + " mm/s) below wide base (" + (wideSpd / 60).toFixed(1) + " mm/s)");
+  }
+
+  // (f) Upgraded Examples/Mechanical/scriberHandle: wide-down, bottom chamfer, inside detent, spiralAnnulus caps, surfaceMesh fallback=0
+  {
+    const repl = new DrawingRepl();
+    repl.consumeResult = false;
+    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "Examples/Mechanical/scriberHandle" });
+    const ex = repl.result;
+    ok(ex && ex.handle && ex.handle.type === "stack" && ex.handle.parts.length === 3,
+      "v112: scriberHandle stacks [bottomCap, profiledSpokeMesh, topCap]");
+    ok(ex.handle.parts[0].type === "spiralAnnulus" && ex.handle.parts[0].chamferBottom > 0,
+      "v112: scriberHandle bottom cap is chamfered spiralAnnulus");
+    ok(ex.handle.parts[2].type === "spiralAnnulus",
+      "v112: scriberHandle top cap is spiralAnnulus");
+
+    // Verify wide-side down + inside detent groove
+    const meshPart = ex.handle.parts[1];
+    ok(meshPart.rOuter(0, 2) > meshPart.rOuter(0, 83) + 3,
+      "v112: scriberHandle is flipped wide-side down (bottom r=" + meshPart.rOuter(0, 2).toFixed(2) + " > top r=" + meshPart.rOuter(0, 83).toFixed(2) + ")");
+    ok(meshPart.rInner(0, 3.8) > meshPart.rInner(0, 12) + 0.35,
+      "v112: scriberHandle has inside detent notch near bottom bore");
+
+    const sm = L.surfaceMesh(ex.block, { tol: 0.05 });
+    ok(sm.kind === "surface" && sm.counts.fallback === 0 && sm.counts.spiralCap === 2 && sm.counts.profiledSpoke === 1,
+      "v112: scriberHandle surfaceMesh fallback=0 (spiralCap=2, profiledSpoke=1, tris=" + (sm.indices.length / 3) + ")");
+
+    const snip = ex.snippet({ height: 60, sides: 5 });
+    ok(snip.includes("spiralAnnulus(") && snip.includes("fourierProfile("), "v112: scriberHandle snippet emits spiralAnnulus + fourierProfile");
+    const plateSrc = P.buildNewPlateScript(snip, { name: "scriberPlateV112", x: 100, y: 100 });
+    ok(plateSrc.includes("spiralAnnulus") && plateSrc.includes("fourierProfile"), "v112: plate-snippet auto-imports v112 helpers");
+    await repl.run(plateSrc, { scriptName: "scriberPlateV112" });
+    ok(repl.result && repl.result.info(repl.result.printer).volume > 3000, "v112: generated v112 scriberPlate script runs cleanly");
   }
 }
 

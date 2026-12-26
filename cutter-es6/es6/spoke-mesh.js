@@ -12,7 +12,8 @@
 
 import { computeBiarc } from "./biarc.js";
 import { line } from "./connector.js";
-import { Ata, Block, Pose, Slice, asBlock, composeInto, pose3 } from "./blocks.js";
+import { Ata, Block, Pose, Slice, asBlock, composeInto, pose3, startPoseOf } from "./blocks.js";
+import { computeCoolingSpeed } from "./spiral-disk.js";
 
 /**
  * v107m: per-outline walker for one SpokeMesh.arcs() run (created there, nothing at module level).
@@ -350,6 +351,288 @@ function wrapPiLocal(a) {
   return d;
 }
 
+
+function gcdInt(a, b) {
+  let x = Math.abs(Math.round(a)), y = Math.abs(Math.round(b));
+  while (y) { const t = x % y; x = y; y = t; }
+  return x || 1;
+}
+
+/**
+ * v112: choose { n, m } so n is a multiple (or clean divisor) of polygon `sides`
+ * closest to targetN and gcd(n, m) === 1 (m closest to targetM, >= 3 when possible).
+ */
+export function spokeCountForSides(sides, targetN = 17, targetM = 5) {
+  const s = Math.max(1, Math.round(Number(sides) || 1));
+  const tN = Math.max(3, Math.round(Number(targetN) || 17));
+  const tM = Math.max(2, Math.round(Number(targetM) || 5));
+  let n;
+  if (s <= tN) {
+    const k = Math.max(1, Math.round(tN / s));
+    n = k * s;
+    while (n < 3) n += s;
+  } else {
+    // s > tN: look for a divisor >= 3 closest to tN, else fall back to s
+    let best = s, bestD = Math.abs(s - tN);
+    for (let d = 3; d * d <= s; d++) {
+      if (s % d === 0) {
+        for (const cand of [d, s / d]) {
+          if (cand >= 3 && Math.abs(cand - tN) < bestD) {
+            best = cand; bestD = Math.abs(cand - tN);
+          }
+        }
+      }
+    }
+    n = best;
+  }
+  const minM = n >= 4 ? 3 : 2;
+  let m = tM;
+  for (let d = 0; d < n; d++) {
+    const lo = tM - d;
+    if (lo >= minM && lo < n && gcdInt(n, lo) === 1) { m = lo; break; }
+    const hi = tM + d;
+    if (hi >= minM && hi < n && gcdInt(n, hi) === 1) { m = hi; break; }
+  }
+  return { n, m };
+}
+
+/** Sample a single 2D arc (from x,y,th with length s and turn da) into (r, z) points, including exact z extrema. */
+function sampleArc2D(pts, x, y, th, s, da, tol, swapXY) {
+  const push = (px, py) => {
+    const r = swapXY ? py : px;
+    const z = swapXY ? px : py;
+    const last = pts.length ? pts[pts.length - 1] : null;
+    if (!last || Math.abs(last[0] - r) > 1e-9 || Math.abs(last[1] - z) > 1e-9) {
+      pts.push([r, z]);
+    }
+  };
+  if (Math.abs(s) < 1e-12) return [x, y, th + da];
+  if (Math.abs(da) < 1e-8) {
+    const nx = x + s * Math.cos(th);
+    const ny = y + s * Math.sin(th);
+    push(nx, ny);
+    return [nx, ny, th + da];
+  }
+  const R = s / da;
+  const cx = x - R * Math.sin(th);
+  const cy = y + R * Math.cos(th);
+  const rAbs = Math.abs(R);
+  const maxStep = 2 * Math.acos(Math.max(-1, 1 - Math.min(tol, rAbs * 0.5) / Math.max(rAbs, 1e-6)));
+  const nSeg = Math.max(2, Math.min(128, Math.ceil(Math.abs(da) / Math.max(maxStep, 1e-3))));
+
+  // Collect parameter fractions t in (0, 1], including exact z extrema (horizontal or vertical tangents)
+  const ts = [];
+  for (let i = 1; i <= nSeg; i++) ts.push(i / nSeg);
+  // Extremum in y occurs when sin(th + t*da) = 0 (th + t*da = k*pi); in x when cos(...) = 0 ((k+0.5)*pi)
+  const targetOffset = swapXY ? Math.PI * 0.5 : 0;
+  const a0 = th - targetOffset;
+  const a1 = th + da - targetOffset;
+  const kLo = Math.ceil(Math.min(a0, a1) / Math.PI);
+  const kHi = Math.floor(Math.max(a0, a1) / Math.PI);
+  for (let k = kLo; k <= kHi; k++) {
+    const aHit = k * Math.PI + targetOffset;
+    const t = (aHit - th) / da;
+    if (t > 1e-9 && t < 1 - 1e-9) ts.push(t);
+  }
+  ts.sort((a, b) => a - b);
+  for (let i = 0; i < ts.length; i++) {
+    const ang = th + ts[i] * da;
+    push(cx + R * Math.sin(ang), cy - R * Math.cos(ang));
+  }
+  return [cx + R * Math.sin(th + da), cy - R * Math.cos(th + da), th + da];
+}
+
+/** Sample a Block or CXF-style bulged polyline array into [[r, z], ...]. */
+function sampleProfile2D(input, opts = {}) {
+  const tol = Number(opts.tol) > 0 ? Number(opts.tol) : 0.02;
+  const swapXY = !!opts.swapXY;
+  const pts = [];
+
+  if (Array.isArray(input)) {
+    const n = input.length;
+    if (n === 0) return pts;
+    const vert = (i) => {
+      const v = input[i];
+      if (Array.isArray(v)) return [Number(v[0]) || 0, Number(v[1]) || 0, Number(v[2]) || 0];
+      return [Number(v.x ?? v.r) || 0, Number(v.y ?? v.z) || 0, Number(v.bulge ?? v.b) || 0];
+    };
+    const [x0, y0] = vert(0);
+    pts.push(swapXY ? [y0, x0] : [x0, y0]);
+    const count = opts.closed ? n : n - 1;
+    for (let i = 0; i < count; i++) {
+      const [ax, ay, b] = vert(i);
+      const [bx, by] = vert((i + 1) % n);
+      const dx = bx - ax, dy = by - ay;
+      const chord = Math.hypot(dx, dy);
+      if (chord < 1e-12) continue;
+      if (Math.abs(b) < 1e-9) {
+        pts.push(swapXY ? [by, bx] : [bx, by]);
+      } else {
+        const da = 4 * Math.atan(b);
+        const half = 0.5 * da;
+        const R = chord / (2 * Math.sin(half));
+        const len = R * da;
+        const th = Math.atan2(dy, dx) - half;
+        sampleArc2D(pts, ax, ay, th, len, da, tol, swapXY);
+      }
+    }
+    return pts;
+  }
+
+  const blk = asBlock(input);
+  const st = opts.start ? opts.start : startPoseOf(blk);
+  let x = Number(st[0]) || 0;
+  let y = Number(st[1]) || 0;
+  let th = Number(st[2]) || 0;
+  pts.push(swapXY ? [y, x] : [x, y]);
+  for (const row of blk.arcs({})) {
+    const s = Number(row[0]) || 0;
+    const da = Number(row[1]) || 0;
+    const next = sampleArc2D(pts, x, y, th, s, da, tol, swapXY);
+    x = next[0]; y = next[1]; th = next[2];
+  }
+  return pts;
+}
+
+/** Build a fast binary-search evaluator fn(z) (also callable as fn(phi, z)) from sorted (r, z) samples. */
+function makeZLookup(samples) {
+  if (!samples.length) {
+    const fn = () => 0;
+    fn.zMin = 0; fn.zMax = 0;
+    return fn;
+  }
+  // Ensure ascending z order
+  const arr = samples.slice().sort((a, b) => a[1] - b[1]);
+  const n = arr.length;
+  const zs = new Float64Array(n);
+  const rs = new Float64Array(n);
+  for (let i = 0; i < n; i++) { rs[i] = arr[i][0]; zs[i] = arr[i][1]; }
+  const zMin = zs[0], zMax = zs[n - 1];
+
+  const evalZ = (z) => {
+    if (z <= zMin) return rs[0];
+    if (z >= zMax) return rs[n - 1];
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (zs[mid] <= z) lo = mid;
+      else hi = mid;
+    }
+    const dz = zs[hi] - zs[lo];
+    if (dz <= 1e-12) return 0.5 * (rs[lo] + rs[hi]);
+    const t = (z - zs[lo]) / dz;
+    return rs[lo] + (rs[hi] - rs[lo]) * t;
+  };
+
+  // Callable as fn(z) (1 arg) or fn(phi, z) (2 args, directly usable as rOuter/rInner)
+  const fn = function (a, b) {
+    return evalZ(b !== undefined ? b : a);
+  };
+  fn.zMin = zMin;
+  fn.zMax = zMax;
+  return fn;
+}
+
+/**
+ * v112: build a z-envelope function r(z) (also callable as r(phi, z)) from a 2D turtle Block
+ * or CXF-style bulged polyline array ([{x, y, bulge?}] or [[r, z, bulge?]]).
+ * Default convention: x = radius r, y = height z (pass { swapXY: true } for x = z, y = r).
+ */
+export function envelopeFromPath(input, opts = {}) {
+  const pts = sampleProfile2D(input, opts);
+  return makeZLookup(pts);
+}
+
+/**
+ * v112: split an arbitrary closed 2D outline (Block or bulged polyline array, x = r, y = z)
+ * at its exact z minimum and maximum into { rInner, rOuter, zMin, zMax, H }.
+ */
+export function splitClosedOutline(input, opts = {}) {
+  const pts = sampleProfile2D(input, { ...opts, closed: true });
+  // Drop duplicate closing point if present
+  if (pts.length > 2) {
+    const first = pts[0], last = pts[pts.length - 1];
+    if (Math.hypot(first[0] - last[0], first[1] - last[1]) < 1e-6) pts.pop();
+  }
+  const N = pts.length;
+  if (N < 2) {
+    const z0 = N ? pts[0][1] : 0;
+    const r0 = N ? pts[0][0] : 0;
+    const f = makeZLookup([[r0, z0]]);
+    return { rInner: f, rOuter: f, zMin: z0, zMax: z0, H: 0 };
+  }
+
+  let iMin = 0, iMax = 0;
+  for (let i = 1; i < N; i++) {
+    if (pts[i][1] < pts[iMin][1]) iMin = i;
+    if (pts[i][1] > pts[iMax][1]) iMax = i;
+  }
+
+  const chainA = [];
+  for (let i = iMin; ; i = (i + 1) % N) {
+    chainA.push(pts[i]);
+    if (i === iMax) break;
+  }
+  const chainB = [];
+  for (let i = iMin; ; i = (i - 1 + N) % N) {
+    chainB.push(pts[i]);
+    if (i === iMax) break;
+  }
+
+  const meanR = (ch) => {
+    let s = 0;
+    for (let i = 0; i < ch.length; i++) s += ch[i][0];
+    return ch.length ? s / ch.length : 0;
+  };
+  const [innerPts, outerPts] = meanR(chainA) <= meanR(chainB) ? [chainA, chainB] : [chainB, chainA];
+  const rInner = makeZLookup(innerPts);
+  const rOuter = makeZLookup(outerPts);
+  const zMin = pts[iMin][1];
+  const zMax = pts[iMax][1];
+  return { rInner, rOuter, zMin, zMax, H: zMax - zMin };
+}
+
+function evalEnv(v, z) {
+  return typeof v === "function" ? Number(v(z)) : Number(v);
+}
+
+/**
+ * v112: Fourier harmonic polar profile r(phi, z) = A0(z) + sum_j amp_j(z) * cos(k_j * phi + phase_j(z)).
+ * Accepts { base, harmonics: [{ k, amp, phase? }] } or an array of { k, amp, phase? } (k = 0 is base).
+ * Returns a plain number r(phi, z) so ProfiledSpokeMesh helical central differences capture both
+ * dr/dphi and dr/dz * dz/dphi.
+ */
+export function fourierProfile(spec = {}) {
+  let base = 0;
+  let terms;
+  if (Array.isArray(spec)) {
+    terms = spec;
+  } else {
+    base = spec.base ?? 0;
+    terms = Array.isArray(spec.harmonics) ? spec.harmonics : [];
+  }
+  const compiled = terms.map((t) => ({
+    k: Number(t.k) || 0,
+    amp: t.amp ?? 0,
+    phase: t.phase ?? 0,
+  }));
+  return function (phi, z = 0) {
+    let r = evalEnv(base, z);
+    for (let i = 0; i < compiled.length; i++) {
+      const t = compiled[i];
+      const a = evalEnv(t.amp, z);
+      if (a === 0) continue;
+      if (t.k === 0) {
+        r += a;
+      } else {
+        const ph = evalEnv(t.phase, z);
+        r += a * Math.cos(t.k * phi + ph);
+      }
+    }
+    return r;
+  };
+}
+
 export class ProfiledSpokeMesh extends Block {
   /**
    * Polar-profiled SpokeMesh whose outer and inner cross-sections can vary continuously
@@ -376,6 +659,11 @@ export class ProfiledSpokeMesh extends Block {
     this.wi = Number(opts.wi) > 0 ? Number(opts.wi) : 0.6;
     this.p = Number(opts.p) > 0 ? Number(opts.p) : 1;
     this.speed = opts.speed;
+    // v112: automatic width cap (prevents fill ratio > 100%) and optional surface-area cooling throttle
+    this.autoWidth = opts.autoWidth !== false;
+    this.maxFill = Number(opts.maxFill) > 0 ? Number(opts.maxFill) : 0.98;
+    this.minWidth = Number(opts.minWidth) > 0 ? Number(opts.minWidth) : 0.25;
+    this.cooling = opts.cooling || false;
   }
 
   startPose() {
@@ -385,18 +673,93 @@ export class ProfiledSpokeMesh extends Block {
     return out;
   }
 
+  endPose() {
+    const { n, m, H, hl, z0 } = this;
+    const dphi = TAU / n;
+    const zPerTurn = hl / m;
+    const nl = Math.max(1, Math.round(H / hl));
+    const maxI = n * (nl + 1);
+    let phiO = 0.5 * dphi;
+    let phiI = ((m - 1) * 0.5) * dphi;
+    for (let i = 0; i < maxI; i++) {
+      phiO += m * dphi;
+      phiI += m * dphi;
+      if ((phiO / TAU) * zPerTurn > H + hl && (phiI / TAU) * zPerTurn > H + hl) break;
+    }
+    const go = this.gfo * this.wo + this.rfo;
+    const out = [0, 0, 0, 0];
+    const z = z0 + H;
+    const rO = evalPolar(this.rOuter, phiO, z, 0, out);
+    const phiEnd = phiO - Math.min(0.4 * dphi, go / Math.max(1, rO));
+    evalPolar(this.rOuter, phiEnd, z, 0, out);
+    return out;
+  }
+
   computeInterface(_ctx) {
     return { dx: 0, dy: 0, dtheta: 0, dz: this.H };
   }
 
+  /**
+   * v112: evaluate local layer cross-section area, perimeter, spoke lengths,
+   * auto-capped extrusion widths (woEff, wiEff), and cooling-throttled feed rate.
+   * Writes into caller-supplied out = { wo, wi, speed } to avoid allocations.
+   */
+  _layerParams(z, out) {
+    const K = 16;
+    const dAng = TAU / K;
+    let aLayer = 0;
+    let pOut = 0, pIn = 0, spokeSum = 0;
+    let prevOx = 0, prevOy = 0, prevIx = 0, prevIy = 0;
+    let firstOx = 0, firstOy = 0, firstIx = 0, firstIy = 0;
+    for (let k = 0; k < K; k++) {
+      const a = k * dAng;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const vo = this.rOuter(a, z);
+      const vi = this.rInner(a, z);
+      const rO = Math.max(1e-4, Array.isArray(vo) ? Number(vo[0]) : Number(vo));
+      const rI = Math.max(1e-4, Array.isArray(vi) ? Number(vi[0]) : Number(vi));
+      aLayer += 0.5 * Math.max(0, rO * rO - rI * rI) * dAng;
+      spokeSum += Math.max(0, rO - rI);
+      const ox = rO * ca, oy = rO * sa;
+      const ix = rI * ca, iy = rI * sa;
+      if (k === 0) {
+        firstOx = ox; firstOy = oy; firstIx = ix; firstIy = iy;
+      } else {
+        pOut += Math.hypot(ox - prevOx, oy - prevOy);
+        pIn += Math.hypot(ix - prevIx, iy - prevIy);
+      }
+      prevOx = ox; prevOy = oy; prevIx = ix; prevIy = iy;
+    }
+    pOut += Math.hypot(firstOx - prevOx, firstOy - prevOy);
+    pIn += Math.hypot(firstIx - prevIx, firstIy - prevIy);
+
+    const lSpokes = 2 * this.n * (spokeSum / K);
+    const lLayer = pOut + pIn + lSpokes;
+    let woEff = this.wo;
+    let wiEff = this.wi;
+    const wMidNom = 0.5 * (woEff + wiEff);
+    const vLayer = aLayer * this.hl;
+    let vExtr = (pOut * woEff + pIn * wiEff + lSpokes * wMidNom) * this.hl;
+
+    if (this.autoWidth && vLayer > 1e-6 && vExtr > this.maxFill * vLayer) {
+      const scale = (this.maxFill * vLayer) / vExtr;
+      woEff = Math.max(this.minWidth, this.wo * scale);
+      wiEff = Math.max(this.minWidth, this.wi * scale);
+      vExtr = (pOut * woEff + pIn * wiEff + lSpokes * 0.5 * (woEff + wiEff)) * this.hl;
+    }
+
+    out.wo = woEff;
+    out.wi = wiEff;
+    out.speed = computeCoolingSpeed(vExtr, lLayer, pOut + pIn, aLayer, this.hl, this.cooling, this.speed);
+  }
+
   *arcs(ctx = {}) {
-    const H = this.H, hl = this.hl, z0 = this.z0;
-    const n = this.n, m = this.m;
+    const { n, m, H, hl, z0 } = this;
+    const dphi = TAU / n;
     const zPerTurn = hl / m;
     const dzdphi = zPerTurn / TAU;
-    const dphi = (TAU * m + this.sa) / (n * m);
-    const go = this.rfo * this.gfo;
-    const gi = this.rfi * this.gfi;
+    const go = this.gfo * this.wo + this.rfo;
+    const gi = this.gfi * this.wi + this.rfi;
     const nl = Math.max(1, Math.round(H / hl));
 
     const zRawOf = (phi) => (phi / TAU) * zPerTurn;
@@ -406,7 +769,9 @@ export class ProfiledSpokeMesh extends Block {
 
     const extra = {};
     const row = [0, 0, extra];
-    if (this.speed != null) extra.speed = this.speed;
+    const lp = { wo: this.wo, wi: this.wi, speed: this.speed };
+    this._layerParams(z0, lp);
+    if (lp.speed != null) extra.speed = lp.speed;
     const spoke = new Ata();
 
     // Scratch poses reused across the entire run
@@ -534,9 +899,15 @@ export class ProfiledSpokeMesh extends Block {
     // Initial outer rim from phi = 0 to first spoke departure
     let rO = evalO(phiO, pM);
     let phiOEnd = Math.max(0, phiO - gapAng(go, rO));
-    yield* emitRim(evalO, 0, phiOEnd, this.wo, 0);
+    yield* emitRim(evalO, 0, phiOEnd, lp.wo, 0);
 
     for (let i = 0; i < n * (nl + 1); i++) {
+      if (i > 0 && i % n === 0) {
+        this._layerParams(beadZ(zRawOf(phiO)), lp);
+        extra.speed = lp.speed;
+      }
+      const woCur = lp.wo, wiCur = lp.wi;
+
       // 1. Spoke O -> I
       const phiODep = phiO - gapAng(go, evalO(phiO, pM));
       const phiIArr = phiI + gapAng(gi, evalI(phiI, pM));
@@ -544,12 +915,12 @@ export class ProfiledSpokeMesh extends Block {
       evalI(phiIArr, pI);
       const hlODep = beadHl(zRawOf(phiODep));
       const hlIArr = beadHl(zRawOf(phiIArr));
-      yield* emitSpoke(pO, pI, this.rfo, -this.rfi, this.wo, this.wi, hlODep, hlIArr);
+      yield* emitSpoke(pO, pI, this.rfo, -this.rfi, woCur, wiCur, hlODep, hlIArr);
 
       // 2. Inner rim
       const phiINext = phiI + dphi;
       const phiIDep = phiINext - gapAng(gi, evalI(phiINext, pM));
-      yield* emitRim(evalI, phiIArr, phiIDep, this.wi, 0);
+      yield* emitRim(evalI, phiIArr, phiIDep, wiCur, 0);
 
       // 3. Spoke I -> O
       const phiOMid = phiO + (m - 1) * dphi;
@@ -558,12 +929,12 @@ export class ProfiledSpokeMesh extends Block {
       evalO(phiOArr, pO);
       const hlIDep = beadHl(zRawOf(phiIDep));
       const hlOArr = beadHl(zRawOf(phiOArr));
-      yield* emitSpoke(pI, pO, -this.rfi, this.rfo, this.wi, this.wo, hlIDep, hlOArr);
+      yield* emitSpoke(pI, pO, -this.rfi, this.rfo, wiCur, woCur, hlIDep, hlOArr);
 
       // 4. Outer rim
       const phiONext = phiO + m * dphi;
       const phiONextDep = phiONext - gapAng(go, evalO(phiONext, pM));
-      yield* emitRim(evalO, phiOArr, phiONextDep, this.wo, 0);
+      yield* emitRim(evalO, phiOArr, phiONextDep, woCur, 0);
 
       phiO = phiONext;
       phiI += m * dphi;

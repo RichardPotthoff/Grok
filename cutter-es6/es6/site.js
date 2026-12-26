@@ -24,7 +24,12 @@ import * as brickwork from "./brickwork.js";
 import { Ah, Arc, Ata, atato, Block, Helix, Mirror, Orbit, Repeat, Reverse, Scale, Seq, Slice, Offset, Paint, asBlock, BulgePolyline, cxfGlyph } from "./blocks.js";
 import { asPose, ataArcs, biarc, line } from "./connector.js";
 import { ata } from "./ata.js";
-import { SpokeMesh, ProfiledSpokeMesh, profiledSpokeMesh, smoothstep, lerp, rPoly, rD, rDoubleD, rFlute } from "./spoke-mesh.js";
+import {
+  SpokeMesh, ProfiledSpokeMesh, profiledSpokeMesh,
+  smoothstep, lerp, rPoly, rD, rDoubleD, rFlute,
+  spokeCountForSides, envelopeFromPath, splitClosedOutline, fourierProfile,
+} from "./spoke-mesh.js";
+import { SpiralDisk, SpiralAnnulus, spiralDisk, spiralAnnulus, computeCoolingSpeed } from "./spiral-disk.js";
 import { arrange, place, plateCenter, stack, placeat, centroid, scaleToArea, centerOn } from "./place.js";
 import { grid, hexGrid, ring } from "./blocks.js";
 import { gcodeLines, gcodeStats as gcodeStatsOf, printerDefaults } from "./gcode.js";
@@ -158,6 +163,15 @@ site.set("spoke", {
   SpokeMesh,
   profiledSpokeMesh,
   ProfiledSpokeMesh,
+  spokeCountForSides,
+  envelopeFromPath,
+  splitClosedOutline,
+  fourierProfile,
+  SpiralDisk,
+  SpiralAnnulus,
+  spiralDisk,
+  spiralAnnulus,
+  computeCoolingSpeed,
   smoothstep,
   lerp,
   rPoly,

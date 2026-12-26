@@ -41,12 +41,12 @@ export function buildNewPlateScript(snippet, opts = {}) {
   const snip = String(snippet || "{}").trim();
   const usesThreadShell = /\bthreadShell\s*\(/.test(snip);
   const bwImports = usesThreadShell ? "printInfo, threadShell" : "printInfo";
-  const spokeUsed = ["profiledSpokeMesh", "rPoly", "rD", "rDoubleD", "rFlute", "smoothstep", "lerp"].filter((k) => new RegExp("\\b" + k + "\\b").test(snip));
+  const spokeUsed = ["profiledSpokeMesh", "rPoly", "rD", "rDoubleD", "rFlute", "smoothstep", "lerp", "spiralDisk", "spiralAnnulus", "fourierProfile", "envelopeFromPath", "splitClosedOutline", "spokeCountForSides"].filter((k) => new RegExp("\\b" + k + "\\b").test(snip));
   const spokeLine = spokeUsed.length ? `const { ${spokeUsed.join(", ")} } = await load("spoke");` : null;
 
   return [
     `// Printable plate: ${name}`,
-    `const { placeat, seq } = await load("blocks");`,
+    `const { placeat, seq${/\bstack\b/.test(snip) ? ', stack' : ''} } = await load("blocks");`,
     `const { ${bwImports} } = await load("brickwork");`,
     ...(spokeLine ? [spokeLine] : []),
     `const { HotendPrimer } = await load("Examples/hotendPrimer");`,
@@ -93,13 +93,15 @@ export function insertIntoPlateScript(source, snippet, opts = {}) {
   if (/\bthreadShell\s*\(/.test(snip) && !/\bthreadShell\b/.test(src)) {
     lines.push(`const { threadShell } = await load("brickwork");`);
   }
-  const spokeMissing = ["profiledSpokeMesh", "rPoly", "rD", "rDoubleD", "rFlute", "smoothstep", "lerp"]
+  const spokeMissing = ["profiledSpokeMesh", "rPoly", "rD", "rDoubleD", "rFlute", "smoothstep", "lerp", "spiralDisk", "spiralAnnulus", "fourierProfile", "envelopeFromPath", "splitClosedOutline", "spokeCountForSides"]
     .filter((k) => new RegExp("\\b" + k + "\\b").test(snip) && !new RegExp("\\b" + k + "\\b").test(src));
   if (spokeMissing.length) {
     lines.push(`const { ${spokeMissing.join(", ")} } = await load("spoke");`);
   }
   if (!/\bplaceat\b/.test(src)) {
-    lines.push(`const { placeat } = await load("blocks");`);
+    lines.push(`const { placeat${/\bstack\b/.test(snip) ? ", stack" : ""} } = await load("blocks");`);
+  } else if (/\bstack\b/.test(snip) && !/\bstack\b/.test(src)) {
+    lines.push(`const { stack } = await load("blocks");`);
   }
   lines.push(`// Added from Params`);
   lines.push(`const ${varName} = ${snip};`);

@@ -64,6 +64,7 @@
 			"../es6/gcode",
 			"../es6/drawing-repl",
 			"../es6/spoke-mesh",
+			"../es6/spiral-disk",
 			"../es6/site",
 			"../es6/ata",
 			"../es6/intersect",

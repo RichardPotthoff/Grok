@@ -923,12 +923,91 @@ function addProfiledSpokeMeshSurface(tri, blk, pose, tol) {
   }
 }
 
+
+/** v112: surface mesh for SpiralDisk (solid cylinder) and SpiralAnnulus (hollow annular cylinder), with optional 45 deg bottom chamfer. */
+function addSpiralCapSurface(tri, blk, pose, tol, isAnnulus) {
+  const TAU = 2 * Math.PI;
+  const cx = pose[0], cy = pose[1];
+  const z0 = blk.z0 || 0;
+  const H = blk.H || (blk.layers * blk.hl) || 0.6;
+  const z1 = z0 + H;
+  const R = blk.R || 15;
+  const rIn = isAnnulus ? Math.max(0, blk.rIn || 0) : 0;
+  const ch = Math.min(blk.chamferBottom || 0, H, Math.max(0, R - rIn - 0.1));
+  const stepAng = 2 * Math.acos(Math.max(-1, 1 - Math.min(tol, R * 0.25) / Math.max(R, 1)));
+  const N = Math.max(24, Math.min(128, Math.ceil(TAU / Math.max(stepAng, 0.05))));
+
+  const cos = new Float64Array(N);
+  const sin = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const a = (TAU * i) / N;
+    cos[i] = Math.cos(a);
+    sin[i] = Math.sin(a);
+  }
+
+  const addWallRing = (rA, zA, rB, zB, nz, nr) => {
+    const base = tri.verts.length / 6;
+    for (let i = 0; i < N; i++) {
+      const c = cos[i], s = sin[i];
+      tri.addVert(cx + rA * c, cy + rA * s, zA, nr * c, nr * s, nz);
+      tri.addVert(cx + rB * c, cy + rB * s, zB, nr * c, nr * s, nz);
+    }
+    for (let i = 0; i < N; i++) {
+      const i1 = (i + 1) % N;
+      const a0 = base + 2 * i, b0 = a0 + 1;
+      const a1 = base + 2 * i1, b1 = a1 + 1;
+      if (nr >= 0) tri.indices.push(a0, a1, b1, a0, b1, b0);
+      else tri.indices.push(a0, b1, a1, a0, b0, b1);
+    }
+  };
+
+  if (ch > 1e-4) {
+    const invS2 = Math.SQRT1_2;
+    addWallRing(R - ch, z0, R, z0 + ch, -invS2, invS2);
+    if (z1 > z0 + ch + 1e-6) addWallRing(R, z0 + ch, R, z1, 0, 1);
+  } else {
+    addWallRing(R, z0, R, z1, 0, 1);
+  }
+
+  if (isAnnulus && rIn > 1e-4) {
+    addWallRing(rIn, z0, rIn, z1, 0, -1);
+    for (const [z, sgn, rOut] of [[z1, 1, R], [z0, -1, R - ch]]) {
+      const capBase = tri.verts.length / 6;
+      for (let i = 0; i < N; i++) {
+        const c = cos[i], s = sin[i];
+        tri.addVert(cx + rIn * c, cy + rIn * s, z, 0, 0, sgn);
+        tri.addVert(cx + rOut * c, cy + rOut * s, z, 0, 0, sgn);
+      }
+      for (let i = 0; i < N; i++) {
+        const i1 = (i + 1) % N;
+        const in0 = capBase + 2 * i, out0 = in0 + 1;
+        const in1 = capBase + 2 * i1, out1 = in1 + 1;
+        if (sgn > 0) tri.indices.push(in0, out0, out1, in0, out1, in1);
+        else tri.indices.push(in0, out1, out0, in0, in1, out1);
+      }
+    }
+  } else {
+    for (const [z, sgn, rOut] of [[z1, 1, R], [z0, -1, R - ch]]) {
+      const centerIdx = tri.verts.length / 6;
+      tri.addVert(cx, cy, z, 0, 0, sgn);
+      for (let i = 0; i < N; i++) {
+        tri.addVert(cx + rOut * cos[i], cy + rOut * sin[i], z, 0, 0, sgn);
+      }
+      for (let i = 0; i < N; i++) {
+        const i1 = (i + 1) % N;
+        if (sgn > 0) tri.indices.push(centerIdx, centerIdx + 1 + i, centerIdx + 1 + i1);
+        else tri.indices.push(centerIdx, centerIdx + 1 + i1, centerIdx + 1 + i);
+      }
+    }
+  }
+}
+
 // ---- "surface" mode: recursive block-tree walker --------------------------------------------
 
 function hasStructuredChild(block) {
   if (!block || typeof block !== "object") return false;
   const t = block.type;
-  if (t === "spine" || t === "helix" || t === "revolvedHelix" || t === "threadShell" || t === "spokemesh" || t === "profiledSpokeMesh" || t === "stack" || t === "placeat") return true;
+  if (t === "spine" || t === "helix" || t === "revolvedHelix" || t === "threadShell" || t === "spokemesh" || t === "profiledSpokeMesh" || t === "spiralDisk" || t === "spiralAnnulus" || t === "stack" || t === "placeat") return true;
   if (t === "seq" && Array.isArray(block.items)) return block.items.some(hasStructuredChild);
   return false;
 }
@@ -1034,6 +1113,12 @@ export function surfaceMesh(block, printer = {}) {
     if (t === "profiledSpokeMesh" && typeof blk.rOuter === "function" && typeof blk.rInner === "function") {
       counts.profiledSpoke = (counts.profiledSpoke || 0) + 1;
       addProfiledSpokeMeshSurface(tri, blk, pose, tol);
+      return;
+    }
+
+    if (t === "spiralDisk" || t === "spiralAnnulus") {
+      counts.spiralCap = (counts.spiralCap || 0) + 1;
+      addSpiralCapSurface(tri, blk, pose, tol, t === "spiralAnnulus");
       return;
     }
 

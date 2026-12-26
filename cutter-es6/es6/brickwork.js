@@ -887,7 +887,7 @@ export function printInfo(block, printer = {}) {
     if (!b) return;
     if (b.type === "spine" && typeof b.volume === "function") volume += b.volume();
     else if (b.type === "helix" && b.outline) volume += b.outline.length() * b.H * 0.5 * (b.ew_bottom + b.ew_top);
-    else if (b.type === "revolvedHelix" || b.type === "threadShell" || b.type === "profiledSpokeMesh") { // v109b, v110, v111: from the rows (entry / closing ramps included)
+    else if (b.type === "revolvedHelix" || b.type === "threadShell" || b.type === "profiledSpokeMesh" || b.type === "spiralDisk" || b.type === "spiralAnnulus") { // v109b, v110, v111: from the rows (entry / closing ramps included)
       for (const [s, , ex] of b.arcs()) {
         const len = Math.abs(s);
         if (len < 1e-9 || !ex || ex.width === 0) continue;

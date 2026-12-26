@@ -1,7 +1,7 @@
 /* Offline cache for the ESM cutter. Relative URLs so this works
    on GitHub Pages (/Grok/cutter-es6/) and on the Grok preview.
    Bump VERSION whenever app sources change so waiting clients can update. */
-const VERSION = "cutter-offline-v111-20261225";
+const VERSION = "cutter-offline-v112-20261226";
 const PRECACHE = [
   "./standalone.html",
   "./drawing.html",
@@ -96,4 +96,55 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("message", (event) => {
   if (event.data === "skipWaiting" || event.data?.type === "skipWaiting") self.skipWaiting();
+});
+
+self.addEventListener("fetch", (event) => {
+  // v108p: the bundled app is only on GitHub Pages after the manual build; never answer it from this cache
+  if (new URL(event.request.url).pathname.endsWith("/index_drawing_anyui.html")) return;
+  if (event.request.method !== "GET") return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+  const path = url.pathname;
+  const live =
+    event.request.mode === "navigate" ||
+    path.endsWith(".html") ||
+    path.endsWith(".js") ||
+    path.endsWith(".json") ||
+    path.endsWith(".css") ||
+    path.endsWith("/sw.js");
+
+  event.respondWith(
+    (async () => {
+      const cache = await caches.open(VERSION);
+      if (live) {
+        try {
+          const res = await fetch(event.request, { cache: "no-cache" });
+          if (res.ok) cache.put(event.request, res.clone());
+          return res;
+        } catch (_) {
+          return (
+            (await caches.match(event.request, { ignoreSearch: true })) ||
+            (await caches.match("./standalone.html")) ||
+            Response.error()
+          );
+        }
+      }
+      const cached = await caches.match(event.request, { ignoreSearch: true });
+      if (cached) {
+        fetch(event.request)
+          .then((res) => {
+            if (res.ok) cache.put(event.request, res);
+          })
+          .catch(() => {});
+        return cached;
+      }
+      try {
+        const res = await fetch(event.request);
+        if (res.ok) cache.put(event.request, res.clone());
+        return res;
+      } catch (_) {
+        return Response.error();
+      }
+    })(),
+  );
 });
