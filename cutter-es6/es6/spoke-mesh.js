@@ -655,14 +655,15 @@ export class ProfiledSpokeMesh extends Block {
     this.gfo = Number.isFinite(Number(opts.gfo)) ? Number(opts.gfo) : 0.5;
     this.gfi = Number.isFinite(Number(opts.gfi)) ? Number(opts.gfi) : 0.5;
     this.sa = Number.isFinite(Number(opts.sa)) ? Number(opts.sa) : 0;
-    this.wo = Number(opts.wo) > 0 ? Number(opts.wo) : 0.6;
-    this.wi = Number(opts.wi) > 0 ? Number(opts.wi) : 0.6;
+    this.wo = Number(opts.wo) > 0 ? Number(opts.wo) : 0.85;
+    this.wi = Number(opts.wi) > 0 ? Number(opts.wi) : 0.55;
     this.p = Number(opts.p) > 0 ? Number(opts.p) : 1;
     this.speed = opts.speed;
     // v112: automatic width cap (prevents fill ratio > 100%) and optional surface-area cooling throttle
     this.autoWidth = opts.autoWidth !== false;
     this.maxFill = Number(opts.maxFill) > 0 ? Number(opts.maxFill) : 0.98;
-    this.minWidth = Number(opts.minWidth) > 0 ? Number(opts.minWidth) : 0.25;
+    this.minWidth = Number(opts.minWidth) > 0 ? Number(opts.minWidth) : 0.5;
+    this.maxWidth = Number(opts.maxWidth) > 0 ? Number(opts.maxWidth) : 1.0;
     this.cooling = opts.cooling || false;
   }
 
@@ -686,7 +687,7 @@ export class ProfiledSpokeMesh extends Block {
       phiI += m * dphi;
       if ((phiO / TAU) * zPerTurn > H + hl && (phiI / TAU) * zPerTurn > H + hl) break;
     }
-    const go = this.gfo * this.wo + this.rfo;
+    const go = this.rfo * this.gfo;
     const out = [0, 0, 0, 0];
     const z = z0 + H;
     const rO = evalPolar(this.rOuter, phiO, z, 0, out);
@@ -735,16 +736,16 @@ export class ProfiledSpokeMesh extends Block {
 
     const lSpokes = 2 * this.n * (spokeSum / K);
     const lLayer = pOut + pIn + lSpokes;
-    let woEff = this.wo;
-    let wiEff = this.wi;
+    let woEff = Math.max(this.minWidth, Math.min(this.maxWidth, this.wo));
+    let wiEff = Math.max(this.minWidth, Math.min(this.maxWidth, this.wi));
     const wMidNom = 0.5 * (woEff + wiEff);
     const vLayer = aLayer * this.hl;
     let vExtr = (pOut * woEff + pIn * wiEff + lSpokes * wMidNom) * this.hl;
 
     if (this.autoWidth && vLayer > 1e-6 && vExtr > this.maxFill * vLayer) {
       const scale = (this.maxFill * vLayer) / vExtr;
-      woEff = Math.max(this.minWidth, this.wo * scale);
-      wiEff = Math.max(this.minWidth, this.wi * scale);
+      woEff = Math.max(this.minWidth, Math.min(this.maxWidth, woEff * scale));
+      wiEff = Math.max(this.minWidth, Math.min(this.maxWidth, wiEff * scale));
       vExtr = (pOut * woEff + pIn * wiEff + lSpokes * 0.5 * (woEff + wiEff)) * this.hl;
     }
 
@@ -758,8 +759,8 @@ export class ProfiledSpokeMesh extends Block {
     const dphi = TAU / n;
     const zPerTurn = hl / m;
     const dzdphi = zPerTurn / TAU;
-    const go = this.gfo * this.wo + this.rfo;
-    const gi = this.gfi * this.wi + this.rfi;
+    const go = this.rfo * this.gfo;
+    const gi = this.rfi * this.gfi;
     const nl = Math.max(1, Math.round(H / hl));
 
     const zRawOf = (phi) => (phi / TAU) * zPerTurn;
@@ -946,4 +947,161 @@ export class ProfiledSpokeMesh extends Block {
 /** v111: profiledSpokeMesh(opts) — polar-profiled SpokeMesh with rOuter(phi, z) and rInner(phi, z). */
 export function profiledSpokeMesh(opts = {}) {
   return new ProfiledSpokeMesh(opts);
+}
+
+/**
+ * v114: ProfiledHelix — cookie-cutter-style single-wall continuous rising helix
+ * driven by a polar profile r(phi, z) (number or function, e.g. fourierProfile).
+ *   - Entry turn at z = z0: hl ramps 0 -> hl
+ *   - Steady helical turns: z rises H / nl per 2*pi turn (nSeg biarc segments/turn)
+ *   - Closing turn at z = z0 + H: hl ramps hl -> 0
+ * XS-safe: scratch pose/row objects reused across the entire arcs() run.
+ */
+export class ProfiledHelix extends Block {
+  constructor(opts = {}, fields = {}) {
+    super("profiledHelix", fields);
+    this.r = asPolarFn(opts.r, 10);
+    this.H = Number(opts.H) > 0 ? Number(opts.H) : 10;
+    this.hl = Number(opts.hl) > 0 ? Number(opts.hl) : 0.2;
+    this.z0 = Number.isFinite(Number(opts.z0)) ? Number(opts.z0) : 0;
+    this.w = Number(opts.w) > 0 ? Number(opts.w) : 0.75;
+    this.nSeg = Math.max(8, Math.round(Number(opts.nSeg) || 32));
+    this.p = Number(opts.p) > 0 ? Number(opts.p) : 1;
+    this.speed = opts.speed;
+    this.cooling = opts.cooling || false;
+  }
+
+  startPose() {
+    const out = [0, 0, 0, 0];
+    evalPolar(this.r, 0, this.z0, 0, out);
+    return out;
+  }
+
+  endPose() {
+    const out = [0, 0, 0, 0];
+    evalPolar(this.r, 0, this.z0 + this.H, 0, out);
+    return out;
+  }
+
+  computeInterface(_ctx) {
+    return { dx: 0, dy: 0, dtheta: 0, dz: this.H };
+  }
+
+  _turnSpeed(z) {
+    if (!this.cooling) return this.speed;
+    const K = 16;
+    const dAng = TAU / K;
+    let lTurn = 0, prevX = 0, prevY = 0, firstX = 0, firstY = 0;
+    for (let k = 0; k < K; k++) {
+      const a = k * dAng;
+      const v = this.r(a, z);
+      const r = Math.max(1e-4, Array.isArray(v) ? Number(v[0]) : Number(v));
+      const x = r * Math.cos(a), y = r * Math.sin(a);
+      if (k === 0) { firstX = x; firstY = y; }
+      else lTurn += Math.hypot(x - prevX, y - prevY);
+      prevX = x; prevY = y;
+    }
+    lTurn += Math.hypot(firstX - prevX, firstY - prevY);
+    const aLayer = lTurn * this.w;
+    const pLat = 2 * lTurn; // both inner and outer exposed surfaces (cooling fin)
+    const vExtr = aLayer * this.hl;
+    return computeCoolingSpeed(vExtr, lTurn, pLat, aLayer, this.hl, this.cooling, this.speed);
+  }
+
+  *arcs(_ctx = {}) {
+    const { H, hl, z0, w, nSeg, p } = this;
+    const nl = Math.max(1, Math.round(H / hl));
+    const zStep = H / nl;
+    const dzdphi = zStep / TAU;
+    const dphi = TAU / nSeg;
+
+    const extra = { width: w, dw: 0, hl, dhl: 0, dz: 0, speed: this.speed };
+    const row = [0, 0, extra];
+    const pA = [0, 0, 0, 0];
+    const pB = [0, 0, 0, 0];
+
+    const emitSeg = function* (phi0, phi1, zA, zB, hlA, hlB, slopeZ) {
+      evalPolar(this.r, phi0, zA, slopeZ, pA);
+      evalPolar(this.r, phi1, zB, slopeZ, pB);
+      const dx = pB[0] - pA[0], dy = pB[1] - pA[1];
+      const chord = Math.hypot(dx, dy);
+      if (chord < 1e-9) return;
+      const dh = wrapPiLocal(pB[2] - pA[2]);
+      const c = Math.cos(pA[2]), s = Math.sin(pA[2]);
+      const rx = dx * c + dy * s, ry = -dx * s + dy * c;
+      const hit = computeBiarc(
+        { x: 0, y: 0 }, { x: 1, y: 0 },
+        { x: rx, y: ry }, { x: Math.cos(dh), y: Math.sin(dh) },
+        { p },
+      );
+      const dz = zB - zA, dhl = hlB - hlA;
+      if (hit && hit.a0 && hit.a1 && Math.abs(hit.a0.Δθ) <= Math.PI && Math.abs(hit.a1.Δθ) <= Math.PI) {
+        const s0 = hit.a0.s, da0 = hit.a0.Δθ;
+        const s1 = hit.a1.s, da1 = hit.a1.Δθ;
+        const total = Math.abs(s0) + Math.abs(s1);
+        const f0 = total > 1e-12 ? Math.abs(s0) / total : 0.5;
+        const f1 = 1 - f0;
+        if (Math.abs(s0) > 1e-12 || Math.abs(da0) > 1e-12) {
+          extra.width = w; extra.dw = 0;
+          extra.hl = hlA + dhl * (f0 * 0.5); extra.dhl = dhl * f0;
+          extra.dz = dz * f0;
+          row[0] = s0; row[1] = da0; row[2] = extra;
+          yield row;
+        }
+        if (Math.abs(s1) > 1e-12 || Math.abs(da1) > 1e-12) {
+          extra.width = w; extra.dw = 0;
+          extra.hl = hlA + dhl * (f0 + f1 * 0.5); extra.dhl = dhl * f1;
+          extra.dz = dz * f1;
+          row[0] = s1; row[1] = da1; row[2] = extra;
+          yield row;
+        }
+      } else {
+        const aim = Math.atan2(ry, rx);
+        if (Math.abs(aim) > 1e-12) {
+          extra.width = w; extra.dw = 0; extra.hl = hlA; extra.dhl = 0; extra.dz = 0;
+          row[0] = 0; row[1] = aim; row[2] = extra;
+          yield row;
+        }
+        extra.width = w; extra.dw = 0; extra.hl = 0.5 * (hlA + hlB); extra.dhl = dhl; extra.dz = dz;
+        row[0] = chord; row[1] = 0; row[2] = extra;
+        yield row;
+        const tail = wrapPiLocal(dh - aim);
+        if (Math.abs(tail) > 1e-12) {
+          extra.width = w; extra.dw = 0; extra.hl = hlB; extra.dhl = 0; extra.dz = 0;
+          row[0] = 0; row[1] = tail; row[2] = extra;
+          yield row;
+        }
+      }
+    }.bind(this);
+
+    // 1. Entry turn at z = z0: hl ramps 0 -> hl
+    extra.speed = this._turnSpeed(z0);
+    for (let i = 0; i < nSeg; i++) {
+      const f0 = i / nSeg, f1 = (i + 1) / nSeg;
+      yield* emitSeg(i * dphi, (i + 1) * dphi, z0, z0, hl * f0, hl * f1, 0);
+    }
+
+    // 2. Steady helical turns: z rises z0 -> z0 + H
+    for (let k = 0; k < nl; k++) {
+      const zTurn0 = z0 + k * zStep;
+      extra.speed = this._turnSpeed(zTurn0 + 0.5 * zStep);
+      for (let i = 0; i < nSeg; i++) {
+        const f0 = i / nSeg, f1 = (i + 1) / nSeg;
+        yield* emitSeg(i * dphi, (i + 1) * dphi, zTurn0 + zStep * f0, zTurn0 + zStep * f1, hl, hl, dzdphi);
+      }
+    }
+
+    // 3. Closing turn at z = z0 + H: hl ramps hl -> 0
+    const zTop = z0 + H;
+    extra.speed = this._turnSpeed(zTop);
+    for (let i = 0; i < nSeg; i++) {
+      const f0 = i / nSeg, f1 = (i + 1) / nSeg;
+      yield* emitSeg(i * dphi, (i + 1) * dphi, zTop, zTop, hl * (1 - f0), hl * (1 - f1), 0);
+    }
+  }
+}
+
+/** v114: profiledHelix(opts) — single-wall continuous rising helix driven by polar r(phi, z). */
+export function profiledHelix(opts = {}) {
+  return new ProfiledHelix(opts);
 }

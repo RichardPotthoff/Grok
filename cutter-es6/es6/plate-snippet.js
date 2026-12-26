@@ -41,7 +41,7 @@ export function buildNewPlateScript(snippet, opts = {}) {
   const snip = String(snippet || "{}").trim();
   const usesThreadShell = /\bthreadShell\s*\(/.test(snip);
   const bwImports = usesThreadShell ? "printInfo, threadShell" : "printInfo";
-  const spokeUsed = ["profiledSpokeMesh", "rPoly", "rD", "rDoubleD", "rFlute", "smoothstep", "lerp", "spiralDisk", "spiralAnnulus", "fourierProfile", "envelopeFromPath", "splitClosedOutline", "spokeCountForSides"].filter((k) => new RegExp("\\b" + k + "\\b").test(snip));
+  const spokeUsed = ["profiledSpokeMesh", "profiledHelix", "rPoly", "rD", "rDoubleD", "rFlute", "smoothstep", "lerp", "spiralDisk", "spiralAnnulus", "fourierProfile", "envelopeFromPath", "splitClosedOutline", "spokeCountForSides"].filter((k) => new RegExp("\\b" + k + "\\b").test(snip));
   const spokeLine = spokeUsed.length ? `const { ${spokeUsed.join(", ")} } = await load("spoke");` : null;
 
   return [
@@ -93,7 +93,7 @@ export function insertIntoPlateScript(source, snippet, opts = {}) {
   if (/\bthreadShell\s*\(/.test(snip) && !/\bthreadShell\b/.test(src)) {
     lines.push(`const { threadShell } = await load("brickwork");`);
   }
-  const spokeMissing = ["profiledSpokeMesh", "rPoly", "rD", "rDoubleD", "rFlute", "smoothstep", "lerp", "spiralDisk", "spiralAnnulus", "fourierProfile", "envelopeFromPath", "splitClosedOutline", "spokeCountForSides"]
+  const spokeMissing = ["profiledSpokeMesh", "profiledHelix", "rPoly", "rD", "rDoubleD", "rFlute", "smoothstep", "lerp", "spiralDisk", "spiralAnnulus", "fourierProfile", "envelopeFromPath", "splitClosedOutline", "spokeCountForSides"]
     .filter((k) => new RegExp("\\b" + k + "\\b").test(snip) && !new RegExp("\\b" + k + "\\b").test(src));
   if (spokeMissing.length) {
     lines.push(`const { ${spokeMissing.join(", ")} } = await load("spoke");`);

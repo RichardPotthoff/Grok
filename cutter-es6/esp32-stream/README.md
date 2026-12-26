@@ -1672,3 +1672,16 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 - Added `es6/spiral-disk.js` (`SpiralDisk`, `SpiralAnnulus`, `computeCoolingSpeed`) and preloaded `../es6/spiral-disk` in `esp32-stream/manifest.json`.
 - Added `fourierProfile`, `envelopeFromPath`, `splitClosedOutline`, `spokeCountForSides`, `autoWidth`, `cooling`, and `endPose()` in `es6/spoke-mesh.js`, plus upgraded wide-down/chamfered/capped `Examples/Mechanical/scriberHandle`.
 - Host `xst_instr` benchmark (85 mm `scriberHandle`, 71,697 arcs / 101,093 G-code lines): 4,268 ms, **+40.1 KB** delta peak live RAM above XS baseline (+0.2 KB after GC, 23.6 KB stack peak); `spiralDisk` 15 ms (+2.1 KB); `spiralAnnulus` 11 ms (+2.1 KB). All 1,200 `test-v108.js` checks pass.
+
+### v113 (2026-12-26)
+- Upgraded `es6/spiral-disk.js` with exact integer half-circle per-layer width adjustment (`diskLayerLayout`, `annulusLayerLayout`), variable-width perimeter transition half-circles with outward nozzle nudge, and `chamferTop` support (+ `lod-mesh.js` surface cap).
+- Fixed `ProfiledSpokeMesh` spoke gaps (`go = rfo * gfo`, `gi = rfi * gfi`), defaulted `wo = 0.85, wi = 0.55`, and clamped `autoWidth` to `[0.5, 1.0]` mm.
+- Upgraded `Examples/Mechanical/scriberHandle` (hex `sides=6, n=18, m=5`, real metal-insert 6.5×12 mm knurled bore + 8×6 mm chamfered solid collar, flared opening, 9 mm detent) and added `Examples/Mechanical/scriberCap` (chamfered `spiralDisk` head + 180° snap-bump sleeve).
+- Host `xst_instr` benchmarks (delta live RAM above baseline): `scriberHandle` (140,470 lines) 4,366 ms, **+38.8 KB** delta peak (+9.7 KB after GC, 21.8 KB stack); `scriberCap` (36,629 lines) 463 ms, **+36.1 KB** delta peak (+7.6 KB after GC); `spiralDisk` 18 ms (+14.1 KB); `spiralAnnulus` 18 ms (+14.2 KB). All 1,257 `test-v108.js` checks pass.
+
+### v114 (2026-12-26)
+- Fixed Surface-view `SpiralDisk`/`SpiralAnnulus` center offset (`addSpiralCapSurface` + `placeat(stack)` in `es6/lod-mesh.js`), added full-height conical `rTop` surface support, and added `addProfiledHelixSurface` (`fallback: 0`).
+- Overhauled `es6/spiral-disk.js`: `hl`-ramped perimeter transitions (constant `width = wEff`, `dw === 0`), always outside-in `SpiralAnnulus` (180° per layer, no inner circle, rising `z + hl` inter-layer ramp), targeted nozzle nudge, and optional full-height cone `rTop`.
+- Added single-wall `ProfiledHelix` / `profiledHelix(opts)` (`es6/spoke-mesh.js`, `load("spoke")`, `printInfo`, `plate-snippet.js`).
+- Updated `Examples/Mechanical/scriberHandle` (flush disk/mesh OD + full-height conical top collar) and rebuilt `Examples/Mechanical/scriberCap` as a 4-part ~25 mm OD cap (5L `spiralDisk` + hex `ProfiledSpokeMesh` + 3L `spiralAnnulus` + single-wall `profiledHelix` with 180° snap bumps).
+- Host `xst_instr` benchmarks (arcs + G-code; delta live RAM above baseline): `scriberHandle` (140,522 lines) 7,514 ms, **+33.5 KB** delta peak (+1.8 KB after GC, 20.1 KB stack); `scriberCap` (33,463 lines) 1,455 ms, **+35.1 KB** delta peak (+1.8 KB after GC, 19.5 KB stack); `spiralDisk` 17 ms (+11.7 KB); `spiralAnnulus` 13 ms (+11.8 KB); `profiledHelix` 458 ms (+16.6 KB). All 1,308 `test-v108.js` checks pass.

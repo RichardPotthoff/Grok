@@ -924,17 +924,135 @@ function addProfiledSpokeMeshSurface(tri, blk, pose, tol) {
 }
 
 
-/** v112: surface mesh for SpiralDisk (solid cylinder) and SpiralAnnulus (hollow annular cylinder), with optional 45 deg bottom chamfer. */
+/** v114: surface mesh for ProfiledHelix (single-wall continuous rising helix driven by r(phi, z)). */
+function addProfiledHelixSurface(tri, blk, pose, tol) {
+  const z0 = Number.isFinite(blk.z0) ? blk.z0 : 0;
+  const H = blk.H > 0 ? blk.H : 10;
+  const z1 = z0 + H;
+  const hw = Math.abs(blk.w || 0.75) * 0.5;
+  const TAU = 2 * Math.PI;
+  const evalR = (phi, z) => {
+    const v = blk.r(phi, z);
+    return Math.max(0.05, Array.isArray(v) ? Number(v[0]) : Number(v));
+  };
+
+  const sp = typeof blk.startPose === "function" ? blk.startPose() : [evalR(0, z0), 0, Math.PI / 2, z0];
+  const baseRot = (pose[2] || 0) - (sp[2] || 0);
+  const c0 = Math.cos(baseRot), s0 = Math.sin(baseRot);
+  const cx = pose[0] - (sp[0] * c0 - sp[1] * s0);
+  const cy = pose[1] - (sp[0] * s0 + sp[1] * c0);
+
+  let rMax = 1;
+  for (let k = 0; k <= 4; k++) {
+    const z = z0 + (H * k) / 4;
+    for (let i = 0; i < 8; i++) {
+      const r = evalR((TAU * i) / 8, z) + hw;
+      if (r > rMax) rMax = r;
+    }
+  }
+  const maxAng = 2 * Math.acos(Math.max(-1, 1 - tol / Math.max(rMax, 1e-3)));
+  const nPhi = Math.max(48, Math.min(160, Math.ceil(TAU / Math.max(maxAng, 0.04))));
+  const nZ = Math.max(4, Math.min(120, Math.ceil(H / 0.5)));
+  const epsPhi = 1e-4;
+  const epsZ = Math.min(1e-3, H * 1e-3);
+
+  const cosA = new Float64Array(nPhi);
+  const sinA = new Float64Array(nPhi);
+  const phis = new Float64Array(nPhi);
+  for (let i = 0; i < nPhi; i++) {
+    const phi = (TAU * i) / nPhi;
+    phis[i] = phi;
+    cosA[i] = Math.cos(phi);
+    sinA[i] = Math.sin(phi);
+  }
+
+  const buildWall = (radialOffset, outward) => {
+    const base = tri.verts.length / 6;
+    const sign = outward ? 1 : -1;
+    for (let k = 0; k <= nZ; k++) {
+      const z = z0 + (H * k) / nZ;
+      const zm = Math.max(z0, z - epsZ), zp = Math.min(z1, z + epsZ);
+      const dzDen = Math.max(1e-9, zp - zm);
+      for (let i = 0; i < nPhi; i++) {
+        const phi = phis[i], c = cosA[i], s = sinA[i];
+        const r = Math.max(0.05, evalR(phi, z) + radialOffset);
+        const drdphi = (evalR(phi + epsPhi, z) - evalR(phi - epsPhi, z)) / (2 * epsPhi);
+        const drdz = (evalR(phi, zp) - evalR(phi, zm)) / dzDen;
+        const lx = r * c, ly = r * s;
+        let nlx = sign * (drdphi * s + r * c);
+        let nly = sign * (r * s - drdphi * c);
+        let nlz = sign * (-r * drdz);
+        const nl = Math.hypot(nlx, nly, nlz) || 1;
+        nlx /= nl; nly /= nl; nlz /= nl;
+        tri.addVert(
+          cx + lx * c0 - ly * s0,
+          cy + lx * s0 + ly * c0,
+          z,
+          nlx * c0 - nly * s0,
+          nlx * s0 + nly * c0,
+          nlz,
+        );
+      }
+    }
+    for (let k = 0; k < nZ; k++) {
+      const rA = base + k * nPhi, rB = base + (k + 1) * nPhi;
+      for (let i = 0; i < nPhi; i++) {
+        const i1 = (i + 1) % nPhi;
+        if (outward) {
+          tri.indices.push(rA + i, rA + i1, rB + i1, rA + i, rB + i1, rB + i);
+        } else {
+          tri.indices.push(rA + i, rB + i1, rA + i1, rA + i, rB + i, rB + i1);
+        }
+      }
+    }
+  };
+
+  buildWall(hw, true);
+  buildWall(-hw, false);
+
+  for (const [z, sgn] of [[z1, 1], [z0, -1]]) {
+    const capBase = tri.verts.length / 6;
+    for (let i = 0; i < nPhi; i++) {
+      const phi = phis[i], c = cosA[i], s = sinA[i];
+      const rC = evalR(phi, z);
+      const rOut = Math.max(0.05, rC + hw);
+      const rIn = Math.max(0.05, rC - hw);
+      const ix = rIn * c, iy = rIn * s;
+      const ox = rOut * c, oy = rOut * s;
+      tri.addVert(cx + ix * c0 - iy * s0, cy + ix * s0 + iy * c0, z, 0, 0, sgn);
+      tri.addVert(cx + ox * c0 - oy * s0, cy + ox * s0 + oy * c0, z, 0, 0, sgn);
+    }
+    for (let i = 0; i < nPhi; i++) {
+      const i1 = (i + 1) % nPhi;
+      const in0 = capBase + 2 * i, out0 = in0 + 1;
+      const in1 = capBase + 2 * i1, out1 = in1 + 1;
+      if (sgn > 0) tri.indices.push(in0, out0, out1, in0, out1, in1);
+      else tri.indices.push(in0, out1, out0, in0, in1, out1);
+    }
+  }
+}
+
+/** v114: surface mesh for SpiralDisk and SpiralAnnulus with exact center recovery, optional chamfers, and full-height conical outer wall (rTop). */
 function addSpiralCapSurface(tri, blk, pose, tol, isAnnulus) {
   const TAU = 2 * Math.PI;
-  const cx = pose[0], cy = pose[1];
+  const sp = typeof blk.startPose === "function" ? blk.startPose() : [0, 0, 0, 0];
+  const rot = (pose[2] || 0) - (sp[2] || 0);
+  const cr = Math.cos(rot), sr = Math.sin(rot);
+  const cx = pose[0] - (sp[0] * cr - sp[1] * sr);
+  const cy = pose[1] - (sp[0] * sr + sp[1] * cr);
+
   const z0 = blk.z0 || 0;
   const H = blk.H || (blk.layers * blk.hl) || 0.6;
   const z1 = z0 + H;
   const R = blk.R || 15;
   const rIn = isAnnulus ? Math.max(0, blk.rIn || 0) : 0;
-  const ch = Math.min(blk.chamferBottom || 0, H, Math.max(0, R - rIn - 0.1));
-  const stepAng = 2 * Math.acos(Math.max(-1, 1 - Math.min(tol, R * 0.25) / Math.max(R, 1)));
+  const hasCone = blk.rTop != null && Number.isFinite(blk.rTop) && blk.rTop > 0;
+  const rTop = hasCone ? Math.max(rIn + 0.1, blk.rTop) : null;
+  const maxCh = Math.max(0, R - rIn - 0.1);
+  const chB = Math.min(blk.chamferBottom || 0, H, maxCh);
+  const chT = hasCone ? 0 : Math.min(blk.chamferTop || 0, Math.max(0, H - chB), maxCh);
+  const rMax = Math.max(R, rTop || R);
+  const stepAng = 2 * Math.acos(Math.max(-1, 1 - Math.min(tol, rMax * 0.25) / Math.max(rMax, 1)));
   const N = Math.max(24, Math.min(128, Math.ceil(TAU / Math.max(stepAng, 0.05))));
 
   const cos = new Float64Array(N);
@@ -961,17 +1079,31 @@ function addSpiralCapSurface(tri, blk, pose, tol, isAnnulus) {
     }
   };
 
-  if (ch > 1e-4) {
-    const invS2 = Math.SQRT1_2;
-    addWallRing(R - ch, z0, R, z0 + ch, -invS2, invS2);
-    if (z1 > z0 + ch + 1e-6) addWallRing(R, z0 + ch, R, z1, 0, 1);
+  const invS2 = Math.SQRT1_2;
+  const zMid0 = z0 + chB;
+  const rOutBot = R - chB;
+  let rOutTop;
+  if (hasCone) {
+    const rAtMid0 = H > 1e-9 ? R + (rTop - R) * (chB / H) : R;
+    if (chB > 1e-4) addWallRing(rOutBot, z0, rAtMid0, zMid0, -invS2, invS2);
+    const dr = rTop - rAtMid0;
+    const dz = z1 - zMid0;
+    if (dz > 1e-6) {
+      const len = Math.hypot(dr, dz) || 1;
+      addWallRing(rAtMid0, zMid0, rTop, z1, -dr / len, dz / len);
+    }
+    rOutTop = rTop;
   } else {
-    addWallRing(R, z0, R, z1, 0, 1);
+    const zMid1 = z1 - chT;
+    if (chB > 1e-4) addWallRing(rOutBot, z0, R, zMid0, -invS2, invS2);
+    if (zMid1 > zMid0 + 1e-6) addWallRing(R, zMid0, R, zMid1, 0, 1);
+    if (chT > 1e-4) addWallRing(R, zMid1, R - chT, z1, invS2, invS2);
+    rOutTop = R - chT;
   }
 
   if (isAnnulus && rIn > 1e-4) {
     addWallRing(rIn, z0, rIn, z1, 0, -1);
-    for (const [z, sgn, rOut] of [[z1, 1, R], [z0, -1, R - ch]]) {
+    for (const [z, sgn, rOut] of [[z1, 1, rOutTop], [z0, -1, rOutBot]]) {
       const capBase = tri.verts.length / 6;
       for (let i = 0; i < N; i++) {
         const c = cos[i], s = sin[i];
@@ -987,7 +1119,7 @@ function addSpiralCapSurface(tri, blk, pose, tol, isAnnulus) {
       }
     }
   } else {
-    for (const [z, sgn, rOut] of [[z1, 1, R], [z0, -1, R - ch]]) {
+    for (const [z, sgn, rOut] of [[z1, 1, rOutTop], [z0, -1, rOutBot]]) {
       const centerIdx = tri.verts.length / 6;
       tri.addVert(cx, cy, z, 0, 0, sgn);
       for (let i = 0; i < N; i++) {
@@ -1007,7 +1139,7 @@ function addSpiralCapSurface(tri, blk, pose, tol, isAnnulus) {
 function hasStructuredChild(block) {
   if (!block || typeof block !== "object") return false;
   const t = block.type;
-  if (t === "spine" || t === "helix" || t === "revolvedHelix" || t === "threadShell" || t === "spokemesh" || t === "profiledSpokeMesh" || t === "spiralDisk" || t === "spiralAnnulus" || t === "stack" || t === "placeat") return true;
+  if (t === "spine" || t === "helix" || t === "revolvedHelix" || t === "threadShell" || t === "spokemesh" || t === "profiledSpokeMesh" || t === "profiledHelix" || t === "spiralDisk" || t === "spiralAnnulus" || t === "stack" || t === "placeat") return true;
   if (t === "seq" && Array.isArray(block.items)) return block.items.some(hasStructuredChild);
   return false;
 }
@@ -1035,7 +1167,10 @@ export function surfaceMesh(block, printer = {}) {
     const t = blk.type;
 
     if (t === "placeat") {
-      const dest = typeof blk.destPlain === "function" ? blk.destPlain() : composePose2D(blk.at, startPoseOf(blk.of));
+      // v114: stack already composes each part's startPose(), so pass blk.at (the stack origin) directly
+      const dest = blk.of && blk.of.type === "stack"
+        ? [blk.at[0] || 0, blk.at[1] || 0, blk.at[2] || 0, blk.at[3]]
+        : (typeof blk.destPlain === "function" ? blk.destPlain() : composePose2D(blk.at, startPoseOf(blk.of)));
       const childPose = composePose2D(pose, dest);
       const nextZ = blk.at && blk.at[3] != null ? blk.at[3] : (dest[3] != null ? dest[3] : pose[3]);
       childPose[3] = nextZ;
@@ -1113,6 +1248,12 @@ export function surfaceMesh(block, printer = {}) {
     if (t === "profiledSpokeMesh" && typeof blk.rOuter === "function" && typeof blk.rInner === "function") {
       counts.profiledSpoke = (counts.profiledSpoke || 0) + 1;
       addProfiledSpokeMeshSurface(tri, blk, pose, tol);
+      return;
+    }
+
+    if (t === "profiledHelix" && typeof blk.r === "function") {
+      counts.profiledHelix = (counts.profiledHelix || 0) + 1;
+      addProfiledHelixSurface(tri, blk, pose, tol);
       return;
     }
 

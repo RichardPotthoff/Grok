@@ -25,7 +25,7 @@ import { Ah, Arc, Ata, atato, Block, Helix, Mirror, Orbit, Repeat, Reverse, Scal
 import { asPose, ataArcs, biarc, line } from "./connector.js";
 import { ata } from "./ata.js";
 import {
-  SpokeMesh, ProfiledSpokeMesh, profiledSpokeMesh,
+  SpokeMesh, ProfiledSpokeMesh, profiledSpokeMesh, ProfiledHelix, profiledHelix,
   smoothstep, lerp, rPoly, rD, rDoubleD, rFlute,
   spokeCountForSides, envelopeFromPath, splitClosedOutline, fourierProfile,
 } from "./spoke-mesh.js";
@@ -163,6 +163,8 @@ site.set("spoke", {
   SpokeMesh,
   profiledSpokeMesh,
   ProfiledSpokeMesh,
+  profiledHelix,
+  ProfiledHelix,
   spokeCountForSides,
   envelopeFromPath,
   splitClosedOutline,

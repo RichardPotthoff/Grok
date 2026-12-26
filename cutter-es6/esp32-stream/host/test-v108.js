@@ -620,7 +620,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   const seed = new DrawingRepl(); seed.hasUi = false; seed.consumeResult = false;
   for (const p of Object.keys(EXAMPLES)) { try { await seed.run(EXAMPLES[p], { scriptName: p }); } catch {} }
   const opted = [...seed.modules].filter(([p, e]) => p.startsWith("Examples/") && G.galleryOptIn(e.value)).map(([p]) => p).sort();
-  const want = ["Examples/CookieCutters/brickworkCutter", "Examples/CookieCutters/duckPlate", "Examples/CookieCutters/footballPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/Mechanical/scriberHandle", "Examples/NutsAndBolts/threadShell", "Examples/flangedRing", "Examples/spokeCamPlate"].sort();
+  const want = ["Examples/CookieCutters/brickworkCutter", "Examples/CookieCutters/duckPlate", "Examples/CookieCutters/footballPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/Mechanical/scriberCap", "Examples/Mechanical/scriberHandle", "Examples/NutsAndBolts/threadShell", "Examples/flangedRing", "Examples/spokeCamPlate"].sort();
   ok(JSON.stringify(opted) === JSON.stringify(want), "v108j: seeding registers the 7 cookie-cutter plates + spokeCamPlate (" + opted.join(", ") + ")");
   const pruned = G.pruneGallery({ "Examples/buildPlate": { thumb: null }, "Examples/spokeCamPlate": { thumb: null } }, (p) => EXAMPLES[p] != null);
   ok(!pruned["Examples/buildPlate"] && pruned["Examples/spokeCamPlate"], "v108j: stale Examples entries are pruned");
@@ -1010,7 +1010,7 @@ if (!ONLY) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v112-20261226") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v114-20261226") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1099,7 +1099,7 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v112-20261226"), "v108p: SW cache name (v109c)");
+  ok(sw.includes("cutter-offline-v114-20261226"), "v108p: SW cache name (v109c)");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
@@ -1142,7 +1142,7 @@ if (section("v109")) {
   }
   ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v112-20261226"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v114-20261226"), "v109: SW cache name");
 }
 
 
@@ -1184,7 +1184,7 @@ if (section("v109a")) {
   ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
   ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
   const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(swa.includes("cutter-offline-v112-20261226"), "v109a: SW cache name (v109b)");
+  ok(swa.includes("cutter-offline-v114-20261226"), "v109a: SW cache name (v109b)");
 }
 
 
@@ -1894,7 +1894,7 @@ if (section("v112")) {
         if (ex.hl === 0 && ex.dhl === 0 && s > 0.1) wipes++;
         if (Math.abs(da) > 0.1) {
           const rArc = Math.abs(s / da);
-          if (Math.abs(rArc - 0.5 * w) < 1e-6 && Math.abs(Math.abs(da) - Math.PI) < 1e-6) {
+          if (Math.abs(rArc - 0.5 * ex.width) < 1e-6 && Math.abs(Math.abs(da) - Math.PI) < 1e-6) {
             rHalfArcs++;
             if (Math.hypot(nx, ny) < 1e-6) {
               if (nz < 0.3) { hitCenter0 = true; l0InwardSign = Math.sign(da); }
@@ -1953,7 +1953,7 @@ if (section("v112")) {
       x = nx; y = ny; th += da; z = nz;
     }
     ok(l0SpiralFirstR > l0SpiralLastR + 2, "v112: SpiralAnnulus even layer spirals outside->inside (" + l0SpiralFirstR.toFixed(2) + "->" + l0SpiralLastR.toFixed(2) + ")");
-    ok(l1SpiralLastR > l1SpiralFirstR + 2, "v112: SpiralAnnulus odd layer spirals inside->outside (" + l1SpiralFirstR.toFixed(2) + "->" + l1SpiralLastR.toFixed(2) + ")");
+    ok(l1SpiralFirstR > l1SpiralLastR + 2, "v112: SpiralAnnulus odd layer spirals outside->inside (v114) (" + l1SpiralFirstR.toFixed(2) + "->" + l1SpiralLastR.toFixed(2) + ")");
     const ep = ann.endPose();
     ok(Math.hypot(x - ep[0], y - ep[1]) < 1e-5 && Math.abs(z - ep[3]) < 1e-6, "v112: SpiralAnnulus endPose matches final turtle pose");
     const m = L.surfaceMesh(placeat([100, 100, 0], ann), { tol: 0.05 });
@@ -2058,9 +2058,9 @@ if (section("v112")) {
 
     // Verify wide-side down + inside detent groove
     const meshPart = ex.handle.parts[1];
-    ok(meshPart.rOuter(0, 2) > meshPart.rOuter(0, 83) + 3,
-      "v112: scriberHandle is flipped wide-side down (bottom r=" + meshPart.rOuter(0, 2).toFixed(2) + " > top r=" + meshPart.rOuter(0, 83).toFixed(2) + ")");
-    ok(meshPart.rInner(0, 3.8) > meshPart.rInner(0, 12) + 0.35,
+    ok(meshPart.rOuter(0, 2) > meshPart.rOuter(0, 78) + 2.8,
+      "v112: scriberHandle is flipped wide-side down (bottom r=" + meshPart.rOuter(0, 2).toFixed(2) + " > top r=" + meshPart.rOuter(0, 78).toFixed(2) + ")");
+    ok(meshPart.rInner(0, 9.0) > meshPart.rInner(0, 16) + 0.35,
       "v112: scriberHandle has inside detent notch near bottom bore");
 
     const sm = L.surfaceMesh(ex.block, { tol: 0.05 });
@@ -2073,6 +2073,421 @@ if (section("v112")) {
     ok(plateSrc.includes("spiralAnnulus") && plateSrc.includes("fourierProfile"), "v112: plate-snippet auto-imports v112 helpers");
     await repl.run(plateSrc, { scriptName: "scriberPlateV112" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 3000, "v112: generated v112 scriberPlate script runs cleanly");
+  }
+}
+
+
+// ---- v113: Exact half-circle spiral transitions, spoke gap fix, autoWidth [0.5, 1.0], hex scriberHandle & scriberCap ----
+if (section("v113")) {
+  const { readFileSync } = await import("node:fs");
+  const S = await import("../../es6/spoke-mesh.js");
+  const D = await import("../../es6/spiral-disk.js");
+  const W = await import("../../es6/brickwork.js");
+  const L = await import("../../es6/lod-mesh.js");
+  const P = await import("../../es6/plate-snippet.js");
+  const { placeat } = await import("../../es6/blocks.js");
+  const { DrawingRepl, EXAMPLES } = await import("../../es6/drawing-repl.js");
+
+  // (a) SpiralDisk: exact integer half-circles (zero fractional clip arcs), variable-width (0->wEff, wEff->0) transitions + outward nudge
+  {
+    const R = 10, w = 0.65, hl = 0.2;
+    const lay = D.diskLayerLayout(R, w);
+    near(R, (lay.K + 1.5) * lay.wEff, "v113: diskLayerLayout R = (K + 1.5) * wEff exact", 1e-9);
+    const disk = D.spiralDisk({ R, layers: 2, hl, z0: 0, w, chamferBottom: 0.4 });
+    let [x, y, th, z] = disk.startPose();
+    let maxDa = 0, spiralHalfCircles = 0, fractionalSpiral = 0;
+    let rampUp = 0, rampDown = 0, nudgedStart = 0;
+    for (const [s, da, ex] of disk.arcs()) {
+      if (Math.abs(da) > maxDa) maxDa = Math.abs(da);
+      const h = 0.5 * da, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+      const nx = x + ch * Math.cos(th + h), ny = y + ch * Math.sin(th + h);
+      const nz = ex && ex.z != null ? ex.z : z + ((ex && ex.dz) || 0);
+      if (ex && ex.width > 0 && ex.hl > 0 && Math.abs(da) > 0.1) {
+        // v114: spiral transitions ramp hl (dhl !== 0) with constant width (dw === 0)
+        if (Math.abs(Math.abs(da) - Math.PI) < 1e-6 && ex.dhl !== 0) {
+          ok(ex.dw === 0, "v113: SpiralDisk transition arc keeps constant width (dw=0, hl-ramped in v114)");
+          if (ex.dhl > 0) {
+            rampUp++;
+            const r0 = Math.hypot(x, y);
+            const Rk = nz < 0.3 ? R - 0.3 : R - 0.1;
+            const l = D.diskLayerLayout(Rk, w);
+            if (r0 > l.RoutEdge + 0.05 * l.wEff) nudgedStart++;
+          } else {
+            rampDown++;
+          }
+          spiralHalfCircles++;
+        } else if (Math.abs(Math.abs(da) - Math.PI) < 1e-6) {
+          spiralHalfCircles++;
+        } else {
+          // Perimeter circle arcs have constant radius from origin
+          const rStart = Math.hypot(x, y), rEnd = Math.hypot(nx, ny);
+          if (Math.abs(rStart - rEnd) > 1e-4) fractionalSpiral++;
+        }
+      }
+      x = nx; y = ny; th += da; z = nz;
+    }
+    ok(fractionalSpiral === 0, "v113: SpiralDisk has zero fractional spiral clip arcs (got " + fractionalSpiral + ")");
+    ok(rampUp === 2 && rampDown === 2, "v113: SpiralDisk emits 1 ramp-up and 1 ramp-down transition per layer (" + rampUp + "/" + rampDown + ")");
+    ok(nudgedStart === 2, "v113: SpiralDisk transition starts nudged outward against perimeter (" + nudgedStart + ")");
+    ok(maxDa <= Math.PI + 1e-6, "v113: SpiralDisk all arcs have |da| <= pi");
+    const ep = disk.endPose();
+    ok(Math.hypot(x - ep[0], y - ep[1]) < 1e-5 && Math.abs(z - ep[3]) < 1e-6, "v113: SpiralDisk exact endPose with chamferBottom");
+  }
+
+  // (b) SpiralAnnulus: exact half-circles, 0->w/2->w and w->w/2->0 transitions on both layers, chamferTop support
+  {
+    const R = 12, rIn = 5, w = 0.65, hl = 0.2;
+    const lay = D.annulusLayerLayout(R, rIn, w);
+    near(R - rIn, (lay.Nfill + 1) * lay.wEff, "v113: annulusLayerLayout W = (Nfill + 1) * wEff exact (v114 no inner circle)", 1e-9);
+    const ann = D.spiralAnnulus({ R, rIn, layers: 4, hl, z0: 0, w, chamferBottom: 0.4, chamferTop: 0.4 });
+    let [x, y, th, z] = ann.startPose();
+    let maxDa = 0, fractionalSpiral = 0, rampUp = 0, rampDown = 0;
+    for (const [s, da, ex] of ann.arcs()) {
+      if (Math.abs(da) > maxDa) maxDa = Math.abs(da);
+      const h = 0.5 * da, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+      const nx = x + ch * Math.cos(th + h), ny = y + ch * Math.sin(th + h);
+      const nz = ex && ex.z != null ? ex.z : z + ((ex && ex.dz) || 0);
+      if (ex && ex.width > 0 && ex.hl > 0 && Math.abs(da) > 0.1) {
+        if (Math.abs(Math.abs(da) - Math.PI) < 1e-6 && ex.dhl !== 0) {
+          ok(ex.dw === 0, "v113: SpiralAnnulus transition arc keeps constant width (dw=0, hl-ramped in v114)");
+          if (ex.dhl > 0) rampUp++; else rampDown++;
+        } else if (Math.abs(Math.abs(da) - Math.PI) > 1e-6 && ex.dhl === 0) {
+          const rStart = Math.hypot(x, y), rEnd = Math.hypot(nx, ny);
+          if (Math.abs(rStart - rEnd) > 1e-4) fractionalSpiral++;
+        }
+      }
+      x = nx; y = ny; th += da; z = nz;
+    }
+    ok(fractionalSpiral === 0, "v113: SpiralAnnulus has zero fractional spiral clip arcs");
+    ok(rampUp === 8 && rampDown === 8, "v113: SpiralAnnulus emits 2 ramp-up and 2 ramp-down half-circles per layer (" + rampUp + "/" + rampDown + ")");
+    ok(maxDa <= Math.PI + 1e-6, "v113: SpiralAnnulus all arcs have |da| <= pi");
+    const ep = ann.endPose();
+    ok(Math.hypot(x - ep[0], y - ep[1]) < 1e-5 && Math.abs(z - ep[3]) < 1e-6, "v113: SpiralAnnulus exact endPose with bottom+top chamfers");
+    const sm = L.surfaceMesh(placeat([100, 100, 0], ann), { tol: 0.05 });
+    ok(sm.kind === "surface" && sm.counts.fallback === 0 && sm.counts.spiralCap === 1, "v113: surfaceMesh(SpiralAnnulus + chamferTop) fallback=0");
+  }
+
+  // (c) ProfiledSpokeMesh: gap fix (go = rfo*gfo, gi = rfi*gfi), wo > wi defaults, autoWidth clamped to [0.5, 1.0] mm
+  {
+    const defMesh = S.profiledSpokeMesh({ rOuter: 10, rInner: 5, H: 1.0, hl: 0.2, n: 18, m: 5 });
+    near(defMesh.wo, 0.85, "v113: ProfiledSpokeMesh default wo = 0.85", 1e-9);
+    near(defMesh.wi, 0.55, "v113: ProfiledSpokeMesh default wi = 0.55", 1e-9);
+    near(defMesh.minWidth, 0.5, "v113: ProfiledSpokeMesh default minWidth = 0.5", 1e-9);
+    near(defMesh.maxWidth, 1.0, "v113: ProfiledSpokeMesh default maxWidth = 1.0", 1e-9);
+
+    // Over-packed mesh must clamp autoWidth to >= 0.5 mm (0.35 mm nozzle floor)
+    const packed = S.profiledSpokeMesh({ rOuter: 5, rInner: 3, H: 0.6, hl: 0.2, n: 24, m: 5, wo: 0.9, wi: 0.7, autoWidth: true });
+    let minW = Infinity, maxW = 0;
+    for (const [, , ex] of packed.arcs()) {
+      if (ex && ex.width > 0) {
+        if (ex.width < minW) minW = ex.width;
+        if (ex.width > maxW) maxW = ex.width;
+      }
+    }
+    ok(minW >= 0.5 - 1e-9 && maxW <= 1.0 + 1e-9, "v113: autoWidth stays in [0.5, 1.0] mm (min=" + minW.toFixed(3) + ", max=" + maxW.toFixed(3) + ")");
+
+    // Spoke gap fix: with rfo=1, gfo=0.5, go should be 0.5 mm (not gfo*wo+rfo = 1.425 mm)
+    // Verify via endPose() vs SpokeMesh-equivalent phiEnd offset
+    const gapMesh = S.profiledSpokeMesh({ rOuter: 10, rInner: 5, H: 0.6, hl: 0.2, n: 18, m: 5, rfo: 1.0, gfo: 0.5, wo: 0.85, wi: 0.55 });
+    const ep = gapMesh.endPose();
+    let [x, y, th, z] = gapMesh.startPose();
+    for (const [s, da, ex] of gapMesh.arcs()) {
+      const h = 0.5 * da, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+      x += ch * Math.cos(th + h); y += ch * Math.sin(th + h); th += da;
+      z += (ex && ex.dz) || 0;
+    }
+    ok(Math.hypot(x - ep[0], y - ep[1]) < 0.05 && Math.abs(z - ep[3]) < 1e-5, "v113: ProfiledSpokeMesh endPose matches arcs() with fixed go=rfo*gfo");
+  }
+
+  // (d) Upgraded hexagonal Examples/Mechanical/scriberHandle (real metal insert dims + chamfered collar + flared opening + 9 mm detent)
+  {
+    const repl = new DrawingRepl();
+    repl.consumeResult = false;
+    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "Examples/Mechanical/scriberHandle" });
+    const ex = repl.result;
+    ok(ex && ex.params.sides.value === 6 && ex.params.targetN.value === 18 && ex.params.m.value === 5,
+      "v113: scriberHandle defaults to hexagonal sides=6, n=18, m=5");
+    ok(ex.params.wo.value === 0.85 && ex.params.wi.value === 0.55,
+      "v113: scriberHandle defaults to wider outer bead (0.85) than inner (0.55)");
+    const meshPart = ex.handle.parts[1];
+    const collarPart = ex.handle.parts[2];
+    ok(meshPart.n === 18 && meshPart.m === 5, "v113: scriberHandle mesh has n=18, m=5 (3 spokes per hex flat)");
+    ok(meshPart.rInner(0, 0.2) > meshPart.rInner(0, 4.0) + 0.4, "v113: scriberHandle has flared bottom entry chamfer");
+    ok(meshPart.rInner(0, 9.0) > meshPart.rInner(0, 16.0) + 0.35, "v113: scriberHandle has inside detent groove at z=9 mm");
+    near(meshPart.rInner(0, 73), 3.25, "v113: scriberHandle knurled bore radius = 3.25 mm (6.5 mm dia)", 0.05);
+    near(collarPart.rIn, 4.0, "v113: scriberHandle top solid collar bore radius = 4.0 mm (8.0 mm dia)", 1e-6);
+    ok(collarPart.rTop != null && collarPart.rTop < collarPart.R && Math.abs(collarPart.H - 6.0) < 1e-6, "v113: scriberHandle top collar is 6 mm conical spiralAnnulus (v114)");
+    const sm = L.surfaceMesh(ex.block, { tol: 0.05 });
+    ok(sm.kind === "surface" && sm.counts.fallback === 0 && sm.counts.spiralCap === 2 && sm.counts.profiledSpoke === 1,
+      "v113: scriberHandle surfaceMesh fallback=0 (tris=" + (sm.indices.length / 3) + ")");
+  }
+
+  // (e) Examples/Mechanical/scriberCap (upgraded to 4-part design in v114)
+  {
+    ok(typeof EXAMPLES["Examples/Mechanical/scriberCap"] === "string", "v113: Examples/Mechanical/scriberCap registered");
+    const repl = new DrawingRepl();
+    repl.consumeResult = false;
+    await repl.run(EXAMPLES["Examples/Mechanical/scriberCap"], { scriptName: "Examples/Mechanical/scriberCap" });
+    const ex = repl.result;
+    ok(ex && ex.gallery === true && ex.cap && ex.cap.type === "stack" && ex.cap.parts.length === 4,
+      "v113: scriberCap opts into Gallery and stacks 4 parts (v114)");
+    const sm = L.surfaceMesh(ex.block, { tol: 0.05 });
+    ok(sm.kind === "surface" && sm.counts.fallback === 0,
+      "v113: scriberCap surfaceMesh fallback=0 (tris=" + (sm.indices.length / 3) + ")");
+    const snip = ex.snippet({ bodyH: 10, bumpHeight: 0.5 });
+    const plateSrc = P.buildNewPlateScript(snip, { name: "scriberCapPlate", x: 100, y: 100 });
+    await repl.run(plateSrc, { scriptName: "scriberCapPlate" });
+    ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v113: generated scriberCap plate script runs cleanly");
+    const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
+    ok(sw.includes("cutter-offline-v114-20261226"), "v113: SW cache bumped to v114");
+  }
+}
+
+
+
+// ---- v114: Surface-view disk offset fix, hl-ramped spirals, outside-in SpiralAnnulus, conical rTop, ProfiledHelix, flush scriberHandle & 4-part scriberCap ----
+if (section("v114")) {
+  const { readFileSync } = await import("node:fs");
+  const S = await import("../../es6/spoke-mesh.js");
+  const D = await import("../../es6/spiral-disk.js");
+  const W = await import("../../es6/brickwork.js");
+  const L = await import("../../es6/lod-mesh.js");
+  const P = await import("../../es6/plate-snippet.js");
+  const { placeat } = await import("../../es6/blocks.js");
+  const { stack } = await import("../../es6/place.js");
+  const { DrawingRepl, EXAMPLES } = await import("../../es6/drawing-repl.js");
+
+  // Helper: bounding-box center of a surfaceMesh in XY
+  const meshCenterXY = (sm) => {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    const v = sm.vertices;
+    for (let i = 0; i < v.length; i += 6) {
+      if (v[i] < minX) minX = v[i];
+      if (v[i] > maxX) maxX = v[i];
+      if (v[i + 1] < minY) minY = v[i + 1];
+      if (v[i + 1] > maxY) maxY = v[i + 1];
+    }
+    return { cx: 0.5 * (minX + maxX), cy: 0.5 * (minY + maxY), minX, maxX, minY, maxY };
+  };
+
+  // (a) addSpiralCapSurface alignment fix: stacked disk + mesh + annulus placed at (100, 100) ALL center at exact (100, 100)
+  {
+    const disk = D.spiralDisk({ R: 12, layers: 3, hl: 0.2, z0: 0, w: 0.8 });
+    const mesh = S.profiledSpokeMesh({ rOuter: 11.6, rInner: 5.3, H: 4, hl: 0.2, z0: 0.6, n: 18, m: 5, wo: 0.8, wi: 0.6 });
+    const ann = D.spiralAnnulus({ R: 12, rIn: 5, layers: 3, hl: 0.2, z0: 4.6, w: 0.8 });
+    const placed = placeat([100, 100, 0], stack(disk, mesh, ann));
+    const sm = L.surfaceMesh(placed, { tol: 0.05 });
+    ok(sm.kind === "surface" && sm.counts.fallback === 0 && sm.counts.spiralCap === 2 && sm.counts.profiledSpoke === 1,
+      "v114: stacked disk+mesh+annulus surfaceMesh fallback=0");
+    // Check each Z band individually: bottom disk (z<=0.6), mesh (0.6<z<4.6), top annulus (z>=4.6)
+    const bandCenter = (zMin, zMax) => {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, cnt = 0;
+      const v = sm.vertices;
+      for (let i = 0; i < v.length; i += 6) {
+        const z = v[i + 2];
+        if (z >= zMin - 1e-4 && z <= zMax + 1e-4) {
+          if (v[i] < minX) minX = v[i];
+          if (v[i] > maxX) maxX = v[i];
+          if (v[i + 1] < minY) minY = v[i + 1];
+          if (v[i + 1] > maxY) maxY = v[i + 1];
+          cnt++;
+        }
+      }
+      return { cx: 0.5 * (minX + maxX), cy: 0.5 * (minY + maxY), rx: 0.5 * (maxX - minX), cnt };
+    };
+    const bDisk = bandCenter(0, 0.59);
+    const bMesh = bandCenter(0.7, 4.5);
+    const bAnn = bandCenter(4.61, 5.2);
+    ok(bDisk.cnt > 40 && Math.abs(bDisk.cx - 100) < 0.1 && Math.abs(bDisk.cy - 100) < 0.1,
+      "v114: SpiralDisk in surfaceMesh centered at (100,100) (got " + bDisk.cx.toFixed(3) + "," + bDisk.cy.toFixed(3) + ")");
+    ok(bMesh.cnt > 40 && Math.abs(bMesh.cx - 100) < 0.1 && Math.abs(bMesh.cy - 100) < 0.1,
+      "v114: ProfiledSpokeMesh in surfaceMesh centered at (100,100) (got " + bMesh.cx.toFixed(3) + "," + bMesh.cy.toFixed(3) + ")");
+    ok(bAnn.cnt > 40 && Math.abs(bAnn.cx - 100) < 0.1 && Math.abs(bAnn.cy - 100) < 0.1,
+      "v114: SpiralAnnulus in surfaceMesh centered at (100,100) (got " + bAnn.cx.toFixed(3) + "," + bAnn.cy.toFixed(3) + ")");
+    near(bDisk.rx, bMesh.rx, "v114: flush SpiralDisk & ProfiledSpokeMesh outer radius match", 0.08);
+    near(bAnn.rx, bMesh.rx, "v114: flush SpiralAnnulus & ProfiledSpokeMesh outer radius match", 0.08);
+  }
+
+  // (b) SpiralDisk: constant width (dw===0), hl-ramped transitions, nudge ONLY on first half-turn (NOT return half-turn)
+  {
+    const R = 10, w = 0.65, hl = 0.2;
+    const disk = D.spiralDisk({ R, layers: 2, hl, z0: 0, w });
+    const lay = D.diskLayerLayout(R, w);
+    let [x, y, th, z] = disk.startPose();
+    let anyDw = 0, hlUp = 0, hlDown = 0, nudgedIn = 0, unNudgedOut = 0;
+    for (const [s, da, ex] of disk.arcs()) {
+      const h = 0.5 * da, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+      const nx = x + ch * Math.cos(th + h), ny = y + ch * Math.sin(th + h);
+      const nz = ex && ex.z != null ? ex.z : z + ((ex && ex.dz) || 0);
+      if (ex && ex.width > 0) {
+        if (ex.dw !== 0) anyDw++;
+        if (Math.abs(Math.abs(da) - Math.PI) < 1e-6 && ex.dhl !== 0) {
+          near(ex.width, lay.wEff, "v114: SpiralDisk transition keeps width = wEff", 1e-9);
+          if (ex.dhl > 0) {
+            hlUp++;
+            if (Math.hypot(x, y) > lay.RoutEdge + 0.05 * lay.wEff) nudgedIn++;
+          } else {
+            hlDown++;
+            if (Math.abs(Math.hypot(nx, ny) - lay.RoutEdge) < 1e-6) unNudgedOut++;
+          }
+        }
+      }
+      x = nx; y = ny; th += da; z = nz;
+    }
+    ok(anyDw === 0, "v114: SpiralDisk has dw === 0 everywhere (flow controlled via hl)");
+    ok(hlUp === 2 && hlDown === 2, "v114: SpiralDisk has 1 hl-ramp-up and 1 hl-ramp-down per layer");
+    ok(nudgedIn === 2, "v114: SpiralDisk inward entry half-turn is nudged outward (" + nudgedIn + ")");
+    ok(unNudgedOut === 2, "v114: SpiralDisk outward return half-turn is NOT nudged (" + unNudgedOut + ")");
+    const ep = disk.endPose();
+    ok(Math.hypot(x - ep[0], y - ep[1]) < 1e-5 && Math.abs(z - ep[3]) < 1e-6, "v114: SpiralDisk exact endPose");
+  }
+
+  // (c) SpiralAnnulus: always outside->inside (rotated 180 deg), no inner circle, rising z+hl inter-layer ramp, constant width, full cone rTop
+  {
+    const R = 10, rTop = 7, rIn = 4, w = 0.65, hl = 0.2;
+    const ann = D.spiralAnnulus({ R, rTop, rIn, layers: 6, hl, z0: 0, w });
+    let [x, y, th, z] = ann.startPose();
+    let anyDw = 0, risingZCount = 0, innerCircleCount = 0;
+    const layerFirstR = new Map(), layerLastR = new Map(), layerStartX = new Map();
+    for (const [s, da, ex] of ann.arcs()) {
+      const h = 0.5 * da, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+      const nx = x + ch * Math.cos(th + h), ny = y + ch * Math.sin(th + h);
+      const nz = ex && ex.z != null ? ex.z : z + ((ex && ex.dz) || 0);
+      if (ex && ex.width > 0) {
+        if (ex.dw !== 0) anyDw++;
+        if (ex.dz > 1e-6 && ex.dhl > 1e-6) risingZCount++;
+        const k = Math.max(0, Math.round(nz / hl) - 1);
+        const r0 = Math.hypot(x, y), r1 = Math.hypot(nx, ny);
+        if (Math.abs(Math.abs(da) - Math.PI) < 1e-6 && ex.hl > 0) {
+          if (!layerFirstR.has(k)) { layerFirstR.set(k, r0); layerStartX.set(k, x); }
+          layerLastR.set(k, r1);
+        }
+        // Check for any separate inner full-circle bead (constant r near rIn + w/2 with |da| != pi and dhl == 0)
+        if (Math.abs(r0 - r1) < 1e-5 && r0 < rIn + w && Math.abs(da) > 0.2 && Math.abs(Math.abs(da) - Math.PI) > 1e-3) {
+          innerCircleCount++;
+        }
+      }
+      x = nx; y = ny; th += da; z = nz;
+    }
+    ok(anyDw === 0, "v114: SpiralAnnulus has dw === 0 everywhere");
+    ok(risingZCount >= 5, "v114: SpiralAnnulus layers k>0 have rising z+hl lead-in ramp (" + risingZCount + ")");
+    ok(innerCircleCount === 0, "v114: SpiralAnnulus has NO separate inner full-circle bead");
+    for (let k = 0; k < 6; k++) {
+      ok(layerFirstR.get(k) > layerLastR.get(k) + 1.0,
+        "v114: SpiralAnnulus layer " + k + " prints outside->inside (" + layerFirstR.get(k).toFixed(2) + "->" + layerLastR.get(k).toFixed(2) + ")");
+    }
+    ok(layerStartX.get(0) > 0 && layerStartX.get(1) < 0 && layerStartX.get(2) > 0,
+      "v114: SpiralAnnulus alternates 0 deg / 180 deg start per layer");
+    // Cone taper: layer 5 outer start radius < layer 0 outer start radius - 2.5
+    ok(layerFirstR.get(0) > layerFirstR.get(5) + 2.5,
+      "v114: SpiralAnnulus rTop creates full-height cone (" + layerFirstR.get(0).toFixed(2) + "->" + layerFirstR.get(5).toFixed(2) + ")");
+    const ep = ann.endPose();
+    ok(Math.hypot(x - ep[0], y - ep[1]) < 1e-5 && Math.abs(z - ep[3]) < 1e-6, "v114: SpiralAnnulus conical endPose matches arcs()");
+    const sm = L.surfaceMesh(placeat([100, 100, 0], ann), { tol: 0.05 });
+    ok(sm.kind === "surface" && sm.counts.fallback === 0 && sm.counts.spiralCap === 1,
+      "v114: conical SpiralAnnulus surfaceMesh fallback=0");
+    // Verify cone outer radius at top z=1.2 is rTop=7, at bottom z=0 is R=10
+    let maxRBot = 0, maxRTop = 0;
+    for (let i = 0; i < sm.vertices.length; i += 6) {
+      const rr = Math.hypot(sm.vertices[i] - 100, sm.vertices[i + 1] - 100);
+      const zz = sm.vertices[i + 2];
+      if (zz < 0.05 && rr > maxRBot) maxRBot = rr;
+      if (zz > 1.15 && rr > maxRTop) maxRTop = rr;
+    }
+    near(maxRBot, R, "v114: conical SpiralAnnulus surfaceMesh bottom R=10", 0.05);
+    near(maxRTop, rTop, "v114: conical SpiralAnnulus surfaceMesh top rTop=7", 0.05);
+  }
+
+  // (d) ProfiledHelix: single-wall rising helix, k=2 snap protrusions, exact endPose, printInfo, surfaceMesh fallback=0
+  {
+    const rFn = S.fourierProfile({
+      base: (z) => 4.0 + 0.3 * Math.exp(-Math.pow((z - 8) / 1.0, 2)),
+      harmonics: [{ k: 2, amp: (z) => 0.3 * Math.exp(-Math.pow((z - 8) / 1.0, 2)) }],
+    });
+    const hx = S.profiledHelix({ r: rFn, H: 10, hl: 0.2, z0: 2, w: 0.75, nSeg: 32, cooling: { speed: 20, minSpeed: 6, kCool: 0.05 } });
+    let [x, y, th, z] = hx.startPose();
+    let minZ = z, maxZ = z, count = 0;
+    for (const [s, da, ex] of hx.arcs()) {
+      const h = 0.5 * da, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+      x += ch * Math.cos(th + h); y += ch * Math.sin(th + h); th += da;
+      z += (ex && ex.dz) || 0;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+      count++;
+    }
+    ok(count > 1000, "v114: ProfiledHelix emits smooth biarc segments (" + count + ")");
+    near(minZ, 2.0, "v114: ProfiledHelix minZ = z0", 1e-5);
+    near(maxZ, 12.0, "v114: ProfiledHelix maxZ = z0 + H", 1e-5);
+    const ep = hx.endPose();
+    ok(Math.hypot(x - ep[0], y - ep[1]) < 0.02 && Math.abs(z - ep[3]) < 1e-5,
+      "v114: ProfiledHelix endPose matches final turtle pose");
+    const pi = W.printInfo(hx);
+    ok(pi.volume > 150 && pi.volume < 300, "v114: printInfo(ProfiledHelix) volume reasonable (" + pi.volume.toFixed(1) + " mm^3)");
+    const sm = L.surfaceMesh(placeat([100, 100, 0], hx), { tol: 0.05 });
+    ok(sm.kind === "surface" && sm.counts.fallback === 0 && sm.counts.profiledHelix === 1,
+      "v114: ProfiledHelix surfaceMesh fallback=0 (tris=" + (sm.indices.length / 3) + ")");
+    const ctr = meshCenterXY(sm);
+    ok(Math.abs(ctr.cx - 100) < 0.05 && Math.abs(ctr.cy - 100) < 0.05,
+      "v114: ProfiledHelix surfaceMesh centered at (100,100)");
+  }
+
+  // (e) Flush Examples/Mechanical/scriberHandle (flush OD + full top cone)
+  {
+    const repl = new DrawingRepl();
+    repl.consumeResult = false;
+    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "Examples/Mechanical/scriberHandle" });
+    const ex = repl.result;
+    const [botCap, meshPart, topCollar] = ex.handle.parts;
+    near(botCap.R, meshPart.rOuter(0, botCap.H) + meshPart.wo * 0.5, "v114: scriberHandle bottom spiralAnnulus flush with mesh outer edge", 1e-6);
+    near(topCollar.R, meshPart.rOuter(0, topCollar.z0) + meshPart.wo * 0.5, "v114: scriberHandle top conical collar flush with mesh outer edge", 1e-6);
+    ok(topCollar.rTop != null && topCollar.rTop < topCollar.R - 0.5 && topCollar.rTop > topCollar.rIn + 0.9,
+      "v114: scriberHandle top collar tapers as full cone (R=" + topCollar.R.toFixed(2) + " -> rTop=" + topCollar.rTop.toFixed(2) + ")");
+    const sm = L.surfaceMesh(ex.block, { tol: 0.05 });
+    const ctr = meshCenterXY(sm);
+    ok(sm.counts.fallback === 0 && Math.abs(ctr.cx - 100) < 0.1 && Math.abs(ctr.cy - 100) < 0.1,
+      "v114: scriberHandle surfaceMesh centered at (100,100) with fallback=0");
+  }
+
+  // (f) 4-part Examples/Mechanical/scriberCap (~25 mm OD, 5L disk + hex spoke mesh + 3L annulus + single-wall profiledHelix)
+  {
+    const repl = new DrawingRepl();
+    repl.consumeResult = false;
+    await repl.run(EXAMPLES["Examples/Mechanical/scriberCap"], { scriptName: "Examples/Mechanical/scriberCap" });
+    const ex = repl.result;
+    ok(ex && ex.gallery === true && ex.cap && ex.cap.type === "stack" && ex.cap.parts.length === 4,
+      "v114: scriberCap has 4 stacked parts");
+    const [base, body, trans, sleeve] = ex.cap.parts;
+    ok(base.type === "spiralDisk" && base.layers === 5 && base.R >= 12.0,
+      "v114: scriberCap Part 1 is 5-layer spiralDisk (OD=" + (2 * base.R).toFixed(1) + " mm)");
+    ok(body.type === "profiledSpokeMesh" && body.n === 18 && body.m === 5,
+      "v114: scriberCap Part 2 is hex ProfiledSpokeMesh (n=18, m=5)");
+    near(base.R, body.rOuter(0, base.H) + body.wo * 0.5, "v114: scriberCap base disk flush with hex body outer edge", 1e-6);
+    ok(trans.type === "spiralAnnulus" && trans.layers === 3 && trans.R === base.R,
+      "v114: scriberCap Part 3 is 3-layer flush spiralAnnulus");
+    ok(sleeve.type === "profiledHelix", "v114: scriberCap Part 4 is single-wall profiledHelix");
+    // Cap inner bore slightly smaller than helix inner bore for solid support
+    const rHelixIn = sleeve.r(Math.PI / 2, sleeve.z0 + 1) - sleeve.w * 0.5;
+    ok(trans.rIn < rHelixIn - 0.2, "v114: scriberCap transition ID (" + trans.rIn.toFixed(2) + ") < helix ID (" + rHelixIn.toFixed(2) + ") for support");
+    // 180 deg opposing snap protrusions at detentZ = 9 mm
+    const bumpZ = sleeve.z0 + 9.0;
+    const r0 = sleeve.r(0, bumpZ), r90 = sleeve.r(Math.PI / 2, bumpZ), r180 = sleeve.r(Math.PI, bumpZ);
+    near(r0, r180, "v114: scriberCap helix snap bumps symmetric 180 deg apart", 1e-6);
+    ok(r0 > r90 + 0.45, "v114: scriberCap helix snap bumps protrude at 0/180 deg (" + r0.toFixed(2) + " vs " + r90.toFixed(2) + ")");
+    // SurfaceMesh fallback=0 and all 4 parts centered at (100, 100)
+    const sm = L.surfaceMesh(ex.block, { tol: 0.05 });
+    ok(sm.kind === "surface" && sm.counts.fallback === 0 && sm.counts.spiralCap === 2 && sm.counts.profiledSpoke === 1 && sm.counts.profiledHelix === 1,
+      "v114: scriberCap surfaceMesh fallback=0 (2 spiralCap + 1 profiledSpoke + 1 profiledHelix, tris=" + (sm.indices.length / 3) + ")");
+    const ctr = meshCenterXY(sm);
+    ok(Math.abs(ctr.cx - 100) < 0.1 && Math.abs(ctr.cy - 100) < 0.1,
+      "v114: scriberCap surfaceMesh centered at (100,100) (got " + ctr.cx.toFixed(3) + "," + ctr.cy.toFixed(3) + ")");
+    const snip = ex.snippet({ rCap: 13, bumpHeight: 0.5 });
+    ok(snip.includes("profiledHelix(") && snip.includes("spiralAnnulus("), "v114: scriberCap snippet emits all 4 parts");
+    const plateSrc = P.buildNewPlateScript(snip, { name: "scriberCapPlateV114", x: 100, y: 100 });
+    ok(plateSrc.includes("profiledHelix"), "v114: plate-snippet auto-imports profiledHelix");
+    await repl.run(plateSrc, { scriptName: "scriberCapPlateV114" });
+    ok(repl.result && repl.result.info(repl.result.printer).volume > 1500, "v114: generated scriberCap plate script runs cleanly");
+    const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
+    ok(sw.includes("cutter-offline-v114-20261226"), "v114: SW cache bumped to cutter-offline-v114-20261226");
   }
 }
 

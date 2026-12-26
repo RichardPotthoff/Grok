@@ -1,7 +1,10 @@
 /**
  * SpiralDisk & SpiralAnnulus — flat solid disk and annular cap fill using
- * 2-center half-circle Archimedean spirals with Brickwork-style overlap + wipe
- * perimeter circles and optional surface-area cooling speed throttle.
+ * exact 2-center half-circle Archimedean spirals (zero fractional clip arcs via
+ * per-layer extrusion width adjustment), hl-ramped perimeter transitions (constant
+ * width = wEff so gcode.js speed control never spikes to maxSpeed), outside-in
+ * SpiralAnnulus with rising z+hl inter-layer ramp, optional full-height conical
+ * outer taper (rTop), and surface-area cooling speed throttle.
  *
  * XS-safe: no mutable module-level state; scratch pose/row objects live inside arcs().
  */
@@ -10,6 +13,7 @@ import { Block } from "./blocks.js";
 import { moveTo } from "./place.js";
 
 const TAU = 2 * Math.PI;
+const NUDGE_FRAC = 0.15;
 
 /**
  * Shared shortcut thermal cooling model:
@@ -37,20 +41,24 @@ export function computeCoolingSpeed(vExtr, lLayer, pLat, aLayer, hl, cooling, fa
 /**
  * Emit a closed circle of radius Rc centered at (0, 0) with Brickwork-style
  * lead-in ramp, full bead, overlap ramp-down, and zero-flow wipe (width = w, hl = 0).
+ * When zPrev != null (rising inter-layer ramp), starts at zPrev and ramps z smoothly
+ * from zPrev -> z simultaneously as hl ramps 0 -> hl over the lead-in overlap distance.
  * Updates cur = [x, y, th, z] in place.
  */
-function* emitClosedCircle(cur, Rc, a0, dir, w, hl, z, overlap, wipe, speed, extra, row) {
+function* emitClosedCircle(cur, Rc, a0, dir, w, hl, z, overlap, wipe, speed, extra, row, zPrev = null) {
   if (!(Rc > 1e-4)) return;
   const Lo = TAU * Rc;
-  const ov = Math.max(0, Math.min(overlap, Lo * 0.25));
+  const rising = zPrev != null && Math.abs(z - zPrev) > 1e-9;
+  const ov = Math.max(rising ? Math.min(1.5, Lo * 0.25) : 0, Math.min(overlap, Lo * 0.25));
   const wp = Math.max(0, Math.min(wipe, Lo * 0.25));
 
   const sx = Rc * Math.cos(a0);
   const sy = Rc * Math.sin(a0);
   const sth = a0 + dir * (Math.PI * 0.5);
-  yield* moveTo(cur, [sx, sy, sth, z], extra, row);
+  const zStart = rising ? zPrev : z;
+  yield* moveTo(cur, [sx, sy, sth, zStart], extra, row);
 
-  const emitSeg = function* (len, hlMid, dhl) {
+  const emitSeg = function* (len, hlMid, dhl, zA, zB) {
     if (!(len > 1e-9)) return;
     // Split arcs > pi so chord/viewer sampling stays clean
     const nSeg = Math.max(1, Math.ceil((len / Rc) / Math.PI));
@@ -58,13 +66,14 @@ function* emitClosedCircle(cur, Rc, a0, dir, w, hl, z, overlap, wipe, speed, ext
     const da = dir * (ds / Rc);
     const stepDhl = dhl / nSeg;
     const hlStart = hlMid - 0.5 * dhl;
+    const stepDz = (zB - zA) / nSeg;
     for (let i = 0; i < nSeg; i++) {
       extra.width = w;
       extra.dw = 0;
       extra.hl = hlStart + (i + 0.5) * stepDhl;
       extra.dhl = stepDhl;
-      extra.dz = 0;
-      extra.z = z;
+      extra.dz = stepDz;
+      extra.z = zA + (i + 1) * stepDz;
       extra.speed = speed;
       row[0] = ds;
       row[1] = da;
@@ -75,151 +84,164 @@ function* emitClosedCircle(cur, Rc, a0, dir, w, hl, z, overlap, wipe, speed, ext
     cur[0] = Rc * Math.cos(aEnd);
     cur[1] = Rc * Math.sin(aEnd);
     cur[2] = aEnd + dir * (Math.PI * 0.5);
-    cur[3] = z;
+    cur[3] = zB;
   };
 
   let distDone = 0;
   if (ov > 1e-9) {
     distDone += ov;
-    yield* emitSeg(ov, 0.5 * hl, hl);
+    yield* emitSeg(ov, 0.5 * hl, hl, zStart, z);
     distDone += Lo - ov;
-    yield* emitSeg(Lo - ov, hl, 0);
+    yield* emitSeg(Lo - ov, hl, 0, z, z);
     distDone += ov;
-    yield* emitSeg(ov, 0.5 * hl, -hl);
+    yield* emitSeg(ov, 0.5 * hl, -hl, z, z);
   } else {
     distDone += Lo;
-    yield* emitSeg(Lo, hl, 0);
+    yield* emitSeg(Lo, hl, 0, z, z);
   }
   if (wp > 1e-9) {
     distDone += wp;
-    yield* emitSeg(wp, 0, 0);
+    yield* emitSeg(wp, 0, 0, z, z);
   }
 }
 
 /**
- * Exact intersection angle on half-circle (center (cx, 0), radius r, in upper or lower half-plane)
- * with origin-centered circle of radius Rclip. Returns polar angle alpha in [0, pi] around (cx, 0)
- * measured in the upper half-plane (caller applies sign for lower half-plane).
+ * Emit an exact 180-degree half-circle connecting (x0, 0) to (x1, 0) on the local x-axis
+ * (rotated by rot = 0 or pi), sweeping da = dir * pi, with constant width = wEff
+ * and linear layer-height flow ramp hlStart -> hlEnd.
+ * Updates cur = [x, y, th, z] in place.
  */
-function clipHalfCircleAngle(cx, r, Rclip) {
-  if (!(Math.abs(cx) > 1e-12) || !(r > 1e-12)) return 0;
-  const xHit = (Rclip * Rclip - r * r + cx * cx) / (2 * cx);
-  const cosA = Math.max(-1, Math.min(1, (xHit - cx) / r));
-  return Math.acos(cosA);
-}
-
-/**
- * Compute start/end angles (around center (cx, 0)) for half-circle j of a 2-center spiral
- * with center offset e (e = w/2 for pitch 2w, e = w/4 for pitch w), clipped to [rMin, rMax].
- *
- * Outward canonical half-circle j (j >= 1) has:
- *   r_j = (2*j - 1) * e
- *   cx_j = (j % 2 === 1 ? +e : -e) * sideSign
- *   upper: true if arc lies in y >= 0, false if y <= 0
- *   t goes from 0 (inner end on x-axis, dist = (j-1)*2e) to 1 (outer end on x-axis, dist = j*2e).
- */
-function halfCircleSpan(j, e, rMin, rMax, sideSign, dir, outward) {
-  const r = (2 * j - 1) * e;
-  const cx = (j % 2 === 1 ? e : -e) * sideSign;
-  const dInner = (j - 1) * 2 * e;
-  const dOuter = j * 2 * e;
-  if (dOuter <= rMin + 1e-9 || dInner >= rMax - 1e-9) return null;
-
-  // Inner endpoint on x-axis is at angle aInner (0 or pi) around (cx, 0);
-  // outer endpoint is at angle aOuter = pi - aInner.
-  // If cx > 0: inner end is at x = cx - r (angle pi), outer end is at x = cx + r (angle 0).
-  // If cx < 0: inner end is at x = cx + r (angle 0), outer end is at x = cx - r (angle pi).
-  const aInner = cx > 0 ? Math.PI : 0;
-  const aOuter = cx > 0 ? 0 : Math.PI;
-
-  // Determine signed angles on the circle so sweeping from aInner -> aOuter turns by +pi or -pi
-  // For outward CCW (dir = +1):
-  //   cx > 0 (aInner = pi, aOuter = 0): sweeping +pi goes pi -> 2*pi (lower half-plane, y <= 0).
-  //   cx < 0 (aInner = 0, aOuter = pi): sweeping +pi goes 0 -> pi (upper half-plane, y >= 0).
-  // For outward CW (dir = -1):
-  //   cx > 0 (aInner = pi, aOuter = 0): sweeping -pi goes pi -> 0 (upper half-plane, y >= 0).
-  //   cx < 0 (aInner = 0, aOuter = pi): sweeping -pi goes 0 -> -pi (lower half-plane, y <= 0).
-  const outSweep = dir * Math.PI;
-  const aStartOut = aInner;
-  const aEndOut = aInner + outSweep; // exact +/- pi from aInner
-
-  // Unsigned polar angle in [0, pi] from +x axis:
-  // Clip inner (if rMin > dInner) and outer (if rMax < dOuter)
-  let u0 = 0; // fraction along [aStartOut -> aEndOut], 0 = inner, 1 = outer
-  let u1 = 1;
-  if (rMin > dInner + 1e-9) {
-    const alpha = clipHalfCircleAngle(cx, r, rMin); // in [0, pi]
-    u0 = cx > 0 ? (Math.PI - alpha) / Math.PI : alpha / Math.PI;
-  }
-  if (rMax < dOuter - 1e-9) {
-    const alpha = clipHalfCircleAngle(cx, r, rMax); // in [0, pi]
-    u1 = cx > 0 ? (Math.PI - alpha) / Math.PI : alpha / Math.PI;
-  }
-  if (u1 <= u0 + 1e-7) return null;
-
-  const a0 = aStartOut + u0 * outSweep;
-  const a1 = aStartOut + u1 * outSweep;
-  if (outward) {
-    return { cx, r, a0, a1, da: a1 - a0 };
-  }
-  // Inward: traverse from a1 -> a0 (reverses sweep sign)
-  return { cx, r, a0: a1, a1: a0, da: a0 - a1 };
-}
-
-/** Rotate a 2D point + heading by rot (0 or pi) and emit a single spiral half-circle arc. */
-function* emitSpiralArc(cur, seg, rot, w, hl, z, speed, extra, row, first) {
+function* emitHalfCircle(cur, x0, x1, dir, rot, wEff, hlStart, hlEnd, z, speed, extra, row, first) {
+  const cx = 0.5 * (x0 + x1);
+  const r = 0.5 * Math.abs(x1 - x0);
+  if (!(r > 1e-9)) return;
+  const a0 = x0 >= cx ? 0 : Math.PI;
+  const da = dir * Math.PI;
+  const a1 = a0 + da;
   const cr = Math.cos(rot), sr = Math.sin(rot);
-  const lx0 = seg.cx + seg.r * Math.cos(seg.a0);
-  const ly0 = seg.r * Math.sin(seg.a0);
-  const x0 = lx0 * cr - ly0 * sr;
-  const y0 = lx0 * sr + ly0 * cr;
-  const sgn = seg.da >= 0 ? 1 : -1;
-  const th0 = seg.a0 + sgn * (Math.PI * 0.5) + rot;
+  const gx0 = x0 * cr, gy0 = x0 * sr;
+  const th0 = a0 + dir * (Math.PI * 0.5) + rot;
 
   if (first) {
-    yield* moveTo(cur, [x0, y0, th0, z], extra, row);
+    yield* moveTo(cur, [gx0, gy0, th0, z], extra, row);
   }
-  const len = Math.abs(seg.da) * seg.r;
-  if (len > 1e-9) {
-    extra.width = w;
-    extra.dw = 0;
-    extra.hl = hl;
-    extra.dhl = 0;
-    extra.dz = 0;
-    extra.z = z;
-    extra.speed = speed;
-    row[0] = len;
-    row[1] = seg.da;
-    row[2] = extra;
-    yield row;
-  }
-  const lx1 = seg.cx + seg.r * Math.cos(seg.a1);
-  const ly1 = seg.r * Math.sin(seg.a1);
-  cur[0] = lx1 * cr - ly1 * sr;
-  cur[1] = lx1 * sr + ly1 * cr;
-  cur[2] = seg.a1 + sgn * (Math.PI * 0.5) + rot;
+  const len = Math.PI * r;
+  extra.width = wEff;
+  extra.dw = 0;
+  extra.hl = 0.5 * (hlStart + hlEnd);
+  extra.dhl = hlEnd - hlStart;
+  extra.dz = 0;
+  extra.z = z;
+  extra.speed = speed;
+  row[0] = len;
+  row[1] = da;
+  row[2] = extra;
+  yield row;
+
+  cur[0] = x1 * cr;
+  cur[1] = x1 * sr;
+  cur[2] = a1 + dir * (Math.PI * 0.5) + rot;
   cur[3] = z;
 }
 
-function layerRadius(R, chamferBottom, k, hl) {
-  if (!(chamferBottom > 0)) return R;
-  const zMid = (k + 0.5) * hl;
-  const inset = Math.max(0, chamferBottom - zMid);
-  return Math.max(1e-3, R - inset);
+function layerRadius(R, rTop, chamferBottom, chamferTop, k, layers, hl) {
+  let r = R;
+  if (rTop != null && Number.isFinite(rTop) && rTop > 0) {
+    const t = layers > 1 ? k / (layers - 1) : 0;
+    r = R + (rTop - R) * t;
+  }
+  if (chamferBottom > 0) {
+    const zMid = (k + 0.5) * hl;
+    const inset = Math.max(0, chamferBottom - zMid);
+    r -= inset;
+  }
+  if (rTop == null && chamferTop > 0) {
+    const zFromTop = (layers - k - 0.5) * hl;
+    const inset = Math.max(0, chamferTop - zFromTop);
+    r -= inset;
+  }
+  return Math.max(1e-3, r);
+}
+
+/**
+ * Exact integer half-circle layout for SpiralDisk at layer radius Rk:
+ *   Perimeter occupies [Rk - wEff, Rk] (inner edge RoutEdge = Rk - wEff).
+ *   Inside RoutEdge, K full-width 2*wEff-pitch half-circle pairs + 1 hl-ramped
+ *   transition half-circle per spiral require RoutEdge = (K + 0.5) * wEff,
+ *   hence Rk = (K + 1.5) * wEff => wEff = Rk / (K + 1.5). Zero fractional clip arcs.
+ */
+export function diskLayerLayout(Rk, wNom) {
+  if (!(Rk > 1.2 * wNom)) {
+    const wEff = Math.max(1e-3, Math.min(wNom, Rk * 0.8));
+    return { K: 0, wEff, Rperim: Math.max(1e-4, Rk - 0.5 * wEff), RoutEdge: Math.max(0, Rk - wEff) };
+  }
+  const K = Math.max(1, Math.round(Rk / wNom - 1.5));
+  const wEff = Rk / (K + 1.5);
+  return { K, wEff, Rperim: Rk - 0.5 * wEff, RoutEdge: Rk - wEff };
+}
+
+/**
+ * Exact integer half-circle layout for SpiralAnnulus at layer span W = Rk - rIn:
+ *   Outer perimeter occupies [Rk - wEff, Rk]. No separate inner full-circle bead:
+ *   the outside-to-inside spiral fills [rIn, Rk - wEff] = Nfill * wEff and peters
+ *   out cleanly at the inner bore => wEff = W / (Nfill + 1).
+ *   Produces 2*Nfill + 2 exact 180-deg half-circles (2 outer hl-ramp-up + 2*(Nfill-1)
+ *   full-flow + 2 inner hl-peter-out) with zero fractional clip arcs.
+ */
+export function annulusLayerLayout(Rk, rIn, wNom) {
+  const W = Rk - rIn;
+  if (!(W > 1e-4)) {
+    return { Nfill: 0, wEff: wNom, Rout: Rk, Rin: rIn, RoutEdge: Rk, RinEdge: rIn };
+  }
+  const Nfill = Math.max(0, Math.round(W / wNom) - 1);
+  const wEff = W / (Nfill + 1);
+  return {
+    Nfill,
+    wEff,
+    Rout: Rk - 0.5 * wEff,
+    Rin: rIn + 0.5 * wEff,
+    RoutEdge: Rk - wEff,
+    RinEdge: rIn,
+  };
+}
+
+/**
+ * Compute radial distance d for node i in 0..(2*Nfill+2) of the outside-to-inside
+ * SpiralAnnulus exact half-circle chain.
+ * Nozzle nudge (+nudge) is applied ONLY at the first turn (i = 0, against the outer
+ * perimeter) and the last turn (i = 2*Nfill+2, tucked outward against the innermost
+ * full bead so the peter-out tail bonds cleanly without protruding into r < rIn).
+ */
+function annNodeD(i, Nfill, RoutEdge, rIn, wEff, nudge) {
+  if (i === 0) return RoutEdge + nudge;
+  if (i === 1) return RoutEdge - 0.25 * wEff;
+  if (i <= 2 * Nfill) return RoutEdge - 0.5 * wEff * (i - 1);
+  if (i === 2 * Nfill + 1) return rIn + 0.5 * wEff;
+  return rIn + 0.5 * wEff + nudge;
+}
+
+/** Compute layer height hl for node i in 0..(2*Nfill+2) (0 -> hl/2 -> hl -> ... -> hl/2 -> 0). */
+function annNodeHl(i, Nfill, hl) {
+  if (i === 0 || i === 2 * Nfill + 2) return 0;
+  if (i === 1 || i === 2 * Nfill + 1) return 0.5 * hl;
+  return hl;
 }
 
 /**
  * SpiralDisk — solid flat circular disk printed with:
  *   1. Outer perimeter circle (with Brickwork overlap + wipe)
- *   2. Inward 2-center half-circle Archimedean spiral (pitch = 2*w) ending exactly at (0, 0)
- *      with innermost half-circle radius = w/2
- *   3. Smooth S-turn through (0, 0) into outward mirrored spiral filling every gap
+ *   2. Exact 180-deg half-circle inward 2*wEff-pitch spiral with an hl-ramped
+ *      (0 -> hl, constant width = wEff) perimeter transition nudged outward
+ *      against the perimeter bead, ending at exact (0, 0) with radius = wEff/2
+ *   3. Smooth G1 S-turn through (0, 0) into outward mirrored spiral + un-nudged
+ *      (hl -> 0, constant width = wEff) perimeter return transition
  *   4. Next layer mirrored in the opposite direction
  */
 export class SpiralDisk extends Block {
   constructor(opts = {}, fields = {}) {
     super("spiralDisk", fields);
     this.R = Number(opts.R) > 0 ? Number(opts.R) : 15;
+    this.rTop = opts.rTop != null && Number(opts.rTop) > 0 ? Number(opts.rTop) : null;
     this.hl = Number(opts.hl) > 0 ? Number(opts.hl) : 0.2;
     this.z0 = Number.isFinite(Number(opts.z0)) ? Number(opts.z0) : 0;
     if (opts.layers != null) {
@@ -234,34 +256,31 @@ export class SpiralDisk extends Block {
     this.overlap = Number(opts.overlap) >= 0 ? Number(opts.overlap) : 1.5;
     this.wipe = Number(opts.wipe) >= 0 ? Number(opts.wipe) : 1.5;
     this.chamferBottom = Number(opts.chamferBottom) > 0 ? Number(opts.chamferBottom) : 0;
+    this.chamferTop = Number(opts.chamferTop) > 0 ? Number(opts.chamferTop) : 0;
     this.speed = opts.speed;
     this.cooling = opts.cooling || false;
   }
 
   startPose() {
-    const r0 = Math.max(0.5 * this.w, layerRadius(this.R, this.chamferBottom, 0, this.hl) - 0.5 * this.w);
-    return [r0, 0, Math.PI * 0.5, this.z0 + this.hl];
+    const R0 = layerRadius(this.R, this.rTop, this.chamferBottom, this.chamferTop, 0, this.layers, this.hl);
+    const { Rperim } = diskLayerLayout(R0, this.w);
+    return [Rperim, 0, Math.PI * 0.5, this.z0 + this.hl];
   }
 
   endPose() {
     const k = this.layers - 1;
     const z = this.z0 + (k + 1) * this.hl;
-    const Rk = layerRadius(this.R, this.chamferBottom, k, this.hl);
-    const Rperim = Rk - 0.5 * this.w;
-    const Rfill = Rperim - this.w;
+    const Rk = layerRadius(this.R, this.rTop, this.chamferBottom, this.chamferTop, k, this.layers, this.hl);
+    const { K, wEff, Rperim, RoutEdge } = diskLayerLayout(Rk, this.w);
     const dir = k % 2 === 0 ? 1 : -1;
-    if (Rfill > 1e-4) {
-      const jMax = Math.ceil(Rfill / this.w);
-      const seg = halfCircleSpan(jMax, 0.5 * this.w, 0, Rfill, 1, dir, true);
-      if (seg) {
-        const sgn = seg.da >= 0 ? 1 : -1;
-        return [
-          seg.cx + seg.r * Math.cos(seg.a1),
-          seg.r * Math.sin(seg.a1),
-          seg.a1 + sgn * (Math.PI * 0.5),
-          z,
-        ];
-      }
+    if (K >= 1) {
+      const sK = (K % 2 === 1 ? 1 : -1); // (-1)^(K - 1)
+      const xStart = sK * K * wEff;
+      const xEnd = -sK * RoutEdge; // un-nudged return half-turn
+      const cx = 0.5 * (xStart + xEnd);
+      const a0 = xStart >= cx ? 0 : Math.PI;
+      const a1 = a0 + dir * Math.PI;
+      return [xEnd, 0, a1 + dir * (Math.PI * 0.5), z];
     }
     const Lo = TAU * Math.max(1e-4, Rperim);
     const ov = Math.max(0, Math.min(this.overlap, Lo * 0.25));
@@ -275,66 +294,79 @@ export class SpiralDisk extends Block {
   }
 
   *arcs(_ctx = {}) {
-    const w = this.w;
     const hl = this.hl;
-    const e = 0.5 * w; // radial pitch = 2*w
-    const extra = { width: w, dw: 0, hl, dhl: 0, dz: 0, z: this.z0 + hl, speed: this.speed };
+    const extra = { width: this.w, dw: 0, hl, dhl: 0, dz: 0, z: this.z0 + hl, speed: this.speed };
     const row = [0, 0, extra];
     const cur = this.startPose();
 
     for (let k = 0; k < this.layers; k++) {
       const z = this.z0 + (k + 1) * hl;
-      const Rk = layerRadius(this.R, this.chamferBottom, k, hl);
-      const Rperim = Rk - 0.5 * w;
-      const Rfill = Rperim - w;
+      const Rk = layerRadius(this.R, this.rTop, this.chamferBottom, this.chamferTop, k, this.layers, hl);
+      const { K, wEff, Rperim, RoutEdge } = diskLayerLayout(Rk, this.w);
       const dir = k % 2 === 0 ? 1 : -1;
+      const nudge = NUDGE_FRAC * wEff;
 
       const aLayer = Math.PI * Rk * Rk;
       const pLat = TAU * Rk;
-      const lLayer = aLayer / Math.max(1e-6, w);
+      const lLayer = aLayer / Math.max(1e-6, wEff);
       const vExtr = aLayer * hl;
       const speed = computeCoolingSpeed(vExtr, lLayer, pLat, aLayer, hl, this.cooling, this.speed);
 
       // 1. Outer perimeter circle
-      yield* emitClosedCircle(cur, Rperim, 0, dir, w, hl, z, this.overlap, this.wipe, speed, extra, row);
+      yield* emitClosedCircle(cur, Rperim, 0, dir, wEff, hl, z, this.overlap, this.wipe, speed, extra, row);
 
-      if (!(Rfill > 1e-4)) continue;
-      const jMax = Math.ceil(Rfill / w);
+      if (K < 1) continue;
 
-      // 2. Inward 2w-pitch spiral: sideSign = -1, outward=false (turns -dir), arrives at (0, 0)
+      const sK = (K % 2 === 1 ? 1 : -1); // (-1)^(K - 1)
       let first = true;
-      for (let j = jMax; j >= 1; j--) {
-        const seg = halfCircleSpan(j, e, 0, Rfill, -1, dir, false);
-        if (!seg) continue;
-        yield* emitSpiralArc(cur, seg, 0, w, hl, z, speed, extra, row, first);
-        first = false;
+
+      // 2. Inward hl-ramped transition half-circle (0 -> hl, constant width = wEff), nudged outward against perimeter
+      const xInTrans0 = sK * (RoutEdge + nudge);
+      const xInTrans1 = -sK * K * wEff;
+      yield* emitHalfCircle(cur, xInTrans0, xInTrans1, -dir, 0, wEff, 0, hl, z, speed, extra, row, first);
+      first = false;
+
+      // 3. Inward exact full-flow half-circles j = K .. 1, ending at exact (0, 0) with r = wEff/2
+      for (let j = K; j >= 1; j--) {
+        const sj = (j % 2 === 1 ? 1 : -1);
+        const x0 = -sj * j * wEff;
+        const x1 = sj * (j - 1) * wEff;
+        yield* emitHalfCircle(cur, x0, x1, -dir, 0, wEff, hl, hl, z, speed, extra, row, first);
       }
 
-      // 3. Outward mirrored 2w-pitch spiral: sideSign = +1, outward=true (turns +dir),
-      //    starts immediately at (0, 0) with exact continuous tangent (smooth S-turn)
-      for (let j = 1; j <= jMax; j++) {
-        const seg = halfCircleSpan(j, e, 0, Rfill, 1, dir, true);
-        if (!seg) continue;
-        yield* emitSpiralArc(cur, seg, 0, w, hl, z, speed, extra, row, first);
-        first = false;
+      // 4. Outward exact full-flow half-circles j = 1 .. K (smooth G1 S-turn through (0, 0))
+      for (let j = 1; j <= K; j++) {
+        const sj = (j % 2 === 1 ? 1 : -1);
+        const x0 = -sj * (j - 1) * wEff;
+        const x1 = sj * j * wEff;
+        yield* emitHalfCircle(cur, x0, x1, dir, 0, wEff, hl, hl, z, speed, extra, row, first);
       }
+
+      // 5. Outward hl-ramped return transition half-circle (hl -> 0, constant width = wEff, NO nudge)
+      const xOutTrans0 = sK * K * wEff;
+      const xOutTrans1 = -sK * RoutEdge;
+      yield* emitHalfCircle(cur, xOutTrans0, xOutTrans1, dir, 0, wEff, hl, 0, z, speed, extra, row, first);
     }
   }
 }
 
 /**
- * SpiralAnnulus — flat annular cap printed with:
- *   - Outer & inner perimeter circles (with Brickwork overlap + wipe)
- *   - Continuous 2-center half-circle Archimedean spiral (pitch = w)
- *   - Even layers (rot 0): outer perimeter -> spiral outside-to-inside -> inner perimeter
- *   - Odd layers (rot 180 deg): inner perimeter -> spiral inside-to-outside -> outer perimeter
- *     (eliminates cross-annulus travel and centers each bead on the seam of the layer below)
+ * SpiralAnnulus — flat or conical annular cap printed always outside -> inside:
+ *   - Layer 0: standard closed outer perimeter circle (overlap + wipe)
+ *   - Layers k > 0: direct move from previous inner peter-out to outer perimeter
+ *     start (rotated 180 deg per layer), with a rising z + hl ramp (z_prev -> z_cur,
+ *     0 -> hl) over the lead-in overlap distance, then full outer perimeter circle
+ *   - Exact 180-deg half-circle continuous spiral outside -> inside (pitch = wEff,
+ *     constant width = wEff, zero fractional clip arcs), hl-ramped 0 -> hl/2 -> hl
+ *     at the outside and petering out hl -> hl/2 -> 0 at the inside with NO separate
+ *     inner full-circle bead
  */
 export class SpiralAnnulus extends Block {
   constructor(opts = {}, fields = {}) {
     super("spiralAnnulus", fields);
     this.R = Number(opts.R) > 0 ? Number(opts.R) : 15;
-    this.rIn = Number(opts.rIn) >= 0 ? Math.min(Number(opts.rIn), this.R - 0.5) : 6;
+    this.rTop = opts.rTop != null && Number(opts.rTop) > 0 ? Number(opts.rTop) : null;
+    this.rIn = Number(opts.rIn) >= 0 ? Math.min(Number(opts.rIn), Math.min(this.R, this.rTop || this.R) - 0.5) : 6;
     this.hl = Number(opts.hl) > 0 ? Number(opts.hl) : 0.2;
     this.z0 = Number.isFinite(Number(opts.z0)) ? Number(opts.z0) : 0;
     if (opts.layers != null) {
@@ -349,27 +381,43 @@ export class SpiralAnnulus extends Block {
     this.overlap = Number(opts.overlap) >= 0 ? Number(opts.overlap) : 1.5;
     this.wipe = Number(opts.wipe) >= 0 ? Number(opts.wipe) : 1.5;
     this.chamferBottom = Number(opts.chamferBottom) > 0 ? Number(opts.chamferBottom) : 0;
+    this.chamferTop = Number(opts.chamferTop) > 0 ? Number(opts.chamferTop) : 0;
     this.speed = opts.speed;
     this.cooling = opts.cooling || false;
   }
 
   startPose() {
-    const r0 = Math.max(this.rIn + 0.5 * this.w, layerRadius(this.R, this.chamferBottom, 0, this.hl) - 0.5 * this.w);
-    return [r0, 0, Math.PI * 0.5, this.z0 + this.hl];
+    const R0 = layerRadius(this.R, this.rTop, this.chamferBottom, this.chamferTop, 0, this.layers, this.hl);
+    const { Rout } = annulusLayerLayout(R0, this.rIn, this.w);
+    return [Rout, 0, Math.PI * 0.5, this.z0 + this.hl];
   }
 
   endPose() {
     const k = this.layers - 1;
     const z = this.z0 + (k + 1) * this.hl;
-    const Rk = layerRadius(this.R, this.chamferBottom, k, this.hl);
-    const even = k % 2 === 0;
-    const Rc = even ? (this.rIn + 0.5 * this.w) : (Rk - 0.5 * this.w);
-    const a0 = even ? 0 : Math.PI;
-    const Lo = TAU * Math.max(1e-4, Rc);
-    const ov = Math.max(0, Math.min(this.overlap, Lo * 0.25));
+    const Rk = layerRadius(this.R, this.rTop, this.chamferBottom, this.chamferTop, k, this.layers, this.hl);
+    const { Nfill, wEff, Rout, RoutEdge } = annulusLayerLayout(Rk, this.rIn, this.w);
+    const rot = k % 2 === 0 ? 0 : Math.PI;
+    if (Nfill >= 1) {
+      const nudge = NUDGE_FRAC * wEff;
+      const M = 2 * Nfill + 2;
+      const i = M - 1; // odd => sgn = -1
+      const d0 = annNodeD(i, Nfill, RoutEdge, this.rIn, wEff, nudge);
+      const d1 = annNodeD(M, Nfill, RoutEdge, this.rIn, wEff, nudge);
+      const x0 = -d0;
+      const x1 = d1;
+      const cx = 0.5 * (x0 + x1);
+      const a0 = x0 >= cx ? 0 : Math.PI;
+      const a1 = a0 + Math.PI;
+      const cr = Math.cos(rot), sr = Math.sin(rot);
+      return [x1 * cr, x1 * sr, a1 + Math.PI * 0.5 + rot, z];
+    }
+    const Lo = TAU * Math.max(1e-4, Rout);
+    const rising = k > 0;
+    const ov = Math.max(rising ? Math.min(1.5, Lo * 0.25) : 0, Math.min(this.overlap, Lo * 0.25));
     const wp = Math.max(0, Math.min(this.wipe, Lo * 0.25));
-    const aEnd = a0 + (Lo + ov + wp) / Math.max(1e-4, Rc);
-    return [Rc * Math.cos(aEnd), Rc * Math.sin(aEnd), aEnd + Math.PI * 0.5, z];
+    const aEnd = rot + (Lo + ov + wp) / Math.max(1e-4, Rout);
+    return [Rout * Math.cos(aEnd), Rout * Math.sin(aEnd), aEnd + Math.PI * 0.5, z];
   }
 
   computeInterface(_ctx) {
@@ -377,59 +425,41 @@ export class SpiralAnnulus extends Block {
   }
 
   *arcs(_ctx = {}) {
-    const w = this.w;
     const hl = this.hl;
-    const e = 0.25 * w; // radial pitch = w (2*e = w/2 per half-circle)
-    const extra = { width: w, dw: 0, hl, dhl: 0, dz: 0, z: this.z0 + hl, speed: this.speed };
+    const extra = { width: this.w, dw: 0, hl, dhl: 0, dz: 0, z: this.z0 + hl, speed: this.speed };
     const row = [0, 0, extra];
     const cur = this.startPose();
 
     for (let k = 0; k < this.layers; k++) {
       const z = this.z0 + (k + 1) * hl;
-      const Rk = layerRadius(this.R, this.chamferBottom, k, hl);
-      const Rout = Rk - 0.5 * w;
-      const Rin = this.rIn + 0.5 * w;
-      const RfillOut = Rout - w;
-      const RfillIn = Rin + w;
-      const even = k % 2 === 0;
-      const rot = even ? 0 : Math.PI;
+      const zPrev = k > 0 ? this.z0 + k * hl : null;
+      const Rk = layerRadius(this.R, this.rTop, this.chamferBottom, this.chamferTop, k, this.layers, hl);
+      const { Nfill, wEff, Rout, RoutEdge } = annulusLayerLayout(Rk, this.rIn, this.w);
+      const rot = k % 2 === 0 ? 0 : Math.PI;
+      const nudge = NUDGE_FRAC * wEff;
+      const M = 2 * Nfill + 2;
 
       const aLayer = Math.max(0, Math.PI * (Rk * Rk - this.rIn * this.rIn));
       const pLat = TAU * (Rk + this.rIn);
-      const lLayer = aLayer / Math.max(1e-6, w);
+      const lLayer = aLayer / Math.max(1e-6, wEff);
       const vExtr = aLayer * hl;
       const speed = computeCoolingSpeed(vExtr, lLayer, pLat, aLayer, hl, this.cooling, this.speed);
 
-      const jMin = Math.max(1, Math.floor(RfillIn / (2 * e)) + 1);
-      const jMax = Math.ceil(RfillOut / (2 * e));
+      // Outer perimeter (layer 0 flat; layers k > 0 ramp zPrev -> z simultaneously with hl 0 -> hl)
+      yield* emitClosedCircle(cur, Rout, rot, 1, wEff, hl, z, this.overlap, this.wipe, speed, extra, row, zPrev);
 
-      if (even) {
-        // Outer perimeter -> spiral outside-to-inside (CCW) -> inner perimeter
-        yield* emitClosedCircle(cur, Rout, 0, 1, w, hl, z, this.overlap, this.wipe, speed, extra, row);
-        if (RfillOut > RfillIn + 1e-4) {
-          let first = true;
-          for (let j = jMax; j >= jMin; j--) {
-            // outward CW (-1) reversed => inward CCW (+1)
-            const seg = halfCircleSpan(j, e, RfillIn, RfillOut, 1, -1, false);
-            if (!seg) continue;
-            yield* emitSpiralArc(cur, seg, rot, w, hl, z, speed, extra, row, first);
-            first = false;
-          }
+      // Always outside -> inside exact half-circle spiral, petering out cleanly at the inner bore
+      if (Nfill >= 1) {
+        let first = true;
+        for (let i = 0; i < M; i++) {
+          const sgn = i % 2 === 0 ? 1 : -1;
+          const d0 = annNodeD(i, Nfill, RoutEdge, this.rIn, wEff, nudge);
+          const d1 = annNodeD(i + 1, Nfill, RoutEdge, this.rIn, wEff, nudge);
+          const hl0 = annNodeHl(i, Nfill, hl);
+          const hl1 = annNodeHl(i + 1, Nfill, hl);
+          yield* emitHalfCircle(cur, sgn * d0, -sgn * d1, 1, rot, wEff, hl0, hl1, z, speed, extra, row, first);
+          first = false;
         }
-        yield* emitClosedCircle(cur, Rin, 0, 1, w, hl, z, this.overlap, this.wipe, speed, extra, row);
-      } else {
-        // Rotated 180 deg: inner perimeter -> spiral inside-to-outside (CCW) -> outer perimeter
-        yield* emitClosedCircle(cur, Rin, Math.PI, 1, w, hl, z, this.overlap, this.wipe, speed, extra, row);
-        if (RfillOut > RfillIn + 1e-4) {
-          let first = true;
-          for (let j = jMin; j <= jMax; j++) {
-            const seg = halfCircleSpan(j, e, RfillIn, RfillOut, 1, 1, true);
-            if (!seg) continue;
-            yield* emitSpiralArc(cur, seg, rot, w, hl, z, speed, extra, row, first);
-            first = false;
-          }
-        }
-        yield* emitClosedCircle(cur, Rout, Math.PI, 1, w, hl, z, this.overlap, this.wipe, speed, extra, row);
       }
     }
   }

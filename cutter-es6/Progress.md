@@ -733,3 +733,38 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **Upgraded `Examples/Mechanical/scriberHandle` (`es6/drawing-repl.js`, `es6/plate-snippet.js`):** Flipped wide-side down on the build plate with a 45° `2*hl` bottom chamfer against Elephant's Foot, 3-layer `spiralAnnulus` bottom & top caps stacked cleanly with `ProfiledSpokeMesh`, `fourierProfile` faceted grip, inside snap-cap detent groove recessed into the bottom storage bore, coprime `spokeCountForSides`, `autoWidth: true`, and `cooling` enabled. `plate-snippet.js` auto-imports all new `load("spoke")` symbols and `stack`.
 - **Benchmarks (85 mm upgraded `scriberHandle`, 71,697 arcs / 101,093 G-code lines):** Node 201.3 ms; XS `xst_instr` 4,268 ms, **+40.1 KB** delta peak live RAM above XS baseline (+0.2 KB after GC, 23.6 KB stack peak). Standalone `spiralDisk` (R=15, 3 layers): Node 4.4 ms, XS 15 ms (+2.1 KB delta peak). Standalone `spiralAnnulus` (R=15, rIn=6, 3 layers): Node 2.3 ms, XS 11 ms (+2.1 KB delta peak).
 - **Tests, SW & Bundler:** `test-v108.js` all 1,200 checks pass (56 new `--only v112` checks); restored `sw.js` `fetch` handler, precached `./es6/spiral-disk.js`, bumped to `cutter-offline-v112-20261226`; `es6_iife_drawing_anyui.py` builds cleanly.
+
+### v113 (2026-12-26) — Exact Half-Circle Spiral Transitions, Spoke Gap Fix, Hex `scriberHandle` & Snap-On `scriberCap`
+- **Exact half-circle `SpiralDisk` & `SpiralAnnulus` + variable-width perimeter transitions (`es6/spiral-disk.js`, `es6/lod-mesh.js`):**
+  - Per-layer extrusion width adjustment (`diskLayerLayout`: `wEff = Rk / (K + 1.5)`; `annulusLayerLayout`: `wEff = (Rk - rIn) / (Nfill + 2)`) eliminates all fractional clip arcs so every spiral segment is an exact 180° half-circle.
+  - Added variable-width perimeter transition half-circles via `extra.width` / `extra.dw` (`0 → wEff` and `wEff → 0` on `SpiralDisk`; `0 → wEff/2 → wEff` and reverse on `SpiralAnnulus`) nudged `0.15 * wEff` toward the perimeter edge to close the crescent gap cleanly. Added `chamferTop` support to both classes and `addSpiralCapSurface` in `lod-mesh.js`.
+- **`ProfiledSpokeMesh` spoke gap fix & `[0.5, 1.0]` mm `autoWidth` bounds (`es6/spoke-mesh.js`):**
+  - Fixed outer/inner spoke gaps to match `SpokeMesh` (`go = rfo * gfo`, `gi = rfi * gfi` instead of `gfo * wo + rfo`).
+  - Defaulted `wo = 0.85`, `wi = 0.55` (wider outer bead than inner), and clamped `autoWidth` to `[minWidth = 0.5, maxWidth = 1.0]` mm for a 0.35 mm nozzle.
+- **Hexagonal `Examples/Mechanical/scriberHandle` & matching `Examples/Mechanical/scriberCap` (`es6/drawing-repl.js`):**
+  - Upgraded `scriberHandle` to 85 mm hexagonal grip (`sides = 6`, `n = 18, m = 5`, 3 spokes per flat, ~19 mm OD), flared bottom entry chamfer, inside detent groove at `z = 9.0 mm`, and real metal-insert dimensions (6.5 mm Ø × 12 mm knurled bore inside the spoke mesh + 8.0 mm Ø × 6 mm chamfered solid `spiralAnnulus` shoulder collar).
+  - Added `Examples/Mechanical/scriberCap` (`gallery: true`): prints flat head-down (`spiralDisk` chamfered head + thin-walled `ProfiledSpokeMesh` sleeve with two 180° opposing `fourierProfile` `k = 2` snap protrusions at `detentZ = 9.0 mm`).
+- **Benchmarks (delta live RAM above XS baseline):**
+  - `scriberHandle` (hex, 85 mm, 71,525 arcs / 140,470 G-code lines): Node 228 ms; XS `xst_instr` 4,366 ms, **+38.8 KB** delta peak (+9.7 KB after GC, 21.8 KB stack peak).
+  - `scriberCap` (7,594 arcs / 36,629 G-code lines): Node 44 ms; XS 463 ms, **+36.1 KB** delta peak (+7.6 KB after GC, 21.3 KB stack peak).
+  - `spiralDisk` (`R=15`, 3L): Node 7 ms; XS 18 ms, **+14.1 KB** delta peak (+2.2 KB after GC). `spiralAnnulus` (`R=15, rIn=6`, 3L): Node 6 ms; XS 18 ms, **+14.2 KB** delta peak (+2.2 KB after GC).
+- **Tests, SW & Bundler:** `test-v108.js` all 1,257 checks pass (57 new `--only v113` checks); bumped `sw.js` to `cutter-offline-v113-20261226`; `es6_iife_drawing_anyui.py` builds cleanly.
+
+### v114 (2026-12-26) — Surface-View Disk Alignment Fix, `hl`-Ramped Spirals, Conical Top Collar, `ProfiledHelix` & 4-Part `scriberCap`
+- **Surface-view alignment fix & new surface LODs (`es6/lod-mesh.js`):**
+  - Fixed `addSpiralCapSurface` center offset by recovering `(cx, cy)` from `pose` minus rotated `blk.startPose()`, and fixed `placeat(stack)` double-composition so stacked `spiralDisk`/`spiralAnnulus`/`profiledSpokeMesh`/`profiledHelix` parts align at exact `(100, 100)`.
+  - Added full-height conical outer wall support (`rTop`) with exact cone normals to `addSpiralCapSurface`, and added `addProfiledHelixSurface` (`fallback: 0`).
+- **`SpiralDisk` & `SpiralAnnulus` physical flow overhaul (`es6/spiral-disk.js`):**
+  - Replaced variable-width transitions with `hl`-ramped transitions (`dw === 0`, constant `width = wEff`) so `gcode.js` speed control never spikes to `maxSpeed`.
+  - `SpiralAnnulus` now always prints outside → inside (still rotated 180° per layer), drops the separate inner full-circle bead (petering out `hl → 0` cleanly at the inner bore), and transitions between layers with a rising `z + hl` lead-in ramp on the outer perimeter.
+  - Nozzle nudge (`0.15 * wEff`) applied only on the first/last turn of `SpiralAnnulus` and the first (inward entry) half-turn of `SpiralDisk` (un-nudged return half-turn). Added optional full-height conical taper `rTop`.
+- **Single-wall `ProfiledHelix` (`es6/spoke-mesh.js`, `es6/site.js`, `es6/brickwork.js`, `es6/plate-snippet.js`):**
+  - Added `ProfiledHelix` / `profiledHelix(opts)` (cookie-cutter-style continuous rising single-wall helix driven by polar `r(phi, z)`, entry/closing `hl` ramps, `computeBiarc` segments, reused scratch arrays/objects, `printInfo`, `load("spoke")`, and `plate-snippet.js` auto-import).
+- **Flush `scriberHandle` & 4-part `scriberCap` (`es6/drawing-repl.js`):**
+  - Made `scriberHandle` bottom & top `spiralAnnulus` caps flush with `ProfiledSpokeMesh` outer/inner plastic edges, and tapered the top 6 mm collar as a full cone (`rTop`) from the bottom of the collar.
+  - Rebuilt `scriberCap` (~25 mm OD, ~6 mm larger than the handle) as Richard's 4-part stack: 5-layer (1.0 mm) chamfered `spiralDisk` base + hex `ProfiledSpokeMesh` body (circle → hex over 3 mm → circle) + 3-layer (0.6 mm) `spiralAnnulus` transition (slightly smaller ID than helix for support) + single-wall flexible `profiledHelix` sleeve with two 180° opposing `k = 2` snap protrusions at `detentZ = 9 mm`.
+- **Benchmarks (arcs + G-code generation; delta live RAM above XS baseline):**
+  - `scriberHandle` (71,316 arcs / 140,522 lines): Node 382 ms; XS `xst_instr` 7,514 ms, **+33.5 KB** delta peak (+1.8 KB after GC, 20.1 KB stack peak).
+  - `scriberCap` (4-part, 14,932 arcs / 33,463 lines): Node 115 ms; XS `xst_instr` 1,455 ms, **+35.1 KB** delta peak (+1.8 KB after GC, 19.5 KB stack peak).
+  - `spiralDisk` (R=15, 3L): Node 8 ms; XS 17 ms, **+11.7 KB** delta peak (+1.8 KB after GC). `spiralAnnulus` (R=15, rIn=6, 3L): Node 7 ms; XS 13 ms, **+11.8 KB** delta peak (+1.8 KB after GC). `profiledHelix` (H=11, 3,650 lines): Node 35 ms; XS 458 ms, **+16.6 KB** delta peak (+1.8 KB after GC).
+- **Tests, SW & Bundler:** `test-v108.js` all 1,308 checks pass (56 new `--only v114` checks); bumped `sw.js` to `cutter-offline-v114-20261226`; `es6_iife_drawing_anyui.py` builds cleanly.
