@@ -104,7 +104,6 @@
 	"data": {
 		"*": [
 			"./appdata/cutter-app.gz",
-			"./appdata/cutter-app.raw",
 			"./appdata/cutter-app.meta"
 		]
 	},

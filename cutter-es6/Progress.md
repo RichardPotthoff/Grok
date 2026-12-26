@@ -786,3 +786,6 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
   - Also fixed the generator: `SPINE_PRINT_SCRIPT` left `es6/drawing-repl.js` in the v108i Examples reorg, so `job-fixtures.py` failed with `ValueError`. The same spine text is now kept in `job-fixtures.py`; `duck.js`, `job-lib.json`, `job-full.json`, `job-syntax.json`, `job-runtime.json`, `job-nothing.json` and `big.js` are byte-identical to the pre-v108i output.
 - **Smoke test (`esp32-stream/pi/job-smoke.sh`):** after `GET /run jobscript.js`, compile-only checks for spiral, scriberCap (a `start: false` copy) and scriberHandle. `--print` / `--print duck` still streams the duck; `--print cap` streams the cap and prints `final`.
 - **Tests:** `test-v108.js --only v116`; `sw.js` bumped to `cutter-offline-v116-20261226`.
+
+### v116a (2026-12-26) — Drop uncompressed `cutter-app.raw` from ESP32 flash
+- Removed `./appdata/cutter-app.raw` (339 KB) from `esp32-stream/manifest.json` `data` so `xs_esp32.bin` stays well under the 2.25 MB `factory` partition without changing `partitions.csv` or re-formatting `/scripts`. `app-route.js` already serves `cutter-app.gz` (103 KB) automatically when `.raw` is absent.

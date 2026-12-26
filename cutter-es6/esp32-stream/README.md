@@ -1697,3 +1697,6 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 - `host/job-fixtures.py` also writes `job-spiral.json`, `job-cap.json` and `job-handle.json` (compact, < 2.5 KB scripts). It works again: the duck spine text, which left `es6/drawing-repl.js` in v108i, is kept in the generator, and the old fixtures are byte-identical.
 - `pi/job-smoke.sh 10.0.0.39` also compiles the spiral, cap and handle jobs (nothing to the UART). `--print` or `--print duck` streams the duck; `--print cap` streams the 4-part scriberCap.
 - Reflash (`~/bin/flash-cutter.sh`) so the board has v116 (`es6/spiral-disk`, updated `es6/spoke-mesh`).
+
+### v116a (2026-12-26) — Drop uncompressed `cutter-app.raw` from ESP32 flash
+- Removed `./appdata/cutter-app.raw` (339 KB) from `esp32-stream/manifest.json` `data` so `xs_esp32.bin` stays well under the 2.25 MB `factory` partition without changing `partitions.csv` or re-formatting `/scripts`. `app-route.js` already serves `cutter-app.gz` (103 KB) automatically when `.raw` is absent.
