@@ -1011,7 +1011,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v116-20261226") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v117-20261227") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1100,7 +1100,7 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v116-20261226"), "v108p: SW cache name (v109c)");
+  ok(sw.includes("cutter-offline-v117-20261227"), "v108p: SW cache name (v109c)");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
@@ -1143,7 +1143,7 @@ if (section("v109")) {
   }
   ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v116-20261226"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v117-20261227"), "v109: SW cache name");
 }
 
 
@@ -1185,7 +1185,7 @@ if (section("v109a")) {
   ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
   ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
   const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(swa.includes("cutter-offline-v116-20261226"), "v109a: SW cache name (v109b)");
+  ok(swa.includes("cutter-offline-v117-20261227"), "v109a: SW cache name (v109b)");
 }
 
 
@@ -2240,7 +2240,7 @@ if (section("v113")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlate" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v113: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v116-20261226"), "v113: SW cache bumped to v114");
+    ok(sw.includes("cutter-offline-v117-20261227"), "v113: SW cache bumped to v114");
   }
 }
 
@@ -2377,8 +2377,9 @@ if (section("v114")) {
       ok(layerFirstR.get(k) > layerLastR.get(k) + 1.0,
         "v114: SpiralAnnulus layer " + k + " prints outside->inside (" + layerFirstR.get(k).toFixed(2) + "->" + layerLastR.get(k).toFixed(2) + ")");
     }
-    ok(layerStartX.get(0) > 0 && layerStartX.get(1) < 0 && layerStartX.get(2) > 0,
-      "v114: SpiralAnnulus alternates 0 deg / 180 deg start per layer");
+    // v117: each layer starts at the nozzle angle where the previous layer ended (no 180 deg flip)
+    ok(layerStartX.get(0) > 0,
+      "v114: SpiralAnnulus layer 0 starts at 0 deg (later layers follow the nozzle, v117)");
     // Cone taper: layer 5 outer start radius < layer 0 outer start radius - 2.5
     ok(layerFirstR.get(0) > layerFirstR.get(5) + 2.5,
       "v114: SpiralAnnulus rTop creates full-height cone (" + layerFirstR.get(0).toFixed(2) + "->" + layerFirstR.get(5).toFixed(2) + ")");
@@ -2465,25 +2466,25 @@ if (section("v114")) {
     near(base.R, body.rOuter(0, base.H) + body.layerWidths(base.H).wo * 0.5, "v114: scriberCap base disk flush with hex body outer edge", 1e-6);
     ok(trans.type === "spiralAnnulus" && trans.layers === 3 && trans.R === base.R,
       "v114: scriberCap Part 3 is 3-layer flush spiralAnnulus");
-    ok(sleeve.type === "placeat" && sleeve.of && sleeve.of.type === "helix", "v114: scriberCap Part 4 is plain cookie-cutter helix blade (v115)");
-    const blade = sleeve.of;
-    const rBladeIn = Math.abs(sleeve.at[1]) - blade.ew_bottom * 0.5;
+    ok(sleeve.type === "profiledHelix", "v114: scriberCap Part 4 is profiledHelix blade (v117)");
+    const blade = sleeve;
+    const rBladeIn = blade.r(0, blade.z0) - blade.w * 0.5;
     ok(trans.rIn < rBladeIn - 0.2, "v114: scriberCap transition ID (" + trans.rIn.toFixed(2) + ") < blade ID (" + rBladeIn.toFixed(2) + ") for support (v115)");
     // SurfaceMesh fallback=0 and all 4 parts centered at (100, 100)
     const sm = L.surfaceMesh(ex.block, { tol: 0.05 });
-    ok(sm.kind === "surface" && sm.counts.fallback === 0 && sm.counts.spiralCap === 2 && sm.counts.profiledSpoke === 1 && sm.counts.helix === 1,
-      "v114: scriberCap surfaceMesh fallback=0 (2 spiralCap + 1 profiledSpoke + 1 helix, tris=" + (sm.indices.length / 3) + ")");
+    ok(sm.kind === "surface" && sm.counts.fallback === 0 && sm.counts.spiralCap === 2 && sm.counts.profiledSpoke === 1 && sm.counts.profiledHelix === 1,
+      "v114: scriberCap surfaceMesh fallback=0 (2 spiralCap + 1 profiledSpoke + 1 profiledHelix, tris=" + (sm.indices.length / 3) + ")");
     const ctr = meshCenterXY(sm);
     ok(Math.abs(ctr.cx - 100) < 0.1 && Math.abs(ctr.cy - 100) < 0.1,
       "v114: scriberCap surfaceMesh centered at (100,100) (got " + ctr.cx.toFixed(3) + "," + ctr.cy.toFixed(3) + ")");
     const snip = ex.snippet({ rCap: 13, bumpHeight: 0.5 });
-    ok(snip.includes("helix(") && snip.includes("spiralAnnulus("), "v114: scriberCap snippet emits all 4 parts");
+    ok(snip.includes("profiledHelix(") && snip.includes("spiralAnnulus("), "v114: scriberCap snippet emits all 4 parts");
     const plateSrc = P.buildNewPlateScript(snip, { name: "scriberCapPlateV114", x: 100, y: 100 });
-    ok(plateSrc.includes("helix"), "v114: plate-snippet auto-imports helix");
+    ok(plateSrc.includes("profiledHelix"), "v114: plate-snippet auto-imports profiledHelix (v117)");
     await repl.run(plateSrc, { scriptName: "scriberCapPlateV114" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 1500, "v114: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v116-20261226"), "v114: SW cache bumped to cutter-offline-v115-20261226");
+    ok(sw.includes("cutter-offline-v117-20261227"), "v114: SW cache bumped to cutter-offline-v115-20261226");
   }
 }
 
@@ -2589,10 +2590,10 @@ if (section("v115")) {
     await repl.run(EXAMPLES["Examples/Mechanical/scriberCap"], { scriptName: "Examples/Mechanical/scriberCap" });
     const ex = repl.result;
     const [base, body, trans, placed] = ex.cap.parts;
-    const blade = placed.of;
-    ok(placed.type === "placeat" && blade.type === "helix", "v115: scriberCap sleeve is a centered plain helix blade");
-    near(blade.ew_bottom, 1.0, "v115: blade ew_bottom = 1.0", 1e-9);
-    near(blade.ew_top, 0.5, "v115: blade ew_top = 0.5", 1e-9);
+    const blade = placed;
+    ok(blade.type === "profiledHelix", "v115: scriberCap sleeve is a centered profiledHelix blade (v117)");
+    near(blade.w, 1.0, "v115: blade bottom width = 1.0", 1e-9);
+    near(blade.wTop, 0.5, "v115: blade top width = 0.5", 1e-9);
 
     const zMid = body.z0 + body.H / 2;
     const woMid = body.layerWidths(zMid).wo;
@@ -2619,7 +2620,7 @@ if (section("v115")) {
     ok(trans.rTop != null && trans.rTop < trans.R - 0.3, "v115: top annulus tapers inward toward the blade (rTop=" + trans.rTop.toFixed(2) + ")");
 
     const sm = L.surfaceMesh(ex.block, { tol: 0.05 });
-    ok(sm.counts.fallback === 0 && sm.counts.helix === 1, "v115: scriberCap surface includes helix blade, fallback=0");
+    ok(sm.counts.fallback === 0 && sm.counts.profiledHelix === 1, "v115: scriberCap surface includes profiledHelix blade, fallback=0");
     const surfBaseBot = surfOuter(sm, 0, 0.02, 0, 20);
     const surfBaseTop = surfOuter(sm, base.H, 0.02, 0, 20);
     ok(surfBaseBot < surfBaseTop - 0.4, "v115: surface bottom disk tapers down toward z=0 (" + surfBaseBot.toFixed(2) + " < " + surfBaseTop.toFixed(2) + ")");
@@ -2629,7 +2630,7 @@ if (section("v115")) {
     ok(surfTransTop < surfTransBot - 0.3, "v115: surface top annulus tapers toward zSleeve (" + surfTransTop.toFixed(2) + " < " + surfTransBot.toFixed(2) + ")");
 
     const pts = sampleWalk(ex.block);
-    const bladePts = pts.filter((p) => p.full && p.z >= zSleeve - 1e-4 && p.r > 3.0 && p.r < 4.6);
+    const bladePts = pts.filter((p) => p.z >= zSleeve - 1e-4 && p.r > 3.5 && p.r < 4.0); // v117: blade centerline 3.725; exclude annulus inner arcs
     ok(bladePts.length > 20, "v115: blade arcs present (" + bladePts.length + ")");
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const p of bladePts) {
@@ -2638,10 +2639,9 @@ if (section("v115")) {
     }
     ok(Math.abs(0.5 * (minX + maxX) - 100) < 0.05 && Math.abs(0.5 * (minY + maxY) - 100) < 0.05,
       "v115: blade centered at (100,100) in Full view");
-    const botBlade = bladePts.filter((p) => p.z < zSleeve + 0.02);
-    const topBlade = bladePts.filter((p) => p.z > zSleeve + blade.H - 0.02);
-    const botOut = Math.max(...botBlade.map((p) => p.r + p.w / 2));
-    const topOut = Math.max(...topBlade.map((p) => p.r + p.w / 2));
+    // v117: measure the blade block itself (the transition annulus ends at the same z)
+    const botOut = blade.r(0, blade.z0) + blade.w * 0.5;
+    const topOut = blade.r(0, blade.z0 + blade.H) + blade.wTop * 0.5;
 
     await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "Examples/Mechanical/scriberHandle" });
     const handle = repl.result;
@@ -2662,18 +2662,18 @@ if (section("v115")) {
     const st = surfBand(sm, zSleeve + blade.H - 0.02, zSleeve + blade.H + 0.05, 2.5, 5.2);
     near(st.maxR, topOut, "v115: Surface-view blade top outer radius", 0.03);
 
-    const rBladeIn = Math.abs(placed.at[1]) - blade.ew_bottom * 0.5;
+    const rBladeIn = blade.r(0, blade.z0) - blade.w * 0.5;
     ok(trans.rIn <= rBladeIn - 0.25, "v115: transition ID " + trans.rIn.toFixed(2) + " supports blade base ID " + rBladeIn.toFixed(2));
 
     const snip = ex.snippet();
-    ok(snip.includes("helix(") && snip.includes("seg(") && !snip.includes("profiledHelix"), "v115: scriberCap snippet uses plain helix");
+    ok(snip.includes("profiledHelix(") && !snip.includes("helix(seg"), "v115: scriberCap snippet uses profiledHelix (v117)");
     ok(!snip.includes("bumpHeight") && !EXAMPLES["Examples/Mechanical/scriberCap"].includes("bumpHeight"), "v115: detent bump params removed");
     const plateSrc = P.buildNewPlateScript(snip, { name: "scriberCapPlateV115", x: 100, y: 100 });
-    ok(/\bhelix\b/.test(plateSrc) && /\bseg\b/.test(plateSrc), "v115: plate-snippet auto-imports helix and seg");
+    ok(/\bprofiledHelix\b/.test(plateSrc), "v115: plate-snippet auto-imports profiledHelix (v117)");
     await repl.run(plateSrc, { scriptName: "scriberCapPlateV115" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v115: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v116-20261226"), "v115: SW cache bumped to cutter-offline-v115-20261226");
+    ok(sw.includes("cutter-offline-v117-20261227"), "v115: SW cache bumped to cutter-offline-v115-20261226");
     ok(typeof S.profiledHelix === "function", "v115: ProfiledHelix remains exported");
   }
 }
@@ -2733,7 +2733,124 @@ if (section("v116")) {
   ok(smoke.includes("job-spiral.json") && smoke.includes("job-cap-nostart.json") && smoke.includes("job-handle.json"), "v116: job-smoke.sh compiles spiral, cap and handle");
   ok(smoke.includes("--print cap") && smoke.includes("$T/job-cap.json"), "v116: job-smoke.sh --print cap streams the cap");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v116-20261226"), "v116: SW cache bumped to cutter-offline-v116-20261226");
+  ok(sw.includes("cutter-offline-v117-20261227"), "v116: SW cache bumped to cutter-offline-v117-20261227");
+}
+
+
+// ---- v117: continuous spiral paths, bed-conduction cooling, scriberCap defaults, Add to plate ----
+if (section("v117")) {
+  const SD = await import("../../es6/spiral-disk.js");
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  function trace(blk) {
+    let [x, y, th, z] = blk.startPose();
+    const rows = [];
+    for (const [s, da = 0, ex] of blk.arcs()) {
+      const h = da / 2, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+      const nx = x + ch * Math.cos(th + h), ny = y + ch * Math.sin(th + h);
+      rows.push({ x0: x, y0: y, th0: th, x1: nx, y1: ny, th1: th + da, s, da, w: ex && ex.width, z: ex && ex.z });
+      x = nx; y = ny; th += da;
+    }
+    return rows;
+  }
+  function travels(rows) {
+    const out = [];
+    let i = 0;
+    while (i < rows.length) {
+      if (rows[i].w === 0) {
+        let j = i, dist = 0;
+        while (j < rows.length && rows[j].w === 0) { dist += Math.hypot(rows[j].x1 - rows[j].x0, rows[j].y1 - rows[j].y0); j++; }
+        const before = rows[i - 1], after = rows[j];
+        out.push({ dist, dot: before && after ? Math.cos(wrap(before.th1 - after.th0)) : 1, r0: Math.hypot(rows[i].x0, rows[i].y0), r1: Math.hypot(rows[j - 1].x1, rows[j - 1].y1) });
+        i = j;
+      } else i++;
+    }
+    return out;
+  }
+  {
+    const disk = SD.spiralDisk({ R: 10, layers: 5, hl: 0.2, w: 0.85, chamferBottom: 1 });
+    const rows = trace(disk);
+    const tv = travels(rows);
+    const wEff = 0.85;
+    ok(tv.length > 0 && tv.every((t) => t.dist <= 1.5 * wEff), "v117: SpiralDisk has no long travel between outer bead, spiral, or layers (max " + Math.max(...tv.map((t) => t.dist)).toFixed(3) + " mm)");
+    ok(tv.every((t) => t.dot > 0.8), "v117: SpiralDisk travel junctions keep the tangent direction (min dot " + Math.min(...tv.map((t) => t.dot)).toFixed(3) + ")");
+    const ext = rows.filter((r) => r.w > 0 && Math.abs(r.s) > 1e-9);
+    let flips = 0, offCenter = 0;
+    for (let k = 1; k < ext.length; k++) {
+      if (Math.abs(ext[k].da) > 1e-6 && Math.abs(ext[k - 1].da) > 1e-6 && Math.sign(ext[k].da) !== Math.sign(ext[k - 1].da)) {
+        flips++;
+        if (Math.hypot(ext[k].x0, ext[k].y0) > 0.05) offCenter++;
+      }
+    }
+    ok(flips === 5 && offCenter === 0, "v117: SpiralDisk reverses direction only at the center (" + flips + " flips, " + offCenter + " off-center)");
+    const ep = disk.endPose();
+    ok(Math.abs(ep[3] - 1.0) < 1e-6, "v117: SpiralDisk endPose z");
+  }
+  {
+    const ann = SD.spiralAnnulus({ R: 10, rTop: 9.4, rIn: 2.9, layers: 3, hl: 0.2, z0: 13, w: 0.85 });
+    const tv = travels(trace(ann));
+    const outerToSpiral = tv.filter((t) => t.r0 > 6 && t.r1 > 6);
+    const between = tv.filter((t) => t.r0 < 6 && t.r1 > 6);
+    ok(outerToSpiral.length === 3 && outerToSpiral.every((t) => t.dist <= 1.5 * 0.85 && t.dot > 0.8),
+      "v117: SpiralAnnulus outer bead flows into the spiral without a long jump (" + outerToSpiral.map((t) => t.dist.toFixed(3)).join(", ") + ")");
+    ok(between.length === 2 && between.every((t) => t.dot > 0.8 && Math.abs(Math.atan2(0, 1)) === 0),
+      "v117: SpiralAnnulus inter-layer move is radial and keeps heading (" + between.map((t) => t.dist.toFixed(2)).join(", ") + " mm)");
+    // radial: start and end of the inter-layer move lie on (nearly) the same ray
+    const rows = trace(ann);
+    let radialOk = true;
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].w === 0) {
+        let j = i;
+        while (j < rows.length && rows[j].w === 0) j++;
+        const r0 = Math.hypot(rows[i].x0, rows[i].y0), r1 = Math.hypot(rows[j - 1].x1, rows[j - 1].y1);
+        if (r0 < 6 && r1 > 6) {
+          const a0 = Math.atan2(rows[i].y0, rows[i].x0), a1 = Math.atan2(rows[j - 1].y1, rows[j - 1].x1);
+          if (Math.abs(wrap(a1 - a0)) > 0.05) radialOk = false;
+        }
+        i = j;
+      }
+    }
+    ok(radialOk, "v117: SpiralAnnulus next outer bead starts at the angle where the previous spiral ended");
+  }
+  {
+    const full = SD.computeCoolingSpeed(40, 300, 80, 250, 0.2, true, undefined, 1.0);
+    const atBed = SD.computeCoolingSpeed(40, 300, 80, 250, 0.2, true, undefined, 2.0);
+    const above = SD.computeCoolingSpeed(4.68, 23.4, 46.8, 23.4, 0.2, true, undefined, 10);
+    ok(full === 1200 && atBed === 1200, "v117: cooling keeps full speed for z <= 2 mm (" + full + ", " + atBed + ")");
+    ok(above < 1200 && above / 60 < 5, "v117: small helix above zBed slows down (" + (above / 60).toFixed(2) + " mm/s)");
+    const just = SD.computeCoolingSpeed(48, 330, 84, 300, 0.2, true, undefined, 2.05);
+    ok(just / 60 > 18, "v117: cooling is continuous just above zBed (" + (just / 60).toFixed(2) + " mm/s)");
+  }
+  {
+    const repl = new DrawingRepl({});
+    await repl.run(EXAMPLES["Examples/Mechanical/scriberCap"], { scriptName: "scriberCap" });
+    const ex = repl.result;
+    const [base, body, trans, blade] = ex.cap.parts;
+    ok(body.wi === 0.5 && Math.abs(body.H - 7.5) < 1e-9, "v117: scriberCap defaults wi=0.50, bodyH=7.5");
+    ok(base.cooling === true && body.cooling === true && trans.cooling === true && blade.cooling === true, "v117: scriberCap cooling: true on all 4 parts");
+    ok(blade.type === "profiledHelix" && blade.w === 1 && blade.wTop === 0.5, "v117: scriberCap blade is profiledHelix 1.0 -> 0.5");
+    const botOut = blade.r(0, blade.z0) + blade.w * 0.5;
+    const topOut = blade.r(0, blade.z0 + blade.H) + blade.wTop * 0.5;
+    near(botOut, 4.225, "v117: blade bottom outer radius", 1e-6);
+    near(topOut, 3.975, "v117: blade top outer radius", 1e-6);
+    near(blade.r(0, blade.z0), 3.725, "v117: blade centerline radius", 1e-6);
+    const snip = ex.snippet();
+    ok(snip.includes("profiledHelix(") && snip.includes("wi: 0.5") && snip.includes("H: 7.5"), "v117: scriberCap snippet has profiledHelix, wi 0.5, bodyH 7.5");
+    const bladeSpeeds = [];
+    for (const [, , e] of blade.arcs()) if (e && e.speed != null && e.width > 0) bladeSpeeds.push(e.speed / 60);
+    const bMin = Math.min(...bladeSpeeds), bMax = Math.max(...bladeSpeeds);
+    ok(bMin < 4 && bMax < 6, "v117: blade slowed to " + bMin.toFixed(2) + ".." + bMax.toFixed(2) + " mm/s");
+    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "scriberHandle" });
+    ok(repl.result.handle.parts.every((p) => p.cooling === true), "v117: scriberHandle cooling: true");
+  }
+  {
+    const src = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
+    ok(src.includes("async function addScript(name, text)") && src.includes("await openEditor(editors.length - 1);"), "v117: addScript awaits openEditor");
+    ok(src.includes("await addScript(newName, code);"), "v117: Add to plate awaits addScript before runScript");
+    const ins = src.indexOf('repl.note("inserted snippet into "');
+    ok(src.lastIndexOf("await runScript();", ins) > src.lastIndexOf("await openEditor(idx);", ins), "v117: inserting into an existing plate runs the script");
+    const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
+    ok(sw.includes("cutter-offline-v117-20261227"), "v117: SW cache cutter-offline-v117-20261227");
+  }
 }
 
 console.log(ONLY.length ? "v108 --only " + ONLY.join(",") + ": " + n + " checks passed" : "v108: all " + n + " checks passed");

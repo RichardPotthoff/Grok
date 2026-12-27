@@ -757,7 +757,7 @@ export class ProfiledSpokeMesh extends Block {
 
     out.wo = woEff;
     out.wi = wiEff;
-    out.speed = computeCoolingSpeed(vExtr, lLayer, pOut + pIn, aLayer, this.hl, this.cooling, this.speed);
+    out.speed = computeCoolingSpeed(vExtr, lLayer, pOut + pIn, aLayer, this.hl, this.cooling, this.speed, z);
   }
 
   *arcs(ctx = {}) {
@@ -971,6 +971,8 @@ export class ProfiledHelix extends Block {
     this.hl = Number(opts.hl) > 0 ? Number(opts.hl) : 0.2;
     this.z0 = Number.isFinite(Number(opts.z0)) ? Number(opts.z0) : 0;
     this.w = Number(opts.w) > 0 ? Number(opts.w) : 0.75;
+    // v117: optional width taper w (bottom) -> wTop (top), like helix ew_bottom -> ew_top
+    this.wTop = Number(opts.wTop) > 0 ? Number(opts.wTop) : this.w;
     this.nSeg = Math.max(8, Math.round(Number(opts.nSeg) || 32));
     this.p = Number(opts.p) > 0 ? Number(opts.p) : 1;
     this.speed = opts.speed;
@@ -1008,14 +1010,24 @@ export class ProfiledHelix extends Block {
       prevX = x; prevY = y;
     }
     lTurn += Math.hypot(firstX - prevX, firstY - prevY);
-    const aLayer = lTurn * this.w;
+    const w = this.widthAt(z);
+    const aLayer = lTurn * w;
     const pLat = 2 * lTurn; // both inner and outer exposed surfaces (cooling fin)
     const vExtr = aLayer * this.hl;
-    return computeCoolingSpeed(vExtr, lTurn, pLat, aLayer, this.hl, this.cooling, this.speed);
+    return computeCoolingSpeed(vExtr, lTurn, pLat, aLayer, this.hl, this.cooling, this.speed, z);
+  }
+
+  /** v117: extrusion width at height z (linear w -> wTop over z0 .. z0 + H). */
+  widthAt(z) {
+    if (this.wTop === this.w || !(this.H > 0)) return this.w;
+    const t = Math.max(0, Math.min(1, (z - this.z0) / this.H));
+    return this.w + (this.wTop - this.w) * t;
   }
 
   *arcs(_ctx = {}) {
     const { H, hl, z0, w, nSeg, p } = this;
+    const wTop = this.wTop;
+    const wAt = (zz) => (wTop === w || !(H > 0)) ? w : w + (wTop - w) * Math.max(0, Math.min(1, (zz - z0) / H));
     const nl = Math.max(1, Math.round(H / hl));
     const zStep = H / nl;
     const dzdphi = zStep / TAU;
@@ -1041,6 +1053,8 @@ export class ProfiledHelix extends Block {
         { p },
       );
       const dz = zB - zA, dhl = hlB - hlA;
+      const wA = wAt(zA), wB = wAt(zB);
+      const wMid = 0.5 * (wA + wB), dWid = wB - wA;
       if (hit && hit.a0 && hit.a1 && Math.abs(hit.a0.Δθ) <= Math.PI && Math.abs(hit.a1.Δθ) <= Math.PI) {
         const s0 = hit.a0.s, da0 = hit.a0.Δθ;
         const s1 = hit.a1.s, da1 = hit.a1.Δθ;
@@ -1048,14 +1062,14 @@ export class ProfiledHelix extends Block {
         const f0 = total > 1e-12 ? Math.abs(s0) / total : 0.5;
         const f1 = 1 - f0;
         if (Math.abs(s0) > 1e-12 || Math.abs(da0) > 1e-12) {
-          extra.width = w; extra.dw = 0;
+          extra.width = wA + 0.5 * dWid * f0; extra.dw = dWid * f0;
           extra.hl = hlA + dhl * (f0 * 0.5); extra.dhl = dhl * f0;
           extra.dz = dz * f0;
           row[0] = s0; row[1] = da0; row[2] = extra;
           yield row;
         }
         if (Math.abs(s1) > 1e-12 || Math.abs(da1) > 1e-12) {
-          extra.width = w; extra.dw = 0;
+          extra.width = wA + dWid * (f0 + 0.5 * f1); extra.dw = dWid * f1;
           extra.hl = hlA + dhl * (f0 + f1 * 0.5); extra.dhl = dhl * f1;
           extra.dz = dz * f1;
           row[0] = s1; row[1] = da1; row[2] = extra;
@@ -1064,16 +1078,16 @@ export class ProfiledHelix extends Block {
       } else {
         const aim = Math.atan2(ry, rx);
         if (Math.abs(aim) > 1e-12) {
-          extra.width = w; extra.dw = 0; extra.hl = hlA; extra.dhl = 0; extra.dz = 0;
+          extra.width = wA; extra.dw = 0; extra.hl = hlA; extra.dhl = 0; extra.dz = 0;
           row[0] = 0; row[1] = aim; row[2] = extra;
           yield row;
         }
-        extra.width = w; extra.dw = 0; extra.hl = 0.5 * (hlA + hlB); extra.dhl = dhl; extra.dz = dz;
+        extra.width = wMid; extra.dw = dWid; extra.hl = 0.5 * (hlA + hlB); extra.dhl = dhl; extra.dz = dz;
         row[0] = chord; row[1] = 0; row[2] = extra;
         yield row;
         const tail = wrapPiLocal(dh - aim);
         if (Math.abs(tail) > 1e-12) {
-          extra.width = w; extra.dw = 0; extra.hl = hlB; extra.dhl = 0; extra.dz = 0;
+          extra.width = wB; extra.dw = 0; extra.hl = hlB; extra.dhl = 0; extra.dz = 0;
           row[0] = 0; row[1] = tail; row[2] = extra;
           yield row;
         }

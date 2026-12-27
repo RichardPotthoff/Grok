@@ -936,7 +936,10 @@ function addProfiledHelixSurface(tri, blk, pose, tol) {
   const z0 = Number.isFinite(blk.z0) ? blk.z0 : 0;
   const H = blk.H > 0 ? blk.H : 10;
   const z1 = z0 + H;
-  const hw = Math.abs(blk.w || 0.75) * 0.5;
+  const wBot = Math.abs(blk.w || 0.75);
+  const wTopL = Number(blk.wTop) > 0 ? Math.abs(Number(blk.wTop)) : wBot;
+  const hwAt = (z) => 0.5 * (wTopL === wBot || !(H > 0) ? wBot : wBot + (wTopL - wBot) * Math.max(0, Math.min(1, (z - z0) / H)));
+  const hw = 0.5 * Math.max(wBot, wTopL);
   const TAU = 2 * Math.PI;
   const evalR = (phi, z) => {
     const v = blk.r(phi, z);
@@ -982,7 +985,7 @@ function addProfiledHelixSurface(tri, blk, pose, tol) {
       const dzDen = Math.max(1e-9, zp - zm);
       for (let i = 0; i < nPhi; i++) {
         const phi = phis[i], c = cosA[i], s = sinA[i];
-        const r = Math.max(0.05, evalR(phi, z) + radialOffset);
+        const r = Math.max(0.05, evalR(phi, z) + radialOffset * hwAt(z));
         const drdphi = (evalR(phi + epsPhi, z) - evalR(phi - epsPhi, z)) / (2 * epsPhi);
         const drdz = (evalR(phi, zp) - evalR(phi, zm)) / dzDen;
         const lx = r * c, ly = r * s;
@@ -1014,16 +1017,17 @@ function addProfiledHelixSurface(tri, blk, pose, tol) {
     }
   };
 
-  buildWall(hw, true);
-  buildWall(-hw, false);
+  buildWall(1, true);
+  buildWall(-1, false);
 
   for (const [z, sgn] of [[z1, 1], [z0, -1]]) {
     const capBase = tri.verts.length / 6;
     for (let i = 0; i < nPhi; i++) {
       const phi = phis[i], c = cosA[i], s = sinA[i];
       const rC = evalR(phi, z);
-      const rOut = Math.max(0.05, rC + hw);
-      const rIn = Math.max(0.05, rC - hw);
+      const hwZ = hwAt(z);
+      const rOut = Math.max(0.05, rC + hwZ);
+      const rIn = Math.max(0.05, rC - hwZ);
       const ix = rIn * c, iy = rIn * s;
       const ox = rOut * c, oy = rOut * s;
       tri.addVert(cx + ix * c0 - iy * s0, cy + ix * s0 + iy * c0, z, 0, 0, sgn);

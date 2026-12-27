@@ -932,7 +932,7 @@ function makeParts(v = {}) {
   const knurlLen = Math.min(o.knurlLen, meshH - 16);
   const boreTrans = Math.max(1.5, Math.abs(rSto - rKnurl));
   const { n, m } = spokeCountForSides(sides, o.targetN, o.m);
-  const cooling = { speed: 20, minSpeed: 6, kCool: 0.05 };
+  const cooling = true; // v117: bed-conduction + ASA surface-area cooling
 
   // Outer profile via Fourier harmonics + z-envelopes (wide hex grip at bottom z=0 -> collar at zCollar)
   const rBase = (z) => {
@@ -1041,9 +1041,9 @@ function snippet(values = {}) {
   const rCollarTop = Math.min(rCollarOut - 0.5, Math.max(rSh + 1.0, rSh + 1.4));
   return [
     "stack(",
-    ...(capLayers > 0 ? ["  spiralAnnulus({ R: " + f(rBotOut) + ", rIn: " + f(rBotIn) + ", layers: " + capLayers + ", hl: " + f(hl) + ", z0: 0, w: " + f(o.wo) + ", chamferBottom: " + f(chamferZ) + ", cooling: { speed: 20, minSpeed: 6, kCool: 0.05 } }),"] : []),
+    ...(capLayers > 0 ? ["  spiralAnnulus({ R: " + f(rBotOut) + ", rIn: " + f(rBotIn) + ", layers: " + capLayers + ", hl: " + f(hl) + ", z0: 0, w: " + f(o.wo) + ", chamferBottom: " + f(chamferZ) + ", cooling: true }),"] : []),
     "  profiledSpokeMesh({",
-    "    H: " + f(meshH) + ", hl: " + f(hl) + ", z0: " + f(capH) + ", n: " + n + ", m: " + m + ", wo: " + f(o.wo) + ", wi: " + f(o.wi) + ", autoWidth: true, cooling: { speed: 20, minSpeed: 6, kCool: 0.05 },",
+    "    H: " + f(meshH) + ", hl: " + f(hl) + ", z0: " + f(capH) + ", n: " + n + ", m: " + m + ", wo: " + f(o.wo) + ", wi: " + f(o.wi) + ", autoWidth: true, cooling: true,",
     "    rOuter: fourierProfile({",
     "      base: (z) => lerp(" + f(rGrip) + " * (1 - 0.03 * (1 - smoothstep(0, " + f(baseRim * 1.6) + ", z))), " + f(rNeck) + ", smoothstep(" + f(zCollar - neckH) + ", " + f(zCollar) + ", z)) + Math.sin(Math.PI * smoothstep(0, " + f(zCollar - neckH * 0.5) + ", z)) * " + f(rGrip * 0.05) + " - Math.max(0, " + f(chamferZ) + " - z),",
     "      harmonics: [",
@@ -1053,7 +1053,7 @@ function snippet(values = {}) {
     "    }),",
     "    rInner: (_phi, z) => lerp(" + f(rSto) + ", " + f(rKnurl) + ", smoothstep(" + f(zKnurlStart - boreTrans) + ", " + f(zKnurlStart) + ", z)) + " + f(o.entryFlare) + " * Math.max(0, 1 - z / 2) + " + f(o.detentDepth) + " * Math.exp(-Math.pow((z - " + f(o.detentZ) + ") / 1.1, 2)),",
     "  }),",
-    "  spiralAnnulus({ R: " + f(rCollarOut) + ", rTop: " + f(rCollarTop) + ", rIn: " + f(rSh) + ", layers: " + collarLayers + ", hl: " + f(hl) + ", z0: " + f(zCollar) + ", w: 0.65, cooling: { speed: 20, minSpeed: 6, kCool: 0.05 } }),",
+    "  spiralAnnulus({ R: " + f(rCollarOut) + ", rTop: " + f(rCollarTop) + ", rIn: " + f(rSh) + ", layers: " + collarLayers + ", hl: " + f(hl) + ", z0: " + f(zCollar) + ", w: 0.65, cooling: true }),",
     ")",
   ].join("\\n");
 }
@@ -1087,7 +1087,7 @@ function build(values = {}) {
 return build(DEFAULTS);
 `;
 
-export const SCRIBER_CAP_SCRIPT = `// Examples/Mechanical/scriberCap — 4-part end cap for scriberHandle (v115)
+export const SCRIBER_CAP_SCRIPT = `// Examples/Mechanical/scriberCap — 4-part end cap for scriberHandle (v117: bodyH 7.5, wi 0.50, profiledHelix blade, cooling)
 // Hex bulge in the middle (rCap = 12.5 mm, ~25 mm OD), tapering to smaller circular ends (rCapEnd = 10 mm, ~20 mm OD):
 //   1. 5-layer (1.0 mm) solid spiralDisk base, R = rCapEnd, 45° bottom chamfer
 //   2. ProfiledSpokeMesh body: circular rCapEnd -> hex bulge -> circular rCapEnd
@@ -1096,17 +1096,17 @@ export const SCRIBER_CAP_SCRIPT = `// Examples/Mechanical/scriberCap — 4-part 
 //      bottom outside radius = handle straight-section inside plastic radius
 
 const {
-  profiledSpokeMesh, spiralDisk, spiralAnnulus,
+  profiledSpokeMesh, profiledHelix, spiralDisk, spiralAnnulus,
   fourierProfile, spokeCountForSides, smoothstep, lerp,
 } = await load("spoke");
-const { placeat, stack, helix, seg } = await load("blocks");
+const { placeat, stack } = await load("blocks");
 const { printInfo } = await load("brickwork");
 
 const DEFAULTS = {
   rCap:        12.5,
   rCapEnd:     10.0,
   baseLayers:  5,
-  bodyH:       12.0,
+  bodyH:       7.5,
   transLayers: 3,
   rCapInner:   2.9,
   sides:       6,
@@ -1121,7 +1121,7 @@ const DEFAULTS = {
   m:           5,
   hl:          0.2,
   wo:          0.85,
-  wi:          0.55,
+  wi:          0.50,
 };
 
 const params = {
@@ -1160,7 +1160,7 @@ function makeParts(v = {}) {
   const zSleeve = zTrans + transH;
   const sides = Math.max(3, Math.round(o.sides));
   const { n, m } = spokeCountForSides(sides, o.targetN, o.m);
-  const cooling = { speed: 20, minSpeed: 6, kCool: 0.05 };
+  const cooling = true; // v117: full speed for z <= 2 mm, slower above; small blade slows most
 
   // Blade bottom outside radius equals the handle straight-section inside plastic radius
   const rHandleBoreIn = Math.max(1.5, o.rStorage - o.wiHandle * 0.5);
@@ -1209,10 +1209,11 @@ function makeParts(v = {}) {
     R: rTransOut, rTop: Math.max(rCapInner + 0.6, rTransOut - transH), rIn: rCapInner,
     layers: transLayers, hl, z0: zTrans, w: o.wo, cooling,
   });
-  // Circle outline starts on its rim; shift by -r so the blade is centered on the stack axis
-  const blade = placeat([0, -rBladeCenter, 0], helix(seg(2 * Math.PI * rBladeCenter, 2 * Math.PI), {
-    H: o.sleeveLen, hl, ew_bottom: o.ewBottom, ew_top: o.ewTop,
-  }));
+  // v117: profiledHelix (cooling-aware) with the v115 blade geometry: constant centerline
+  // rBladeCenter, width ewBottom -> ewTop. Unlike helix(seg(...)), it is already centered on the axis.
+  const blade = profiledHelix({
+    r: rBladeCenter, w: o.ewBottom, wTop: o.ewTop, H: o.sleeveLen, hl, z0: zSleeve, cooling,
+  });
 
   return {
     cap: stack(base, body, trans, blade),
@@ -1239,9 +1240,9 @@ function snippet(values = {}) {
   const env = "smoothstep(" + f(baseH) + ", " + f(baseH + morphH) + ", z) * (1 - smoothstep(" + f(zTrans - morphH) + ", " + f(zTrans) + ", z))";
   return [
     "stack(",
-    "  spiralDisk({ R: " + f(rBaseOut) + ", layers: " + baseLayers + ", hl: " + f(hl) + ", z0: 0, w: " + f(o.wo) + ", chamferBottom: " + f(baseH) + ", cooling: { speed: 20, minSpeed: 6, kCool: 0.05 } }),",
+    "  spiralDisk({ R: " + f(rBaseOut) + ", layers: " + baseLayers + ", hl: " + f(hl) + ", z0: 0, w: " + f(o.wo) + ", chamferBottom: " + f(baseH) + ", cooling: true }),",
     "  profiledSpokeMesh({",
-    "    H: " + f(bodyH) + ", hl: " + f(hl) + ", z0: " + f(baseH) + ", n: " + n + ", m: " + m + ", wo: " + f(o.wo) + ", wi: " + f(o.wi) + ", autoWidth: true, cooling: { speed: 20, minSpeed: 6, kCool: 0.05 },",
+    "    H: " + f(bodyH) + ", hl: " + f(hl) + ", z0: " + f(baseH) + ", n: " + n + ", m: " + m + ", wo: " + f(o.wo) + ", wi: " + f(o.wi) + ", autoWidth: true, cooling: true,",
     "    rOuter: fourierProfile({",
     "      base: (z) => lerp(" + f(rEndCenter) + ", " + f(rMidCenter) + ", " + env + "),",
     "      harmonics: [",
@@ -1251,8 +1252,8 @@ function snippet(values = {}) {
     "    }),",
     "    rInner: " + f(rCapInner + o.wi * 0.5) + ",",
     "  }),",
-    "  spiralAnnulus({ R: " + f(rTransOut) + ", rTop: " + f(rTransTop) + ", rIn: " + f(rCapInner) + ", layers: " + transLayers + ", hl: " + f(hl) + ", z0: " + f(zTrans) + ", w: " + f(o.wo) + ", cooling: { speed: 20, minSpeed: 6, kCool: 0.05 } }),",
-    "  placeat([0, " + f(-rBladeCenter) + ", 0], helix(seg(" + f(2 * Math.PI * rBladeCenter) + ", " + f(2 * Math.PI) + "), { H: " + f(o.sleeveLen) + ", hl: " + f(hl) + ", ew_bottom: " + f(o.ewBottom) + ", ew_top: " + f(o.ewTop) + " })),",
+    "  spiralAnnulus({ R: " + f(rTransOut) + ", rTop: " + f(rTransTop) + ", rIn: " + f(rCapInner) + ", layers: " + transLayers + ", hl: " + f(hl) + ", z0: " + f(zTrans) + ", w: " + f(o.wo) + ", cooling: true }),",
+    "  profiledHelix({ r: " + f(rBladeCenter) + ", w: " + f(o.ewBottom) + ", wTop: " + f(o.ewTop) + ", H: " + f(o.sleeveLen) + ", hl: " + f(hl) + ", z0: " + f(zSleeve) + ", cooling: true }),",
     ")",
   ].join("\\n");
 }

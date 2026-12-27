@@ -1580,7 +1580,7 @@ async function runScript() {
   if (stage.fit) stage.fit();
 }
 
-function addScript(name, text) {
+async function addScript(name, text) {
   if (isReadOnlyPath(name)) {
     name = String(name).replace(/^(Examples|Device)\/?/, "") || "script";
   }
@@ -1597,7 +1597,7 @@ function addScript(name, text) {
     if (msg && msg.event === "run") runScript();
   });
   editors.push(ed);
-  openEditor(editors.length - 1);
+  await openEditor(editors.length - 1);
   persist();
 }
 
@@ -3025,7 +3025,7 @@ function openAddToPlateDialog() {
       const newName = (nameInput.value || defaultNewName).trim() || defaultNewName;
       const code = buildNewPlateScript(snip, { name: newName, x, y });
       close();
-      addScript(newName, code);
+      await addScript(newName, code);
       revealEditorPane();
       await runScript();
     } else {
@@ -3040,6 +3040,7 @@ function openAddToPlateDialog() {
       await openEditor(idx);
       persist();
       revealEditorPane();
+      await runScript(); // v117: update the 3D preview of the plate just inserted into
       repl.note("inserted snippet into " + scriptName(idx));
       publishLog();
     }

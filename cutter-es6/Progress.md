@@ -789,3 +789,10 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 
 ### v116a (2026-12-26) — Drop uncompressed `cutter-app.raw` from ESP32 flash
 - Removed `./appdata/cutter-app.raw` (339 KB) from `esp32-stream/manifest.json` `data` so `xs_esp32.bin` stays well under the 2.25 MB `factory` partition without changing `partitions.csv` or re-formatting `/scripts`. `app-route.js` already serves `cutter-app.gz` (103 KB) automatically when `.raw` is absent.
+
+### v117 (2026-12-27) — Continuous spiral paths, bed-conduction cooling, scriberCap defaults, Add to plate
+- **SpiralDisk / SpiralAnnulus (es6/spiral-disk.js):** each layer's outer bead starts at the current nozzle angle. The inward spiral is rotated to start where that bead ended and runs in the same direction. SpiralDisk reverses only through the center S-turn, and the next layer continues in that mirrored direction. SpiralAnnulus keeps the outside-in sense; the next layer's outer bead starts at the angle where the previous spiral ended, so the inter-layer move is radial. endPose() replays arcs().
+- **Cooling:** computeCoolingSpeed(..., z) returns full speed for z <= 2 mm. Above that, topWeight defaults to 0.05, a bed term bedWeight 0.04 * A_layer * (2 / z) fades with height, minSpeed is 2.5 mm/s, and the speed blends from full speed over z = 2..4 mm. scriberCap defaults: bodyH 7.5, wi 0.50, cooling: true on all four parts, blade is profiledHelix (w 1.0 -> wTop 0.5, centerline 3.725 mm, bottom/top outer radii 4.225 / 3.975 mm). scriberHandle uses cooling: true. ProfiledHelix accepts optional wTop; Surface view follows the taper.
+- **Add to plate (drawing_anyui_main.js):** addScript is async and awaits openEditor before returning; the new-plate branch awaits it before runScript, and inserting into an existing plate also runs the script so the 3D preview updates.
+- **Fixtures:** job-cap.json matches the v117 cap (bodyH 7.5, wi 0.50, profiledHelix, cooling: true). job-handle.json uses cooling: true.
+- SW cutter-offline-v117-20261227. Tests: --only v117 plus updated v114/v115 expectations for the continuous annulus start and the profiledHelix blade.
