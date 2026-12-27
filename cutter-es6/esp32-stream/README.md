@@ -1707,3 +1707,9 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 - **Add to plate (drawing_anyui_main.js):** addScript is async and awaits openEditor before returning; the new-plate branch awaits it before runScript, and inserting into an existing plate also runs the script so the 3D preview updates.
 - **Fixtures:** job-cap.json matches the v117 cap (bodyH 7.5, wi 0.50, profiledHelix, cooling: true). job-handle.json uses cooling: true.
 - SW cutter-offline-v117-20261227. Tests: --only v117 plus updated v114/v115 expectations for the continuous annulus start and the profiledHelix blade.
+
+### v117a (2026-12-27) — Wider scriberCap base, shorter bottom morph, handle detent groove
+
+- **scriberCap:** `rCapBot` 12.0 mm (24 mm OD, matching the hex flats so they rise straight up) and `rCapTop` 10.0 mm (20 mm OD). `morphBot` 1.5 mm, `morphTop` 3.0 mm, `bodyH` 6.5 mm (2.0 mm full-hex grip). Base `spiralDisk` R = 12; transition `spiralAnnulus` R = 10, rTop = 9.4. `wi` 0.50, cooling, and the `profiledHelix` blade are unchanged.
+- **scriberHandle:** inner bell detent from `detentZ` 7.5 mm over `detentH` 2.5 mm, depth `detentDepth` 0.4 mm (peak at z = 8.75 mm). Replaces the Gaussian bump centered at 9 mm.
+- SW `cutter-offline-v117a-20261227`. Fixtures job-cap.json / job-handle.json regenerated from the snippets.

@@ -82,7 +82,7 @@ const part = stack(
 );
 """ % (COOL, COOL) + RET
 
-# snippet-style scriberCap (v117: bodyH 7.5, wi 0.50, profiledHelix blade, cooling: true): spiralDisk base + bulged hex profiledSpokeMesh + tapered spiralAnnulus + helix blade
+# snippet-style scriberCap (v117a: rCapBot 12, rCapTop 10, bodyH 6.5, morphBot 1.5, morphTop 3, wi 0.50, profiledHelix, cooling: true): spiralDisk base + bulged hex profiledSpokeMesh + tapered spiralAnnulus + helix blade
 cap = """// v116 smoke: scriberCap (v115 4-part cap)
 const {
   profiledSpokeMesh, profiledHelix, spiralDisk, spiralAnnulus,
@@ -90,24 +90,24 @@ const {
 } = await load("spoke");
 const { placeat, stack } = await load("blocks");
 const part = stack(
-  spiralDisk({ R: 10, layers: 5, hl: 0.2, z0: 0, w: 0.85, chamferBottom: 1, cooling: true }),
+  spiralDisk({ R: 12, layers: 5, hl: 0.2, z0: 0, w: 0.85, chamferBottom: 1, cooling: true }),
   profiledSpokeMesh({
-    H: 7.5, hl: 0.2, z0: 1, n: 18, m: 5, wo: 0.85, wi: 0.50, autoWidth: true, cooling: true,
+    H: 6.5, hl: 0.2, z0: 1, n: 18, m: 5, wo: 0.85, wi: 0.5, autoWidth: true, cooling: true,
     rOuter: fourierProfile({
-      base: (z) => lerp(9.575, 12.075, smoothstep(1, 4, z) * (1 - smoothstep(5.5, 8.5, z))),
+      base: (z) => 12.075 + (11.575 - 12.075) * (1 - smoothstep(1, 2.5, z)) + (9.575 - 12.075) * (1 - (1 - smoothstep(4.5, 7.5, z))),
       harmonics: [
-        { k: 6, amp: (z) => -0.7 * smoothstep(1, 4, z) * (1 - smoothstep(5.5, 8.5, z)) },
-        { k: 12, amp: (z) => 0.126 * smoothstep(1, 4, z) * (1 - smoothstep(5.5, 8.5, z)) },
+        { k: 6, amp: (z) => -0.7 * smoothstep(1, 2.5, z) * (1 - smoothstep(4.5, 7.5, z)) },
+        { k: 12, amp: (z) => 0.126 * smoothstep(1, 2.5, z) * (1 - smoothstep(4.5, 7.5, z)) },
       ],
     }),
     rInner: 3.15,
   }),
-  spiralAnnulus({ R: 10, rTop: 9.4, rIn: 2.9, layers: 3, hl: 0.2, z0: 8.5, w: 0.85, cooling: true }),
-  profiledHelix({ r: 3.725, w: 1, wTop: 0.5, H: 11, hl: 0.2, z0: 9.1, cooling: true }),
+  spiralAnnulus({ R: 10, rTop: 9.4, rIn: 2.9, layers: 3, hl: 0.2, z0: 7.5, w: 0.85, cooling: true }),
+  profiledHelix({ r: 3.725, w: 1, wTop: 0.5, H: 11, hl: 0.2, z0: 8.1, cooling: true }),
 );
 """ + RET
 
-# snippet-style scriberHandle (v115): spiralAnnulus base + hex profiledSpokeMesh + flush conical spiralAnnulus collar
+# snippet-style scriberHandle (v117a: bell detent from z=7.5 over 2.5 mm, depth 0.4): spiralAnnulus base + hex profiledSpokeMesh + flush conical spiralAnnulus collar
 handle = """// v116 smoke: scriberHandle (v115, compile only)
 const {
   profiledSpokeMesh, spiralAnnulus,
@@ -125,7 +125,7 @@ const part = stack(
         { k: 12, amp: (z) => 0.099 * smoothstep(4.8, 12, z) * (1 - smoothstep(54.5392, 70.5328, z)) },
       ],
     }),
-    rInner: (_phi, z) => lerp(4.5, 3.25, smoothstep(65.5, 67, z)) + 0.8 * Math.max(0, 1 - z / 2) + 0.55 * Math.exp(-Math.pow((z - 9) / 1.1, 2)),
+    rInner: (_phi, z) => lerp(4.5, 3.25, smoothstep(65.5, 67, z)) + 0.8 * Math.max(0, 1 - z / 2) + 0.4 * Math.pow((z > 7.5 && z < 10) ? Math.sin(Math.PI * (z - 7.5) / 2.5) : 0, 2),
   }),
   spiralAnnulus({ R: 6.29639279564, rTop: 5.4, rIn: 4, layers: 30, hl: 0.2, z0: 79, w: 0.65, cooling: true }),
 );
