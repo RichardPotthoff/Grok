@@ -204,23 +204,76 @@ export function* gcodeLines(block, printer = {}) {
   let lastF = null;
   let prevZ = null;
   let lx = 0, ly = 0, lz = 0; // v107k: last written point (turtle start before the first G1)
+  // v118c: arcSamples() inlined (same math, same order) so no generator is created per arc and no
+  // { x, y, z, e, travel, width, hl, f } object is allocated per G-code line.
+  const seg = p.seg || 1;
+  const tol = p.tol || 0.05;
+  const flow = p.flow || 1;
+  const filament = FILAMENT_AREA(p.filament || 1.75);
   for (const [s, da, extra] of block.arcs()) {
-    for (const pt of arcSamples(pose, s, da, extra, p, state)) {
-      if (pt.travel && samePoint(pt.x, pt.y, pt.z, lx, ly, lz)) continue;
-      lx = pt.x; ly = pt.y; lz = pt.z;
+    const len = Math.abs(s);
+    const travel = len < 1e-9 || (extra && extra.width === 0);
+    const wMid = extra && extra.width != null ? extra.width : (p.width || p.nozzle);
+    const dw = extra && extra.dw != null ? extra.dw : 0;
+    const hlMid = extra && extra.hl != null ? extra.hl : (p.layer || 0.2);
+    const dhl = extra && extra.dhl != null ? extra.dhl : 0;
+    const dz = extra && extra.dz != null ? extra.dz : 0;
+    const zAbs = extra && extra.z != null ? extra.z : null;
+    const fAbs = extra && extra.speed != null ? extra.speed : null;
+    const zStart = state.z;
+
+    let n = 1;
+    if (!travel && Math.abs(da) > 1e-9 && len > 1e-9) {
+      const nLen = Math.max(1, Math.ceil(len / seg - 1e-9)); // v99: 10.000000000000028 mm is 10 samples, not 11 (docs 5.1)
+      const r = Math.abs(s / da);
+      const maxAlpha = r > 1e-6 ? Math.min(Math.PI / 8, 2 * Math.sqrt(Math.max(0, 2 * tol / r))) : Math.PI / 8;
+      const nAng = Math.max(1, Math.ceil(Math.abs(da) / maxAlpha));
+      n = Math.max(nLen, nAng);
+    }
+    const ds = s / n;
+    const dda = da / n;
+
+    for (let i = 0; i < n; i++) {
+      const t0 = i / n;
+      const t = (i + 1) / n;
+      const w0 = wMid + (t0 - 0.5) * dw;
+      const width = wMid + (t - 0.5) * dw;
+      const h0 = Math.max(0, hlMid + (t0 - 0.5) * dhl);
+      const hl = Math.max(0, hlMid + (t - 0.5) * dhl);
+      stepPose(pose, ds, dda);
+      state.s += Math.abs(ds);
+      if (!travel) state.e += (Math.abs(ds) * meanProduct(w0, width, h0, hl) * flow) / filament;
+      const z = zAbs != null ? zAbs : zStart + dz * t;
+      state.z = z;
+      let f;
+      if (travel) {
+        f = p.travel;
+        state.wq = null; // the next strand gets its own speed
+      } else if (fAbs != null) {
+        f = fAbs;
+      } else {
+        if (state.wq == null || Math.abs(width - state.wq) > 0.005) {
+          state.wq = width;
+          state.fw = speedFor(p, width);
+        }
+        f = state.fw;
+      }
+      const px = pose[0], py = pose[1];
+      if (travel && samePoint(px, py, z, lx, ly, lz)) continue;
+      lx = px; ly = py; lz = z;
       // Plain concatenation: same text as the former words array + template strings
       // + join(" "), but less garbage (XS duck: 70.0 -> 50.3 MB per file, see
       // ../docs/benchmarks-callback-vs-generator.md).
-      let line = "G1 X" + fmt(pt.x) + " Y" + fmt(pt.y);
-      if (prevZ === null || Math.abs(pt.z - prevZ) > 1e-4) {
-        line += " Z" + fmt(pt.z);
-        prevZ = pt.z;
+      let line = "G1 X" + fmt(px) + " Y" + fmt(py);
+      if (prevZ === null || Math.abs(z - prevZ) > 1e-4) {
+        line += " Z" + fmt(z);
+        prevZ = z;
       }
-      if (!pt.travel) line += " E" + fmt(pt.e);
-      const f = Math.round(pt.f || p.speed);
-      if (f !== lastF) {
-        line += " F" + f;
-        lastF = f;
+      if (!travel) line += " E" + fmt(state.e);
+      const fr = Math.round(f || p.speed);
+      if (fr !== lastF) {
+        line += " F" + fr;
+        lastF = fr;
       }
       yield line;
     }

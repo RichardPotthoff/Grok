@@ -826,3 +826,12 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - `scriberCap`: two opposite C1-smooth detent bumps on the `profiledHelix` blade (`nSeg` 64), analytic `r(phi, z) -> [r, drdphi, drdz]`, no `Math.pow`. Defaults: `detentPos` 9.0 mm from the blade base, `detentH` 2.5 mm, `detentAmp` 0.55 mm, `detentHalfDeg` 25. Peak centerline r 4.175 mm (outer radius about 4.47 mm, OD about 8.94 mm). Set `detentAmp` 0 for a plain blade.
 - `scriberHandle` snippet and host `job-fixtures.py`: the detent groove `Math.pow(sin(...), 2)` is now `0.5 * (1 - cos(2*pi*u))`, same shape, no `Math.pow`.
 - SW cache `cutter-offline-v118b-20261228`.
+
+### v118c (2026-12-28) — nested-generator optimization, identical G-code
+
+- Pure performance pass, no geometry change: `gcodeLines()` inlines `arcSamples()` (no generator per arc, no point object per G-code line; `arcSamples()` stays for `tubeMesh`).
+- `ProfiledSpokeMesh.arcs()`: `emitRim` (recursive `yield*`) and `emitSpoke` are plain helpers that fill a local 3-row scratch buffer; rim subdivision uses a local iterative stack (left-to-right). `ProfiledHelix.arcs()`: `emitSeg` flattened the same way. `SpokeMesh.arcs()`: `_outline` / `_spoke` inlined. All scratch is local to each `arcs()` call (nothing mutable at module level).
+- `biarc.js`: new `biarcArcsInto()` computes the same biarc with scalar locals (no `{ x, y }` temporaries) and writes into a caller-local result; used by the profiled rim/helix segments. `computeBiarc()` is unchanged for other callers.
+- Host XS (`xst-big`), median of 3 runs, `block.arcs()` / `gcodeLines()` ms, before -> after: scriberHandle H=20 538 / 1037 -> 401 / 791; scriberHandle plate H=85 2726 / 5373 -> 1874 / 3934; scriberCap plate 531 / 998 -> 225 / 610; spokeCam 526 / 808 -> 517 / 756. Peak RSS unchanged (~102.9 MB, spokeCam ~70.1 MB).
+- Output bit-for-bit identical (lines / bytes / fnv1a32), XS and Node: scriberHandle H=20 26,985 / 930,364 / e1192a86; scriberHandle plate 141,523 / 5,192,762 / d76c3440; scriberCap plate 25,952 / 888,360 / 1cda622d (XS), e270ca29 (Node); spokeCam 17,359 / 647,610 / 46b73e3d.
+- SW cache `cutter-offline-v118c-20261228`.

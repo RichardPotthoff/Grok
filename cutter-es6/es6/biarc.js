@@ -459,3 +459,144 @@ function round5(v) {
 function round4(v) {
   return Math.round(v * 1e4) / 1e4;
 }
+
+/**
+ * v118c: allocation-free biarc for the hot path (ProfiledSpokeMesh rims, ProfiledHelix segments).
+ * Same floating-point operations in the same order as computeBiarc(P0, T0, P1, T1, { p }) with no
+ * hint and no P, but every complex value lives in local numbers instead of { x, y } objects, and
+ * the two arc results are written into the caller's local `out` = { ok, s0, d0, s1, d1 }.
+ * out.ok is true exactly when computeBiarc(...) returns an object with a0 and a1 (i.e. a best
+ * candidate was found); otherwise the caller takes the same chord fallback as before.
+ */
+export function biarcArcsInto(P0, T0, P1, T1, p, out) {
+  let bestScore = Infinity;
+  let found = false;
+  let bs0 = 0, bd0 = 0, bs1 = 0, bd1 = 0;
+  for (let br = 0; br < 2; br++) {
+    // computeBiarcBranch, P == null
+    // m = [C(2), C(-(P0.x + P1.x), -(P0.y + P1.y)), C(0), sub(P1, P0)]
+    const m0x = 2, m0y = 0;
+    const m1x = -(P0.x + P1.x), m1y = -(P0.y + P1.y);
+    const m2x = 0, m2y = 0;
+    const m3x = P1.x - P0.x, m3y = P1.y - P0.y;
+    // phl = unit(sqrtC(mul(T1, conj(T0)), br))
+    const cjx = T0.x, cjy = -T0.y;
+    const mux = T1.x * cjx - T1.y * cjy, muy = T1.x * cjy + T1.y * cjx;
+    const sr = Math.hypot(mux, muy);
+    const sth = Math.atan2(muy, mux) / 2 + br * Math.PI;
+    const sqx = Math.sqrt(sr) * Math.cos(sth), sqy = Math.sqrt(sr) * Math.sin(sth);
+    const ur = Math.hypot(sqx, sqy);
+    let phlx, phly;
+    if (ur < 1e-16) { phlx = 1; phly = 0; } else { phlx = sqx / ur; phly = sqy / ur; }
+    // ml = [add(phl, C(1)), sub(phl, C(1)), sub(phl, C(1)), add(phl, C(1))]
+    const l0x = phlx + 1, l0y = phly + 0;
+    const l1x = phlx - 1, l1y = phly - 0;
+    const l2x = phlx - 1, l2y = phly - 0;
+    const l3x = phlx + 1, l3y = phly + 0;
+    // mn = mm(ml, m): [add(mul(a,e),mul(b,g)), add(mul(a,f),mul(b,h)), add(mul(c,e),mul(d,g)), add(mul(c,f),mul(d,h))]
+    const ax = (l0x * m0x - l0y * m0y) + (l1x * m2x - l1y * m2y), ay = (l0x * m0y + l0y * m0x) + (l1x * m2y + l1y * m2x);
+    const bx = (l0x * m1x - l0y * m1y) + (l1x * m3x - l1y * m3y), by = (l0x * m1y + l0y * m1x) + (l1x * m3y + l1y * m3x);
+    const cx = (l2x * m0x - l2y * m0y) + (l3x * m2x - l3y * m2y), cy = (l2x * m0y + l2y * m0x) + (l3x * m2y + l3y * m2x);
+    const dx = (l2x * m1x - l2y * m1y) + (l3x * m3x - l3y * m3y), dy = (l2x * m1y + l2y * m1x) + (l3x * m3y + l3y * m3x);
+    // phj = mul(T0, dmt(P0, a, b, c, d))
+    let dmx, dmy;
+    {
+      const zx = P0.x, zy = P0.y;
+      const dnx = (cx * zx - cy * zy) + dx, dny = (cx * zy + cy * zx) + dy;
+      const dtx = (ax * dx - ay * dy) - (bx * cx - by * cy), dty = (ax * dy + ay * dx) - (bx * cy + by * cx);
+      if (Math.hypot(dnx, dny) < 1e-16) { dmx = inf; dmy = inf; }
+      else {
+        const qx = dnx * dnx - dny * dny, qy = dnx * dny + dny * dnx;
+        const dd = qx * qx + qy * qy;
+        dmx = (dtx * qx + dty * qy) / dd; dmy = (dty * qx - dtx * qy) / dd;
+      }
+    }
+    const phjx = T0.x * dmx - T0.y * dmy, phjy = T0.x * dmy + T0.y * dmx;
+
+    let p̂ = p == null ? 1 : p;
+    if (!Number.isFinite(p̂)) p̂ = 1e6;
+    if (Math.abs(p̂) < 1e-4) p̂ = p̂ < 0 ? -1e-4 : 1e-4;
+    if (Math.abs(p̂ + 1) < 1e-4) p̂ = p̂ < -1 ? -1.0001 : -0.9999;
+    // xj = C((p̂ - 1) / (p̂ + 1))
+    const xjx = (p̂ - 1) / (p̂ + 1), xjy = 0;
+    // Pm = mti(xj, a, b, c, d) = mt(xj, C(-d.x,-d.y), b, c, C(-a.x,-a.y))
+    let Pmx, Pmy;
+    {
+      const iax = -dx, iay = -dy, idx = -ax, idy = -ay;
+      const dnx = (cx * xjx - cy * xjy) + idx, dny = (cx * xjy + cy * xjx) + idy;
+      if (Math.hypot(dnx, dny) < 1e-16) { Pmx = inf; Pmy = inf; }
+      else {
+        const nx = (iax * xjx - iay * xjy) + bx, ny = (iax * xjy + iay * xjx) + by;
+        const dd = dnx * dnx + dny * dny;
+        Pmx = (nx * dnx + ny * dny) / dd; Pmy = (ny * dnx - nx * dny) / dd;
+      }
+    }
+    // Tm = unit(mul(conj(phj), dmti(xj, a, b, c, d)))
+    let ddx, ddy;
+    {
+      const iax = -dx, iay = -dy, idx = -ax, idy = -ay;
+      const dnx = (cx * xjx - cy * xjy) + idx, dny = (cx * xjy + cy * xjx) + idy;
+      const dtx = (iax * idx - iay * idy) - (bx * cx - by * cy), dty = (iax * idy + iay * idx) - (bx * cy + by * cx);
+      if (Math.hypot(dnx, dny) < 1e-16) { ddx = inf; ddy = inf; }
+      else {
+        const qx = dnx * dnx - dny * dny, qy = dnx * dny + dny * dnx;
+        const dd = qx * qx + qy * qy;
+        ddx = (dtx * qx + dty * qy) / dd; ddy = (dty * qx - dtx * qy) / dd;
+      }
+    }
+    const cpx = phjx, cpy = -phjy;
+    const tmx0 = cpx * ddx - cpy * ddy, tmy0 = cpx * ddy + cpy * ddx;
+    const tr = Math.hypot(tmx0, tmy0);
+    let Tmx, Tmy;
+    if (tr < 1e-16) { Tmx = 1; Tmy = 0; } else { Tmx = tmx0 / tr; Tmy = tmy0 / tr; }
+
+    // if (!cand || isInf(cand.Pm) || abs(cand.Tm) < 1e-12) continue;
+    if (!Number.isFinite(Pmx) || !Number.isFinite(Pmy)) continue;
+    if (Math.hypot(Tmx, Tmy) < 1e-12) continue;
+
+    // a0 = arcFromChord(P0, T0, Pm)
+    let a0s, a0d;
+    {
+      const chx = Pmx - P0.x, chy = Pmy - P0.y;
+      const Lch = Math.hypot(chx, chy);
+      if (Lch < 1e-12) { a0s = 0; a0d = 0; }
+      else {
+        const dd = T0.x * T0.x + T0.y * T0.y;
+        const dvx = (chx * T0.x + chy * T0.y) / dd, dvy = (chy * T0.x - chx * T0.y) / dd;
+        const rr = Math.hypot(dvx, dvy);
+        let phx, phy;
+        if (rr < 1e-16) { phx = 1; phy = 0; } else { phx = dvx / rr; phy = dvy / rr; }
+        const α = Math.atan2(phy, phx);
+        if (Math.PI - Math.abs(α) < 1e-6) { a0s = -Lch; a0d = 0; }
+        else { a0s = Math.abs(phy) < 1e-16 ? Lch : Lch * (α / phy); a0d = 2 * α; }
+      }
+    }
+    // a1 = arcFromChord(Pm, Tm, P1)
+    let a1s, a1d;
+    {
+      const chx = P1.x - Pmx, chy = P1.y - Pmy;
+      const Lch = Math.hypot(chx, chy);
+      if (Lch < 1e-12) { a1s = 0; a1d = 0; }
+      else {
+        const dd = Tmx * Tmx + Tmy * Tmy;
+        const dvx = (chx * Tmx + chy * Tmy) / dd, dvy = (chy * Tmx - chx * Tmy) / dd;
+        const rr = Math.hypot(dvx, dvy);
+        let phx, phy;
+        if (rr < 1e-16) { phx = 1; phy = 0; } else { phx = dvx / rr; phy = dvy / rr; }
+        const α = Math.atan2(phy, phx);
+        if (Math.PI - Math.abs(α) < 1e-6) { a1s = -Lch; a1d = 0; }
+        else { a1s = Math.abs(phy) < 1e-16 ? Lch : Lch * (α / phy); a1d = 2 * α; }
+      }
+    }
+    if (!(Number.isFinite(a0s) && Number.isFinite(a0d) && Number.isFinite(a1s) && Number.isFinite(a1d))) continue;
+    const score = Math.abs(a0d) + Math.abs(a1d) + 0.02 * (Math.abs(a0s) + Math.abs(a1s));
+    if (score < bestScore) {
+      bs0 = a0s; bd0 = a0d; bs1 = a1s; bd1 = a1d;
+      bestScore = score;
+      found = true;
+    }
+  }
+  out.ok = found;
+  out.s0 = bs0; out.d0 = bd0; out.s1 = bs1; out.d1 = bd1;
+  return out;
+}

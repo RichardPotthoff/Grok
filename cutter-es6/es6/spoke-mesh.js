@@ -10,7 +10,7 @@
  * Poses are reused; composeInto writes into caller-supplied arrays.
  */
 
-import { computeBiarc } from "./biarc.js";
+import { biarcArcsInto } from "./biarc.js"; // v118c: allocation-free, same results as computeBiarc(..., { p })
 import { line } from "./connector.js";
 import { Ata, Block, Pose, Slice, asBlock, composeInto, pose3, startPoseOf } from "./blocks.js";
 import { computeCoolingSpeed } from "./spiral-disk.js";
@@ -111,7 +111,31 @@ export class SpokeMesh extends Block {
     let lo1 = dlo * 0.5 - go;
     let zO = this.ostart[3] || 0;
     let zI = this.istart[3] || 0;
-    zO = yield* this._outline(wO, lo, lo1, zOf, Lo, this.wo, extra, result, ctx, zO, bead);
+    // v118c: inlined _outline (no nested generator)
+    if (!(lo1 > lo)) zO = bead(zOf(lo, Lo)).z;
+    else {
+      let z = zO;
+      let s = lo;
+      const sl = wO.slice;
+      sl.from = lo; sl.to = lo1;
+      for (const arc of sl.arcs(ctx)) {
+        const len = arc[0];
+        s += len;
+        const b1 = bead(zOf(s, Lo));
+        const hl0 = bead(zOf(s - len, Lo)).hl;
+        extra.width = this.wo;
+        extra.dw = 0;
+        extra.hl = (hl0 + b1.hl) / 2;
+        extra.dhl = b1.hl - hl0;
+        extra.dz = b1.z - z;
+        result[0] = len;
+        result[1] = arc[1];
+        result[2] = extra;
+        yield result;
+        z = b1.z;
+      }
+      zO = z;
+    }
     lo = lo1;
 
     let li = dli * 2 + gi;
@@ -124,10 +148,62 @@ export class SpokeMesh extends Block {
       zI = bI.z;
       this._poseAt(wO, this.ostart, lo, zO, this._opose, ctx);
       this._poseAt(wI, this.istart, li, zI, this._ipose, ctx);
-      yield* this._spoke(this._opose, this._ipose, this.rfo, -this.rfi, this.wo, this.wi, bO.hl, bI.hl, extra, result, ctx, spoke);
+      // v118c: inlined _spoke (no nested generator)
+      {
+        spoke.init(this._opose, this._ipose, this.rfo, -this.rfi, Infinity);
+        const kids = spoke.children;
+        let total = 0;
+        for (let j = 0; j < 3; j++) total += Math.abs(kids[j].s);
+        const dz = this._ipose[3] - this._opose[3];
+        const dw = this.wi - this.wo;
+        const dhl = bI.hl - bO.hl;
+        const wMid = (this.wo + this.wi) / 2;
+        const hlMid = (bO.hl + bI.hl) / 2;
+        let acc = 0;
+        for (let j = 0; j < 3; j++) {
+          const len = kids[j].s, da = kids[j].dtheta;
+          if (len === 0 && da === 0) continue; // unused (zeroed) arc
+          const f0 = total > 0 ? acc / total : 0;
+          const f1 = total > 0 ? (acc + Math.abs(len)) / total : 1;
+          extra.width = wMid + (0.5 * (f0 + f1) - 0.5) * dw;
+          extra.dw = dw * (f1 - f0);
+          extra.hl = hlMid + (0.5 * (f0 + f1) - 0.5) * dhl;
+          extra.dhl = dhl * (f1 - f0);
+          extra.dz = dz * (f1 - f0);
+          result[0] = len;
+          result[1] = da;
+          result[2] = extra;
+          yield result;
+          acc += Math.abs(len);
+        }
+      }
 
       const li1 = li + dli - 2 * gi;
-      zI = yield* this._outline(wI, li, li1, zOf, Li, this.wi, extra, result, ctx, zI, bead);
+      // v118c: inlined _outline (no nested generator)
+      if (!(li1 > li)) zI = bead(zOf(li, Li)).z;
+      else {
+        let z = zI;
+        let s = li;
+        const sl = wI.slice;
+        sl.from = li; sl.to = li1;
+        for (const arc of sl.arcs(ctx)) {
+          const len = arc[0];
+          s += len;
+          const b1 = bead(zOf(s, Li));
+          const hl0 = bead(zOf(s - len, Li)).hl;
+          extra.width = this.wi;
+          extra.dw = 0;
+          extra.hl = (hl0 + b1.hl) / 2;
+          extra.dhl = b1.hl - hl0;
+          extra.dz = b1.z - z;
+          result[0] = len;
+          result[1] = arc[1];
+          result[2] = extra;
+          yield result;
+          z = b1.z;
+        }
+        zI = z;
+      }
       li = li1;
 
       lo += (this.m - 1) * dlo + 2 * go;
@@ -137,10 +213,62 @@ export class SpokeMesh extends Block {
       zI = bI2.z;
       this._poseAt(wO, this.ostart, lo, zO, this._opose, ctx);
       this._poseAt(wI, this.istart, li, zI, this._ipose, ctx);
-      yield* this._spoke(this._ipose, this._opose, -this.rfi, this.rfo, this.wi, this.wo, bI2.hl, bO2.hl, extra, result, ctx, spoke);
+      // v118c: inlined _spoke (no nested generator)
+      {
+        spoke.init(this._ipose, this._opose, -this.rfi, this.rfo, Infinity);
+        const kids = spoke.children;
+        let total = 0;
+        for (let j = 0; j < 3; j++) total += Math.abs(kids[j].s);
+        const dz = this._opose[3] - this._ipose[3];
+        const dw = this.wo - this.wi;
+        const dhl = bO2.hl - bI2.hl;
+        const wMid = (this.wi + this.wo) / 2;
+        const hlMid = (bI2.hl + bO2.hl) / 2;
+        let acc = 0;
+        for (let j = 0; j < 3; j++) {
+          const len = kids[j].s, da = kids[j].dtheta;
+          if (len === 0 && da === 0) continue; // unused (zeroed) arc
+          const f0 = total > 0 ? acc / total : 0;
+          const f1 = total > 0 ? (acc + Math.abs(len)) / total : 1;
+          extra.width = wMid + (0.5 * (f0 + f1) - 0.5) * dw;
+          extra.dw = dw * (f1 - f0);
+          extra.hl = hlMid + (0.5 * (f0 + f1) - 0.5) * dhl;
+          extra.dhl = dhl * (f1 - f0);
+          extra.dz = dz * (f1 - f0);
+          result[0] = len;
+          result[1] = da;
+          result[2] = extra;
+          yield result;
+          acc += Math.abs(len);
+        }
+      }
 
       const lo2 = lo + dlo - 2 * go;
-      zO = yield* this._outline(wO, lo, lo2, zOf, Lo, this.wo, extra, result, ctx, zO, bead);
+      // v118c: inlined _outline (no nested generator)
+      if (!(lo2 > lo)) zO = bead(zOf(lo, Lo)).z;
+      else {
+        let z = zO;
+        let s = lo;
+        const sl = wO.slice;
+        sl.from = lo; sl.to = lo2;
+        for (const arc of sl.arcs(ctx)) {
+          const len = arc[0];
+          s += len;
+          const b1 = bead(zOf(s, Lo));
+          const hl0 = bead(zOf(s - len, Lo)).hl;
+          extra.width = this.wo;
+          extra.dw = 0;
+          extra.hl = (hl0 + b1.hl) / 2;
+          extra.dhl = b1.hl - hl0;
+          extra.dz = b1.z - z;
+          result[0] = len;
+          result[1] = arc[1];
+          result[2] = extra;
+          yield result;
+          z = b1.z;
+        }
+        zO = z;
+      }
       lo = lo2;
       li += (this.m - 1) * dli + 2 * gi;
       if (zOf(lo, Lo) > this.H + this.hl && zOf(li, Li) > this.H + this.hl) break;
@@ -823,72 +951,128 @@ export class ProfiledSpokeMesh extends Block {
       return evalPolar(this.rInner, phi, z, zr > 0 && zr < H ? dzdphi : 0, out);
     };
 
-    const emitRim = function* (evalFn, phi0, phi1, width, depth) {
-      if (!(phi1 > phi0 + 1e-9)) return;
-      const zr0 = zRawOf(phi0), zr1 = zRawOf(phi1);
-      const zA = beadZ(zr0), zB = beadZ(zr1);
-      const hlA = beadHl(zr0), hlB = beadHl(zr1);
-      evalFn(phi0, pA);
-      evalFn(phi1, pB);
-      const dh = wrapPiLocal(pB[2] - pA[2]);
-      if (depth < 3 && (phi1 - phi0 > 0.55 || Math.abs(dh) > 0.6)) {
-        const phiMid = 0.5 * (phi0 + phi1);
-        yield* emitRim(evalFn, phi0, phiMid, width, depth + 1);
-        yield* emitRim(evalFn, phiMid, phi1, width, depth + 1);
-        return;
+    // v118c: nested generators emitRim / emitSpoke flattened into plain helpers that fill a tiny
+    // local scratch buffer (3 arc rows, each with its own extra); *arcs() yields them directly.
+    // Scratch is local to this arcs() call (XS freezes module-level objects into flash).
+    const buf = [[0, 0, {}], [0, 0, {}], [0, 0, {}]];
+    const bP0 = { x: 0, y: 0 };
+    const bT0 = { x: 1, y: 0 };
+    const bP1 = { x: 0, y: 0 };
+    const bT1 = { x: 0, y: 0 };
+    const bOpts = { p: this.p };
+    const bOut = { ok: false, s0: 0, d0: 0, s1: 0, d1: 0 };
+    // Iterative subdivision stack for emitRim (depth <= 3, so at most 4 pending segments)
+    const phi0Stk = [0, 0, 0, 0, 0, 0, 0, 0];
+    const phi1Stk = [0, 0, 0, 0, 0, 0, 0, 0];
+    const depStk = [0, 0, 0, 0, 0, 0, 0, 0];
+    let rimEval = evalO;
+    let rimWidth = 0;
+    let rimSp = 0;
+    let leafPhi0 = 0, leafPhi1 = 0;
+
+    const rimStart = (evalFn, phi0, phi1, width) => {
+      rimEval = evalFn;
+      rimWidth = width;
+      phi0Stk[0] = phi0; phi1Stk[0] = phi1; depStk[0] = 0;
+      rimSp = 1;
+    };
+
+    // Pop segments until the next leaf; returns false when this rim is done.
+    const rimNextLeaf = () => {
+      while (rimSp > 0) {
+        rimSp--;
+        const phi0 = phi0Stk[rimSp], phi1 = phi1Stk[rimSp], depth = depStk[rimSp];
+        if (!(phi1 > phi0 + 1e-9)) continue;
+        const zr0 = zRawOf(phi0), zr1 = zRawOf(phi1);
+        leafZA = beadZ(zr0); leafZB = beadZ(zr1);
+        leafHlA = beadHl(zr0); leafHlB = beadHl(zr1);
+        rimEval(phi0, pA);
+        rimEval(phi1, pB);
+        const dh = wrapPiLocal(pB[2] - pA[2]);
+        if (depth < 3 && (phi1 - phi0 > 0.55 || Math.abs(dh) > 0.6)) {
+          const phiMid = 0.5 * (phi0 + phi1);
+          // right child first, then left child, so the left child is popped next (left-to-right order)
+          phi0Stk[rimSp] = phiMid; phi1Stk[rimSp] = phi1; depStk[rimSp] = depth + 1; rimSp++;
+          phi0Stk[rimSp] = phi0; phi1Stk[rimSp] = phiMid; depStk[rimSp] = depth + 1; rimSp++;
+          continue;
+        }
+        leafPhi0 = phi0; leafPhi1 = phi1;
+        leafDh = dh;
+        return true;
       }
+      return false;
+    };
+    let leafZA = 0, leafZB = 0, leafHlA = 0, leafHlB = 0, leafDh = 0;
+
+    // Fill buf with the 0..3 arcs of the current leaf rim segment. Same math as the former emitRim.
+    const fillRimLeaf = () => {
+      const width = rimWidth;
+      const zA = leafZA, zB = leafZB, hlA = leafHlA, hlB = leafHlB, dh = leafDh;
       const dx = pB[0] - pA[0], dy = pB[1] - pA[1];
       const chord = Math.hypot(dx, dy);
-      if (chord < 1e-9) return;
+      if (chord < 1e-9) return 0;
       const c = Math.cos(pA[2]), s = Math.sin(pA[2]);
       const rx = dx * c + dy * s, ry = -dx * s + dy * c;
-      const hit = computeBiarc(
-        { x: 0, y: 0 }, { x: 1, y: 0 },
-        { x: rx, y: ry }, { x: Math.cos(dh), y: Math.sin(dh) },
-        { p: this.p },
-      );
+      bP1.x = rx; bP1.y = ry;
+      bT1.x = Math.cos(dh); bT1.y = Math.sin(dh);
+      biarcArcsInto(bP0, bT0, bP1, bT1, bOpts.p, bOut);
       const dz = zB - zA, dhl = hlB - hlA;
-      if (hit && hit.a0 && hit.a1 && Math.abs(hit.a0.Δθ) <= Math.PI && Math.abs(hit.a1.Δθ) <= Math.PI) {
-        const s0 = hit.a0.s, da0 = hit.a0.Δθ;
-        const s1 = hit.a1.s, da1 = hit.a1.Δθ;
+      const spd = extra.speed;
+      let cnt = 0;
+      if (bOut.ok && Math.abs(bOut.d0) <= Math.PI && Math.abs(bOut.d1) <= Math.PI) {
+        const s0 = bOut.s0, da0 = bOut.d0;
+        const s1 = bOut.s1, da1 = bOut.d1;
         const total = Math.abs(s0) + Math.abs(s1);
         const f0 = total > 1e-12 ? Math.abs(s0) / total : 0.5;
         const f1 = 1 - f0;
         if (Math.abs(s0) > 1e-12 || Math.abs(da0) > 1e-12) {
-          extra.width = width; extra.dw = 0;
-          extra.hl = hlA + dhl * (f0 * 0.5); extra.dhl = dhl * f0;
-          extra.dz = dz * f0;
-          row[0] = s0; row[1] = da0; row[2] = extra;
-          yield row;
+          const e = buf[cnt][2];
+          e.speed = spd;
+          e.width = width; e.dw = 0;
+          e.hl = hlA + dhl * (f0 * 0.5); e.dhl = dhl * f0;
+          e.dz = dz * f0;
+          buf[cnt][0] = s0; buf[cnt][1] = da0;
+          cnt++;
         }
         if (Math.abs(s1) > 1e-12 || Math.abs(da1) > 1e-12) {
-          extra.width = width; extra.dw = 0;
-          extra.hl = hlA + dhl * (f0 + f1 * 0.5); extra.dhl = dhl * f1;
-          extra.dz = dz * f1;
-          row[0] = s1; row[1] = da1; row[2] = extra;
-          yield row;
+          const e = buf[cnt][2];
+          e.speed = spd;
+          e.width = width; e.dw = 0;
+          e.hl = hlA + dhl * (f0 + f1 * 0.5); e.dhl = dhl * f1;
+          e.dz = dz * f1;
+          buf[cnt][0] = s1; buf[cnt][1] = da1;
+          cnt++;
         }
       } else {
         // Fallback chord turn-line-turn
         const aim = Math.atan2(ry, rx);
         if (Math.abs(aim) > 1e-12) {
-          extra.width = width; extra.dw = 0; extra.hl = hlA; extra.dhl = 0; extra.dz = 0;
-          row[0] = 0; row[1] = aim; row[2] = extra;
-          yield row;
+          const e = buf[cnt][2];
+          e.speed = spd;
+          e.width = width; e.dw = 0; e.hl = hlA; e.dhl = 0; e.dz = 0;
+          buf[cnt][0] = 0; buf[cnt][1] = aim;
+          cnt++;
         }
-        extra.width = width; extra.dw = 0; extra.hl = 0.5 * (hlA + hlB); extra.dhl = dhl; extra.dz = dz;
-        row[0] = chord; row[1] = 0; row[2] = extra;
-        yield row;
+        {
+          const e = buf[cnt][2];
+          e.speed = spd;
+          e.width = width; e.dw = 0; e.hl = 0.5 * (hlA + hlB); e.dhl = dhl; e.dz = dz;
+          buf[cnt][0] = chord; buf[cnt][1] = 0;
+          cnt++;
+        }
         const tail = wrapPiLocal(dh - aim);
         if (Math.abs(tail) > 1e-12) {
-          extra.width = width; extra.dw = 0; extra.hl = hlB; extra.dhl = 0; extra.dz = 0;
-          row[0] = 0; row[1] = tail; row[2] = extra;
-          yield row;
+          const e = buf[cnt][2];
+          e.speed = spd;
+          e.width = width; e.dw = 0; e.hl = hlB; e.dhl = 0; e.dz = 0;
+          buf[cnt][0] = 0; buf[cnt][1] = tail;
+          cnt++;
         }
       }
-    }.bind(this);
+      return cnt;
+    };
 
-    const emitSpoke = function* (from, to, r0, r1, wFrom, wTo, hlFrom, hlTo) {
+    const fillSpoke = (from, to, r0, r1, wFrom, wTo, hlFrom, hlTo) => {
       const dist = Math.hypot(to[0] - from[0], to[1] - from[1]);
       const sumR = Math.abs(r0) + Math.abs(r1);
       let eff0 = r0, eff1 = r1;
@@ -906,23 +1090,27 @@ export class ProfiledSpokeMesh extends Block {
       const dhl = hlTo - hlFrom;
       const wMid = 0.5 * (wFrom + wTo);
       const hlMid = 0.5 * (hlFrom + hlTo);
+      const spd = extra.speed;
       let acc = 0;
+      let cnt = 0;
       for (let j = 0; j < 3; j++) {
         const len = kids[j].s, da = kids[j].dtheta;
         if (Math.abs(len) < 1e-12 && Math.abs(da) < 1e-12) continue;
         const f = total > 1e-12 ? Math.abs(len) / total : 0;
         const fMid = total > 1e-12 ? (acc + Math.abs(len) * 0.5) / total : 0.5;
-        extra.width = dw ? wFrom + dw * fMid : wMid;
-        extra.dw = dw * f;
-        extra.hl = dhl ? hlFrom + dhl * fMid : hlMid;
-        extra.dhl = dhl * f;
-        extra.dz = dz * f;
-        row[0] = len; row[1] = da; row[2] = extra;
-        yield row;
+        const e = buf[cnt][2];
+        e.speed = spd;
+        e.width = dw ? wFrom + dw * fMid : wMid;
+        e.dw = dw * f;
+        e.hl = dhl ? hlFrom + dhl * fMid : hlMid;
+        e.dhl = dhl * f;
+        e.dz = dz * f;
+        buf[cnt][0] = len; buf[cnt][1] = da;
+        cnt++;
         acc += Math.abs(len);
       }
+      return cnt;
     };
-
     // Nominal centers advance by exact m * dphi per iteration (no phase drift as r(z) varies)
     let phiO = 0.5 * dphi;
     let phiI = ((m - 1) * 0.5) * dphi;
@@ -930,7 +1118,11 @@ export class ProfiledSpokeMesh extends Block {
     // Initial outer rim from phi = 0 to first spoke departure
     let rO = evalO(phiO, pM);
     let phiOEnd = Math.max(0, phiO - gapAng(go, rO));
-    yield* emitRim(evalO, 0, phiOEnd, lp.wo, 0);
+    rimStart(evalO, 0, phiOEnd, lp.wo);
+    while (rimNextLeaf()) {
+      const cnt = fillRimLeaf();
+      for (let k = 0; k < cnt; k++) yield buf[k];
+    }
 
     for (let i = 0; i < n * (nl + 1); i++) {
       if (i > 0 && i % n === 0) {
@@ -946,12 +1138,19 @@ export class ProfiledSpokeMesh extends Block {
       evalI(phiIArr, pI);
       const hlODep = beadHl(zRawOf(phiODep));
       const hlIArr = beadHl(zRawOf(phiIArr));
-      yield* emitSpoke(pO, pI, this.rfo, -this.rfi, woCur, wiCur, hlODep, hlIArr);
+      {
+        const cnt = fillSpoke(pO, pI, this.rfo, -this.rfi, woCur, wiCur, hlODep, hlIArr);
+        for (let k = 0; k < cnt; k++) yield buf[k];
+      }
 
       // 2. Inner rim
       const phiINext = phiI + dphi;
       const phiIDep = phiINext - gapAng(gi, evalI(phiINext, pM));
-      yield* emitRim(evalI, phiIArr, phiIDep, wiCur, 0);
+      rimStart(evalI, phiIArr, phiIDep, wiCur);
+      while (rimNextLeaf()) {
+        const cnt = fillRimLeaf();
+        for (let k = 0; k < cnt; k++) yield buf[k];
+      }
 
       // 3. Spoke I -> O
       const phiOMid = phiO + (m - 1) * dphi;
@@ -960,12 +1159,19 @@ export class ProfiledSpokeMesh extends Block {
       evalO(phiOArr, pO);
       const hlIDep = beadHl(zRawOf(phiIDep));
       const hlOArr = beadHl(zRawOf(phiOArr));
-      yield* emitSpoke(pI, pO, -this.rfi, this.rfo, wiCur, woCur, hlIDep, hlOArr);
+      {
+        const cnt = fillSpoke(pI, pO, -this.rfi, this.rfo, wiCur, woCur, hlIDep, hlOArr);
+        for (let k = 0; k < cnt; k++) yield buf[k];
+      }
 
       // 4. Outer rim
       const phiONext = phiO + m * dphi;
       const phiONextDep = phiONext - gapAng(go, evalO(phiONext, pM));
-      yield* emitRim(evalO, phiOArr, phiONextDep, woCur, 0);
+      rimStart(evalO, phiOArr, phiONextDep, woCur);
+      while (rimNextLeaf()) {
+        const cnt = fillRimLeaf();
+        for (let k = 0; k < cnt; k++) yield buf[k];
+      }
 
       phiO = phiONext;
       phiI += m * dphi;
@@ -1062,67 +1268,81 @@ export class ProfiledHelix extends Block {
     const pA = [0, 0, 0, 0];
     const pB = [0, 0, 0, 0];
 
-    const emitSeg = function* (phi0, phi1, zA, zB, hlA, hlB, slopeZ) {
+    // v118c: emitSeg flattened into a plain helper filling a local 3-row scratch buffer
+    const buf = [[0, 0, {}], [0, 0, {}], [0, 0, {}]];
+    const bP0 = { x: 0, y: 0 };
+    const bT0 = { x: 1, y: 0 };
+    const bP1 = { x: 0, y: 0 };
+    const bT1 = { x: 0, y: 0 };
+    const bOpts = { p };
+    const bOut = { ok: false, s0: 0, d0: 0, s1: 0, d1: 0 };
+    const fillSeg = (phi0, phi1, zA, zB, hlA, hlB, slopeZ) => {
       evalPolar(this.r, phi0, zA, slopeZ, pA);
       evalPolar(this.r, phi1, zB, slopeZ, pB);
       const dx = pB[0] - pA[0], dy = pB[1] - pA[1];
       const chord = Math.hypot(dx, dy);
-      if (chord < 1e-9) return;
+      if (chord < 1e-9) return 0;
+      let cnt = 0;
+      const spd = extra.speed;
       const dh = wrapPiLocal(pB[2] - pA[2]);
       const c = Math.cos(pA[2]), s = Math.sin(pA[2]);
       const rx = dx * c + dy * s, ry = -dx * s + dy * c;
-      const hit = computeBiarc(
-        { x: 0, y: 0 }, { x: 1, y: 0 },
-        { x: rx, y: ry }, { x: Math.cos(dh), y: Math.sin(dh) },
-        { p },
-      );
+      bP1.x = rx; bP1.y = ry;
+      bT1.x = Math.cos(dh); bT1.y = Math.sin(dh);
+      biarcArcsInto(bP0, bT0, bP1, bT1, bOpts.p, bOut);
       const dz = zB - zA, dhl = hlB - hlA;
       const wA = wAt(zA), wB = wAt(zB);
       const wMid = 0.5 * (wA + wB), dWid = wB - wA;
-      if (hit && hit.a0 && hit.a1 && Math.abs(hit.a0.Δθ) <= Math.PI && Math.abs(hit.a1.Δθ) <= Math.PI) {
-        const s0 = hit.a0.s, da0 = hit.a0.Δθ;
-        const s1 = hit.a1.s, da1 = hit.a1.Δθ;
+      if (bOut.ok && Math.abs(bOut.d0) <= Math.PI && Math.abs(bOut.d1) <= Math.PI) {
+        const s0 = bOut.s0, da0 = bOut.d0;
+        const s1 = bOut.s1, da1 = bOut.d1;
         const total = Math.abs(s0) + Math.abs(s1);
         const f0 = total > 1e-12 ? Math.abs(s0) / total : 0.5;
         const f1 = 1 - f0;
         if (Math.abs(s0) > 1e-12 || Math.abs(da0) > 1e-12) {
-          extra.width = wA + 0.5 * dWid * f0; extra.dw = dWid * f0;
-          extra.hl = hlA + dhl * (f0 * 0.5); extra.dhl = dhl * f0;
-          extra.dz = dz * f0;
-          row[0] = s0; row[1] = da0; row[2] = extra;
-          yield row;
+          buf[cnt][2].speed = spd;
+          buf[cnt][2].width = wA + 0.5 * dWid * f0; buf[cnt][2].dw = dWid * f0;
+          buf[cnt][2].hl = hlA + dhl * (f0 * 0.5); buf[cnt][2].dhl = dhl * f0;
+          buf[cnt][2].dz = dz * f0;
+          buf[cnt][0] = s0; buf[cnt][1] = da0; 
+          cnt++;
         }
         if (Math.abs(s1) > 1e-12 || Math.abs(da1) > 1e-12) {
-          extra.width = wA + dWid * (f0 + 0.5 * f1); extra.dw = dWid * f1;
-          extra.hl = hlA + dhl * (f0 + f1 * 0.5); extra.dhl = dhl * f1;
-          extra.dz = dz * f1;
-          row[0] = s1; row[1] = da1; row[2] = extra;
-          yield row;
+          buf[cnt][2].speed = spd;
+          buf[cnt][2].width = wA + dWid * (f0 + 0.5 * f1); buf[cnt][2].dw = dWid * f1;
+          buf[cnt][2].hl = hlA + dhl * (f0 + f1 * 0.5); buf[cnt][2].dhl = dhl * f1;
+          buf[cnt][2].dz = dz * f1;
+          buf[cnt][0] = s1; buf[cnt][1] = da1; 
+          cnt++;
         }
       } else {
         const aim = Math.atan2(ry, rx);
         if (Math.abs(aim) > 1e-12) {
-          extra.width = wA; extra.dw = 0; extra.hl = hlA; extra.dhl = 0; extra.dz = 0;
-          row[0] = 0; row[1] = aim; row[2] = extra;
-          yield row;
+          buf[cnt][2].speed = spd;
+          buf[cnt][2].width = wA; buf[cnt][2].dw = 0; buf[cnt][2].hl = hlA; buf[cnt][2].dhl = 0; buf[cnt][2].dz = 0;
+          buf[cnt][0] = 0; buf[cnt][1] = aim; 
+          cnt++;
         }
-        extra.width = wMid; extra.dw = dWid; extra.hl = 0.5 * (hlA + hlB); extra.dhl = dhl; extra.dz = dz;
-        row[0] = chord; row[1] = 0; row[2] = extra;
-        yield row;
+        buf[cnt][2].speed = spd;
+          buf[cnt][2].width = wMid; buf[cnt][2].dw = dWid; buf[cnt][2].hl = 0.5 * (hlA + hlB); buf[cnt][2].dhl = dhl; buf[cnt][2].dz = dz;
+        buf[cnt][0] = chord; buf[cnt][1] = 0; 
+        cnt++;
         const tail = wrapPiLocal(dh - aim);
         if (Math.abs(tail) > 1e-12) {
-          extra.width = wB; extra.dw = 0; extra.hl = hlB; extra.dhl = 0; extra.dz = 0;
-          row[0] = 0; row[1] = tail; row[2] = extra;
-          yield row;
+          buf[cnt][2].speed = spd;
+          buf[cnt][2].width = wB; buf[cnt][2].dw = 0; buf[cnt][2].hl = hlB; buf[cnt][2].dhl = 0; buf[cnt][2].dz = 0;
+          buf[cnt][0] = 0; buf[cnt][1] = tail; 
+          cnt++;
         }
       }
-    }.bind(this);
+      return cnt;
+    };
 
     // 1. Entry turn at z = z0: hl ramps 0 -> hl
     extra.speed = this._turnSpeed(z0);
     for (let i = 0; i < nSeg; i++) {
       const f0 = i / nSeg, f1 = (i + 1) / nSeg;
-      yield* emitSeg(i * dphi, (i + 1) * dphi, z0, z0, hl * f0, hl * f1, 0);
+      { const cnt = fillSeg(i * dphi, (i + 1) * dphi, z0, z0, hl * f0, hl * f1, 0); for (let k = 0; k < cnt; k++) yield buf[k]; }
     }
 
     // 2. Steady helical turns: z rises z0 -> z0 + H
@@ -1131,7 +1351,7 @@ export class ProfiledHelix extends Block {
       extra.speed = this._turnSpeed(zTurn0 + 0.5 * zStep);
       for (let i = 0; i < nSeg; i++) {
         const f0 = i / nSeg, f1 = (i + 1) / nSeg;
-        yield* emitSeg(i * dphi, (i + 1) * dphi, zTurn0 + zStep * f0, zTurn0 + zStep * f1, hl, hl, dzdphi);
+        { const cnt = fillSeg(i * dphi, (i + 1) * dphi, zTurn0 + zStep * f0, zTurn0 + zStep * f1, hl, hl, dzdphi); for (let k = 0; k < cnt; k++) yield buf[k]; }
       }
     }
 
@@ -1140,7 +1360,7 @@ export class ProfiledHelix extends Block {
     extra.speed = this._turnSpeed(zTop);
     for (let i = 0; i < nSeg; i++) {
       const f0 = i / nSeg, f1 = (i + 1) / nSeg;
-      yield* emitSeg(i * dphi, (i + 1) * dphi, zTop, zTop, hl * (1 - f0), hl * (1 - f1), 0);
+      { const cnt = fillSeg(i * dphi, (i + 1) * dphi, zTop, zTop, hl * (1 - f0), hl * (1 - f1), 0); for (let k = 0; k < cnt; k++) yield buf[k]; }
     }
   }
 }
