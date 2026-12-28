@@ -853,12 +853,12 @@ return build(DEFAULTS);
 
 export const SCRIBER_HANDLE_SCRIPT = `// Examples/Mechanical/scriberHandle — hexagonal parametric scriber handle (v118: bore radii are plastic IDs, wi down to 0.35)
 // 85 mm body flipped wide-side down on the build plate with a 45° bottom chamfer (anti-Elephant's-Foot),
-// flush 3-layer spiralAnnulus base cap, hexagonal Fourier grip (n=18, m=5, 3 spokes per flat),
+// flush 3-layer annulus base cap, hexagonal Fourier grip (n=18, m=5, 3 spokes per flat),
 // flared cap opening + smooth inner detent groove from detentZ (7.5 mm) over detentH (2.5 mm), stepped metal-insert bore (6.5 mm Ø x 12 mm knurled
-// section inside the spoke mesh + 8.0 mm Ø x 6 mm flush conical solid spiralAnnulus shoulder collar).
+// section inside the spoke mesh + 8.0 mm Ø x 6 mm flush conical solid annulus shoulder collar).
 
 const {
-  profiledSpokeMesh, spiralAnnulus, fourierProfile,
+  profiledSpokeMesh, annulus, fourierProfile,
   spokeCountForSides, smoothstep, lerp,
 } = await load("spoke");
 const { placeat, stack } = await load("blocks");
@@ -997,7 +997,7 @@ function makeParts(v = {}) {
   for (let it = 0; it < 3; it++) {
     mesh = profiledSpokeMesh({ ...meshOpts, rInner: rInnerFor(wiTable(mesh)) });
   }
-  // Flush outer/inner plastic edges where spiralAnnulus caps meet ProfiledSpokeMesh.
+  // Flush outer/inner plastic edges where annulus caps meet ProfiledSpokeMesh.
   // v115: use the autoWidth-effective widths (the narrow top neck scales wo below o.wo).
   const wBot = mesh.layerWidths(capH);
   const wTop = mesh.layerWidths(zCollar);
@@ -1008,14 +1008,14 @@ function makeParts(v = {}) {
 
   const parts = [];
   if (capLayers > 0) {
-    parts.push(spiralAnnulus({
+    parts.push(annulus({
       R: rBotOut, rIn: rBotIn, layers: capLayers, hl, z0: 0,
       w: o.wo, chamferBottom: chamferZ, cooling,
     }));
   }
   parts.push(mesh);
-  // Full-height conical solid spiralAnnulus collar for the 8.0 mm Ø x 6 mm smooth metal-insert shoulder
-  parts.push(spiralAnnulus({
+  // Full-height conical solid annulus collar for the 8.0 mm Ø x 6 mm smooth metal-insert shoulder
+  parts.push(annulus({
     R: rCollarOut, rTop: rCollarTop, rIn: rSh, layers: collarLayers, hl, z0: zCollar,
     w: 0.65, cooling,
   }));
@@ -1076,7 +1076,7 @@ function snippet(values = {}) {
   const rCollarTop = Math.min(rCollarOut - 0.5, Math.max(rSh + 1.0, rSh + 1.4));
   return [
     "stack(",
-    ...(capLayers > 0 ? ["  spiralAnnulus({ R: " + f(rBotOut) + ", rIn: " + f(rBotIn) + ", layers: " + capLayers + ", hl: " + f(hl) + ", z0: 0, w: " + f(o.wo) + ", chamferBottom: " + f(chamferZ) + ", cooling: true }),"] : []),
+    ...(capLayers > 0 ? ["  annulus({ R: " + f(rBotOut) + ", rIn: " + f(rBotIn) + ", layers: " + capLayers + ", hl: " + f(hl) + ", z0: 0, w: " + f(o.wo) + ", chamferBottom: " + f(chamferZ) + ", cooling: true }),"] : []),
     "  profiledSpokeMesh({",
     "    H: " + f(meshH) + ", hl: " + f(hl) + ", z0: " + f(capH) + ", n: " + n + ", m: " + m + ", wo: " + f(o.wo) + ", wi: " + f(o.wi) + ", autoWidth: true, cooling: true,",
     "    rOuter: fourierProfile({",
@@ -1088,7 +1088,7 @@ function snippet(values = {}) {
     "    }),",
     "    rInner: (_phi, z) => lerp(" + f(rSto + 0.5 * probe.layerWidths(0.5 * (capH + zKnurlStart - boreTrans)).wi) + ", " + f(rKnurl + 0.5 * wTop.wi) + ", smoothstep(" + f(zKnurlStart - boreTrans) + ", " + f(zKnurlStart) + ", z)) + " + f(o.entryFlare) + " * Math.max(0, 1 - z / 2) + " + f(o.detentDepth) + " * Math.pow((z > " + f(o.detentZ) + " && z < " + f(o.detentZ + o.detentH) + ") ? Math.sin(Math.PI * (z - " + f(o.detentZ) + ") / " + f(o.detentH) + ") : 0, 2),",
     "  }),",
-    "  spiralAnnulus({ R: " + f(rCollarOut) + ", rTop: " + f(rCollarTop) + ", rIn: " + f(rSh) + ", layers: " + collarLayers + ", hl: " + f(hl) + ", z0: " + f(zCollar) + ", w: 0.65, cooling: true }),",
+    "  annulus({ R: " + f(rCollarOut) + ", rTop: " + f(rCollarTop) + ", rIn: " + f(rSh) + ", layers: " + collarLayers + ", hl: " + f(hl) + ", z0: " + f(zCollar) + ", w: 0.65, cooling: true }),",
     ")",
   ].join("\\n");
 }
@@ -1127,12 +1127,12 @@ export const SCRIBER_CAP_SCRIPT = `// Examples/Mechanical/scriberCap — 4-part 
 // so the flats rise straight up; top circle rCapTop = 10 mm (20 mm OD) tapers to meet the handle:
 //   1. 5-layer (1.0 mm) solid spiralDisk base, R = rCapBot, 45° bottom chamfer (z=0 starts at 11 mm R)
 //   2. ProfiledSpokeMesh body: circular rCapBot -> hex bulge -> circular rCapTop
-//   3. 3-layer (0.6 mm) spiralAnnulus transition, R = rCapTop, 45° taper toward the top, ID smaller than the blade for support
+//   3. 3-layer (0.6 mm) annulus transition, R = rCapTop, 45° taper toward the top, ID smaller than the blade for support
 //   4. Plain cookie-cutter helix blade, ew_bottom = 1.0 mm, ew_top = 0.5 mm,
 //      bottom outside radius = handle straight-section inside plastic radius
 
 const {
-  profiledSpokeMesh, profiledHelix, spiralDisk, spiralAnnulus,
+  profiledSpokeMesh, profiledHelix, spiralDisk, annulus,
   fourierProfile, spokeCountForSides, smoothstep, lerp,
 } = await load("spoke");
 const { placeat, stack } = await load("blocks");
@@ -1248,7 +1248,7 @@ function makeParts(v = {}) {
   const base = spiralDisk({
     R: rBaseOut, layers: baseLayers, hl, z0: 0, w: o.wo, chamferBottom: baseH, cooling,
   });
-  const trans = spiralAnnulus({
+  const trans = annulus({
     R: rTransOut, rTop: Math.max(rCapInner + 0.6, rTransOut - transH), rIn: rCapInner,
     layers: transLayers, hl, z0: zTrans, w: o.wo, cooling,
   });
@@ -1299,7 +1299,7 @@ function snippet(values = {}) {
     "    }),",
     "    rInner: " + f(rCapInner + o.wi * 0.5) + ",",
     "  }),",
-    "  spiralAnnulus({ R: " + f(rTransOut) + ", rTop: " + f(rTransTop) + ", rIn: " + f(rCapInner) + ", layers: " + transLayers + ", hl: " + f(hl) + ", z0: " + f(zTrans) + ", w: " + f(o.wo) + ", cooling: true }),",
+    "  annulus({ R: " + f(rTransOut) + ", rTop: " + f(rTransTop) + ", rIn: " + f(rCapInner) + ", layers: " + transLayers + ", hl: " + f(hl) + ", z0: " + f(zTrans) + ", w: " + f(o.wo) + ", cooling: true }),",
     "  profiledHelix({ r: " + f(rBladeCenter) + ", w: " + f(o.ewBottom) + ", wTop: " + f(o.ewTop) + ", H: " + f(o.sleeveLen) + ", hl: " + f(hl) + ", z0: " + f(zSleeve) + ", cooling: true }),",
     ")",
   ].join("\\n");

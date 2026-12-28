@@ -1722,3 +1722,11 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 - `scriberHandle`: storage, knurl and shoulder bore radii are now plastic inner edges. The bead centerline is shifted outward by half the local inner width. The cap blade outer radius follows the storage bore (4.5 mm).
 - Add to plate: primer spiral at `[x, y - 20]` (default `[100, 80]`), same x as the part.
 - SW cache `cutter-offline-v118-20261228`.
+
+### v118a (2026-12-28) — Annulus rename, alternating ring count, longer overlap/wipe
+
+- Renamed `SpiralAnnulus` / `spiralAnnulus` to `Annulus` / `annulus` (block type `"annulus"`) everywhere, including `load("spoke")`, the scriber snippets and the host fixtures. No alias for the old name.
+- `Annulus` ring count: odd layers use `N + 1` rings when `span / (N + 1) >= wMin` (`wMin` default 0.5 mm, `opts.wMin`), so the radial seams between rings no longer stack on every layer. Even layers and layer 0 keep `N = round(span / w)`.
+- Default `overlap` 6 mm (was 1.5) and `wipe` 4 mm (was 1.5) on both `Annulus` and `SpiralDisk`; still capped at a quarter of the ring circumference.
+- Ramped segments (overlap ramp-up, ramp-down, rising inter-layer lead-in) are split into steps of about 1 mm.
+- SW cache `cutter-offline-v118a-20261228`.

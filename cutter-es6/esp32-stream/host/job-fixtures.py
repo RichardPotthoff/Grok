@@ -73,19 +73,19 @@ RET = ('\nreturn {\n  print3D: () => placeat([100, 100, 0], part),\n'
        '  printer: { tol: 0.05, nominalWidth: 0.7, nominalSpeed: 20, maxSpeed: 30 },\n};\n')
 COOL = "cooling: { speed: 20, minSpeed: 6, kCool: 0.038 }"  # v118 default kCool
 
-spiral = """// v116 smoke: 3-layer spiralDisk + 3-layer conical spiralAnnulus
-const { spiralDisk, spiralAnnulus } = await load("spoke");
+spiral = """// v116 smoke: 3-layer spiralDisk + 3-layer conical annulus
+const { spiralDisk, annulus } = await load("spoke");
 const { placeat, stack } = await load("blocks");
 const part = stack(
   spiralDisk({ R: 10, layers: 3, hl: 0.2, z0: 0, w: 0.85, %s }),
-  spiralAnnulus({ R: 10, rTop: 9.4, rIn: 4, layers: 3, hl: 0.2, z0: 0.6, w: 0.85, %s }),
+  annulus({ R: 10, rTop: 9.4, rIn: 4, layers: 3, hl: 0.2, z0: 0.6, w: 0.85, %s }),
 );
 """ % (COOL, COOL) + RET
 
-# snippet-style scriberCap (v118: blade r 4 matches handle storage plastic ID 4.5; v117a: rCapBot 12, rCapTop 10, bodyH 6.5, morphBot 1.5, morphTop 3, wi 0.50, profiledHelix, cooling: true): spiralDisk base + bulged hex profiledSpokeMesh + tapered spiralAnnulus + helix blade
+# snippet-style scriberCap (v118: blade r 4 matches handle storage plastic ID 4.5; v117a: rCapBot 12, rCapTop 10, bodyH 6.5, morphBot 1.5, morphTop 3, wi 0.50, profiledHelix, cooling: true): spiralDisk base + bulged hex profiledSpokeMesh + tapered annulus + helix blade
 cap = """// v116 smoke: scriberCap (v115 4-part cap)
 const {
-  profiledSpokeMesh, profiledHelix, spiralDisk, spiralAnnulus,
+  profiledSpokeMesh, profiledHelix, spiralDisk, annulus,
   fourierProfile, smoothstep, lerp,
 } = await load("spoke");
 const { placeat, stack } = await load("blocks");
@@ -102,20 +102,20 @@ const part = stack(
     }),
     rInner: 3.15,
   }),
-  spiralAnnulus({ R: 10.0005, rTop: 9.40049, rIn: 2.9, layers: 3, hl: 0.2, z0: 7.5, w: 0.85, cooling: true }),
+  annulus({ R: 10.0005, rTop: 9.40049, rIn: 2.9, layers: 3, hl: 0.2, z0: 7.5, w: 0.85, cooling: true }),
   profiledHelix({ r: 4, w: 1, wTop: 0.5, H: 11, hl: 0.2, z0: 8.1, cooling: true }),
 );
 """ + RET
 
-# snippet-style scriberHandle (v118: bore radii are plastic IDs, centerline + wi/2; v117a: bell detent from z=7.5 over 2.5 mm, depth 0.4): spiralAnnulus base + hex profiledSpokeMesh + flush conical spiralAnnulus collar
+# snippet-style scriberHandle (v118: bore radii are plastic IDs, centerline + wi/2; v117a: bell detent from z=7.5 over 2.5 mm, depth 0.4): annulus base + hex profiledSpokeMesh + flush conical annulus collar
 handle = """// v116 smoke: scriberHandle (v115, compile only)
 const {
-  profiledSpokeMesh, spiralAnnulus,
+  profiledSpokeMesh, annulus,
   fourierProfile, smoothstep, lerp,
 } = await load("spoke");
 const { placeat, stack } = await load("blocks");
 const part = stack(
-  spiralAnnulus({ R: 9.59329, rIn: 4.85316, layers: 3, hl: 0.2, z0: 0, w: 0.85, chamferBottom: 0.4, cooling: true }),
+  annulus({ R: 9.59329, rIn: 4.85316, layers: 3, hl: 0.2, z0: 0, w: 0.85, chamferBottom: 0.4, cooling: true }),
   profiledSpokeMesh({
     H: 78.4, hl: 0.2, z0: 0.6, n: 18, m: 5, wo: 0.85, wi: 0.55, autoWidth: true, cooling: true,
     rOuter: fourierProfile({
@@ -127,10 +127,10 @@ const part = stack(
     }),
     rInner: (_phi, z) => lerp(4.69446, 3.425, smoothstep(65.5, 67, z)) + 0.8 * Math.max(0, 1 - z / 2) + 0.4 * Math.pow((z > 7.5 && z < 10) ? Math.sin(Math.PI * (z - 7.5) / 2.5) : 0, 2),
   }),
-  spiralAnnulus({ R: 6.25, rTop: 5.4, rIn: 4, layers: 30, hl: 0.2, z0: 79, w: 0.65, cooling: true }),
+  annulus({ R: 6.25, rTop: 5.4, rIn: 4, layers: 30, hl: 0.2, z0: 79, w: 0.65, cooling: true }),
 );
 """ + RET
 
-w("job-spiral.json", json.dumps({"name": "spiralDisk + conical spiralAnnulus", "script": spiral, "start": False}))
+w("job-spiral.json", json.dumps({"name": "spiralDisk + conical annulus", "script": spiral, "start": False}))
 w("job-cap.json", json.dumps({"name": "scriberCap", "script": cap, "printer": {"filamentDiameter": 1.75}, "mode": "paced"}))
 w("job-handle.json", json.dumps({"name": "scriberHandle", "script": handle, "start": False}))

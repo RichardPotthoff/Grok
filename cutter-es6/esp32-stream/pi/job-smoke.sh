@@ -12,7 +12,7 @@
 # v95: after a job's stream ends the board restarts (fresh heap); the last job / stream result is kept in /status.
 # v96: the error jobs go through job() too (a 202 waits for the new boot); GET /run?name=jobscript&start=0 runs a saved job script.
 # Leaves jobscript.js on the board too.
-# v116: compile-only spiralDisk + conical spiralAnnulus, 4-part scriberCap and scriberHandle jobs; --print cap streams the cap.
+# v116: compile-only spiralDisk + conical annulus, 4-part scriberCap and scriberHandle jobs; --print cap streams the cap.
 set -u
 cd "$(dirname "$0")/.."
 B=${1:?board address, e.g. 10.0.0.39}; U=http://$B; PRINT=${2:-}
@@ -54,7 +54,7 @@ python3 - "$T/job-cap.json" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p)); d["start"] = False; json.dump(d, open(p.replace(".json", "-nostart.json"), "w"))
 PY
-echo "spiralDisk + conical spiralAnnulus (compile only):"; job spiral $T/job-spiral.json job
+echo "spiralDisk + conical annulus (compile only):"; job spiral $T/job-spiral.json job
 echo "scriberCap 4-part (compile only):"; job cap $T/job-cap-nostart.json job
 echo "scriberHandle (compile only):"; job handle $T/job-handle.json job
 WHAT=${3:-duck}

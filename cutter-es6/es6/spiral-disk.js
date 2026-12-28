@@ -1,9 +1,9 @@
 /**
- * SpiralDisk & SpiralAnnulus — flat solid disk and annular cap fill using
+ * SpiralDisk & Annulus — flat solid disk and annular cap fill using
  * exact 2-center half-circle Archimedean spirals (zero fractional clip arcs via
  * per-layer extrusion width adjustment), hl-ramped perimeter transitions (constant
  * width = wEff so gcode.js speed control never spikes to maxSpeed), outside-in
- * v118: Brickwork odd-rings-first concentric SpiralAnnulus (exact OD and ID) with
+ * v118: Brickwork odd-rings-first concentric Annulus (exact OD and ID) with
  * rising z+hl inter-layer ramp, optional full-height conical outer taper (rTop),
  * and surface-area cooling speed throttle.
  *
@@ -78,8 +78,10 @@ function* emitClosedCircle(cur, Rc, a0, dir, w, hl, z, overlap, wipe, speed, ext
 
   const emitSeg = function* (len, hlMid, dhl, zA, zB) {
     if (!(len > 1e-9)) return;
-    // Split arcs > pi so chord/viewer sampling stays clean
-    const nSeg = Math.max(1, Math.ceil((len / Rc) / Math.PI));
+    // Split arcs > pi so chord/viewer sampling stays clean; v118a: ramped segments (dhl != 0) also split into ~1 mm steps
+    const nSeg = Math.abs(dhl) > 1e-9
+      ? Math.max(1, Math.ceil(len / 1.0), Math.ceil((len / Rc) / Math.PI))
+      : Math.max(1, Math.ceil((len / Rc) / Math.PI));
     const ds = len / nSeg;
     const da = dir * (ds / Rc);
     const stepDhl = dhl / nSeg;
@@ -199,20 +201,24 @@ export function diskLayerLayout(Rk, wNom) {
 }
 
 /**
- * v118: concentric-ring layout for SpiralAnnulus at layer span W = Rk - rIn.
+ * v118: concentric-ring layout for Annulus at layer span W = Rk - rIn.
  *   N = max(1, round(W / wNom)) rings, wEff = W / N.
+ *   v118a: with stagger (odd layers), N + 1 is used when W / (N + 1) >= wMin (default 0.5 mm).
  *   Ring i = 0 .. N-1 centerline r_i = (Rk - wEff/2) - i * wEff:
  *     i = 0     outer plastic edge r_0 + wEff/2 = Rk (exact OD)
  *     i = N-1   inner plastic edge r_{N-1} - wEff/2 = rIn (exact ID)
  * Nfill, RoutEdge, RinEdge are kept for callers of the old layout.
  */
-export function annulusLayerLayout(Rk, rIn, wNom) {
+export function annulusLayerLayout(Rk, rIn, wNom, stagger = false, wMin = 0.5) {
   const W = Rk - rIn;
   if (!(W > 1e-4)) {
     return { N: 1, Nfill: 0, wEff: wNom, Rout: Rk, Rin: rIn, RoutEdge: Rk, RinEdge: rIn };
   }
-  const N = Math.max(1, Math.round(W / Math.max(1e-4, wNom)));
-  const wEff = W / N;
+  const span = Math.max(1e-4, W);
+  let N = Math.max(1, Math.round(span / Math.max(1e-4, wNom)));
+  // v118a: odd layers use N + 1 rings (when that keeps wEff >= wMin) so radial seams do not stack
+  if (stagger && span / (N + 1) >= wMin - 1e-9) N = N + 1;
+  const wEff = span / N;
   return {
     N,
     Nfill: Math.max(0, N - 1),
@@ -264,8 +270,8 @@ export class SpiralDisk extends Block {
     }
     this.H = this.layers * this.hl;
     this.w = Number(opts.w) > 0 ? Number(opts.w) : 0.65;
-    this.overlap = Number(opts.overlap) >= 0 ? Number(opts.overlap) : 1.5;
-    this.wipe = Number(opts.wipe) >= 0 ? Number(opts.wipe) : 1.5;
+    this.overlap = Number(opts.overlap) >= 0 ? Number(opts.overlap) : 6.0;
+    this.wipe = Number(opts.wipe) >= 0 ? Number(opts.wipe) : 4.0;
     this.chamferBottom = Number(opts.chamferBottom) > 0 ? Number(opts.chamferBottom) : 0;
     this.chamferTop = Number(opts.chamferTop) > 0 ? Number(opts.chamferTop) : 0;
     this.speed = opts.speed;
@@ -366,7 +372,7 @@ export class SpiralDisk extends Block {
 }
 
 /**
- * SpiralAnnulus — flat or conical annular cap printed as Brickwork concentric rings (v118):
+ * Annulus — flat or conical annular cap printed as Brickwork concentric rings (v118):
  *   - N rings per layer spanning [rIn, Rk], ring 0 outer edge = Rk (exact OD), ring N-1 inner edge = rIn (exact ID)
  *   - Odd rings first: 0, 2, 4, ... then innermost odd ... 3, 1, so both boundaries are printed unconstrained
  *   - Each ring starts at the nozzle's current angle (radial jog of ~1-2 bead widths, no long travel),
@@ -374,9 +380,9 @@ export class SpiralDisk extends Block {
  *   - First ring of layers k > 0 ramps zPrev -> z together with hl 0 -> hl over the lead-in overlap
  *   - Constant direction (+1) throughout; no mid-layer reversals
  */
-export class SpiralAnnulus extends Block {
+export class Annulus extends Block {
   constructor(opts = {}, fields = {}) {
-    super("spiralAnnulus", fields);
+    super("annulus", fields);
     this.R = Number(opts.R) > 0 ? Number(opts.R) : 15;
     this.rTop = opts.rTop != null && Number(opts.rTop) > 0 ? Number(opts.rTop) : null;
     this.rIn = Number(opts.rIn) >= 0 ? Math.min(Number(opts.rIn), Math.min(this.R, this.rTop || this.R) - 0.5) : 6;
@@ -391,8 +397,9 @@ export class SpiralAnnulus extends Block {
     }
     this.H = this.layers * this.hl;
     this.w = Number(opts.w) > 0 ? Number(opts.w) : 0.65;
-    this.overlap = Number(opts.overlap) >= 0 ? Number(opts.overlap) : 1.5;
-    this.wipe = Number(opts.wipe) >= 0 ? Number(opts.wipe) : 1.5;
+    this.wMin = Number(opts.wMin) > 0 ? Number(opts.wMin) : 0.5;
+    this.overlap = Number(opts.overlap) >= 0 ? Number(opts.overlap) : 6.0;
+    this.wipe = Number(opts.wipe) >= 0 ? Number(opts.wipe) : 4.0;
     this.chamferBottom = Number(opts.chamferBottom) > 0 ? Number(opts.chamferBottom) : 0;
     this.chamferTop = Number(opts.chamferTop) > 0 ? Number(opts.chamferTop) : 0;
     this.speed = opts.speed;
@@ -436,7 +443,7 @@ export class SpiralAnnulus extends Block {
       const z = this.z0 + (k + 1) * hl;
       const zPrev = k > 0 ? this.z0 + k * hl : null;
       const Rk = layerRadius(this.R, this.rTop, this.chamferBottom, this.chamferTop, k, this.layers, hl);
-      const { N, wEff } = annulusLayerLayout(Rk, this.rIn, this.w);
+      const { N, wEff } = annulusLayerLayout(Rk, this.rIn, this.w, k % 2 === 1, this.wMin);
       const order = annulusRingOrder(N);
 
       const aLayer = Math.max(0, Math.PI * (Rk * Rk - this.rIn * this.rIn));
@@ -461,6 +468,6 @@ export function spiralDisk(opts = {}) {
   return new SpiralDisk(opts);
 }
 
-export function spiralAnnulus(opts = {}) {
-  return new SpiralAnnulus(opts);
+export function annulus(opts = {}) {
+  return new Annulus(opts);
 }

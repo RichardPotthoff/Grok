@@ -1043,7 +1043,7 @@ function addProfiledHelixSurface(tri, blk, pose, tol) {
   }
 }
 
-/** v114: surface mesh for SpiralDisk and SpiralAnnulus with exact center recovery, optional chamfers, and full-height conical outer wall (rTop). */
+/** v114: surface mesh for SpiralDisk and Annulus with exact center recovery, optional chamfers, and full-height conical outer wall (rTop). */
 function addSpiralCapSurface(tri, blk, pose, tol, isAnnulus) {
   const TAU = 2 * Math.PI;
   const sp = typeof blk.startPose === "function" ? blk.startPose() : [0, 0, 0, 0];
@@ -1150,7 +1150,7 @@ function addSpiralCapSurface(tri, blk, pose, tol, isAnnulus) {
 function hasStructuredChild(block) {
   if (!block || typeof block !== "object") return false;
   const t = block.type;
-  if (t === "spine" || t === "helix" || t === "revolvedHelix" || t === "threadShell" || t === "spokemesh" || t === "profiledSpokeMesh" || t === "profiledHelix" || t === "spiralDisk" || t === "spiralAnnulus" || t === "stack" || t === "placeat") return true;
+  if (t === "spine" || t === "helix" || t === "revolvedHelix" || t === "threadShell" || t === "spokemesh" || t === "profiledSpokeMesh" || t === "profiledHelix" || t === "spiralDisk" || t === "annulus" || t === "stack" || t === "placeat") return true;
   if (t === "seq" && Array.isArray(block.items)) return block.items.some(hasStructuredChild);
   return false;
 }
@@ -1268,9 +1268,9 @@ export function surfaceMesh(block, printer = {}) {
       return;
     }
 
-    if (t === "spiralDisk" || t === "spiralAnnulus") {
+    if (t === "spiralDisk" || t === "annulus") {
       counts.spiralCap = (counts.spiralCap || 0) + 1;
-      addSpiralCapSurface(tri, blk, pose, tol, t === "spiralAnnulus");
+      addSpiralCapSurface(tri, blk, pose, tol, t === "annulus");
       return;
     }
 

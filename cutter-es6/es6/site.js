@@ -29,7 +29,7 @@ import {
   smoothstep, lerp, rPoly, rD, rDoubleD, rFlute,
   spokeCountForSides, envelopeFromPath, splitClosedOutline, fourierProfile,
 } from "./spoke-mesh.js";
-import { SpiralDisk, SpiralAnnulus, spiralDisk, spiralAnnulus, computeCoolingSpeed } from "./spiral-disk.js";
+import { SpiralDisk, Annulus, spiralDisk, annulus, computeCoolingSpeed } from "./spiral-disk.js";
 import { arrange, place, plateCenter, stack, placeat, centroid, scaleToArea, centerOn } from "./place.js";
 import { grid, hexGrid, ring } from "./blocks.js";
 import { gcodeLines, gcodeStats as gcodeStatsOf, printerDefaults } from "./gcode.js";
@@ -170,9 +170,9 @@ site.set("spoke", {
   splitClosedOutline,
   fourierProfile,
   SpiralDisk,
-  SpiralAnnulus,
+  Annulus,
   spiralDisk,
-  spiralAnnulus,
+  annulus,
   computeCoolingSpeed,
   smoothstep,
   lerp,
