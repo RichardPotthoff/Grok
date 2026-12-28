@@ -37,7 +37,9 @@ export function buildNewPlateScript(snippet, opts = {}) {
   const name = String(opts.name || "plate").trim() || "plate";
   const x = Number.isFinite(Number(opts.x)) ? Number(opts.x) : 100;
   const y = Number.isFinite(Number(opts.y)) ? Number(opts.y) : 100;
-  const px = Number.isFinite(Number(opts.primerX)) ? Number(opts.primerX) : x + 30;
+  // v118: primer on the x = part centerline, 20 mm toward -y (Richard prints near x = 100; sides stay insulated)
+  const px = Number.isFinite(Number(opts.primerX)) ? Number(opts.primerX) : x;
+  const py = Number.isFinite(Number(opts.primerY)) ? Number(opts.primerY) : y - 20;
   const snip = String(snippet || "{}").trim();
   const usesThreadShell = /\bthreadShell\s*\(/.test(snip);
   const bwImports = usesThreadShell ? "printInfo, threadShell" : "printInfo";
@@ -56,7 +58,7 @@ export function buildNewPlateScript(snippet, opts = {}) {
     `const primer = new HotendPrimer(7, 1, 4);`,
     `const part1 = ${snip};`,
     `const plate = seq(`,
-    `  placeat([${fmtNum(px)}, ${fmtNum(y)}, 0], primer),`,
+    `  placeat([${fmtNum(px)}, ${fmtNum(py)}, 0], primer),`,
     `  placeat([${fmtNum(x)}, ${fmtNum(y)}, 0], part1)`,
     `);`,
     "",
@@ -68,7 +70,7 @@ export function buildNewPlateScript(snippet, opts = {}) {
     `  print3D: (p) => plate,`,
     `  render3D: (ui, p) => ui.show3D(plate, p),`,
     `  render2D: (ui) => {`,
-    `    ui.show(placeat([${fmtNum(px)}, ${fmtNum(y)}, 0], primer), { stroke: "muted", width: 0.8 });`,
+    `    ui.show(placeat([${fmtNum(px)}, ${fmtNum(py)}, 0], primer), { stroke: "muted", width: 0.8 });`,
     `    ui.show(placeat([${fmtNum(x)}, ${fmtNum(y)}, 0], part1), { stroke: "ink", width: 1.2 });`,
     `  },`,
     `  info: (p) => printInfo(plate, p),`,

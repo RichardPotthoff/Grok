@@ -851,7 +851,7 @@ function build(vals = {}) {
 return build(DEFAULTS);
 `;
 
-export const SCRIBER_HANDLE_SCRIPT = `// Examples/Mechanical/scriberHandle — hexagonal parametric scriber handle (v117a: inner detent groove from 7.5 mm)
+export const SCRIBER_HANDLE_SCRIPT = `// Examples/Mechanical/scriberHandle — hexagonal parametric scriber handle (v118: bore radii are plastic IDs, wi down to 0.35)
 // 85 mm body flipped wide-side down on the build plate with a 45° bottom chamfer (anti-Elephant's-Foot),
 // flush 3-layer spiralAnnulus base cap, hexagonal Fourier grip (n=18, m=5, 3 spokes per flat),
 // flared cap opening + smooth inner detent groove from detentZ (7.5 mm) over detentH (2.5 mm), stepped metal-insert bore (6.5 mm Ø x 12 mm knurled
@@ -907,7 +907,7 @@ const params = {
   m:           { label: "Target turns m",  value: DEFAULTS.m,           min: 3,    max: 9,    step: 1 },
   hl:          { label: "Layer height",    value: DEFAULTS.hl,          min: 0.1,  max: 0.35, step: 0.02, unit: "mm" },
   wo:          { label: "Outer width",     value: DEFAULTS.wo,          min: 0.5,  max: 1.0,  step: 0.05, unit: "mm" },
-  wi:          { label: "Inner width",     value: DEFAULTS.wi,          min: 0.5,  max: 1.0,  step: 0.05, unit: "mm" },
+  wi:          { label: "Inner width",     value: DEFAULTS.wi,          min: 0.35,  max: 1.0,  step: 0.05, unit: "mm" },
 };
 
 const PRINTER = { tol: 0.05, nominalWidth: 0.7, nominalSpeed: 20, maxSpeed: 30 };
@@ -967,25 +967,42 @@ function makeParts(v = {}) {
     const s = Math.sin(Math.PI * u);
     return o.detentDepth * s * s;
   };
-  const rInner = (_phi, z) => {
+  // v118: rStorage / rKnurl are the wanted plastic bore radii. rInner is the inner bead centerline,
+  // so shift it outward by half the effective inner width at that height (autoWidth may thin wi).
+  const borePlastic = (z) => {
     const tBore = smoothstep(zKnurlStart - boreTrans, zKnurlStart, z);
     const bore = lerp(rSto, rKnurl, tBore);
     const flare = o.entryFlare * Math.max(0, 1 - z / 2.0);
-    return Math.max(1.0, Math.min(rBase(z) - 1.2, bore + flare + detentGroove(z)));
+    return bore + flare + detentGroove(z);
   };
-
-  const mesh = profiledSpokeMesh({
-    rOuter, rInner,
+  const rInnerFor = (wf) => (_phi, z) => Math.max(1.0, Math.min(rBase(z) - 1.2, borePlastic(z) + 0.5 * wf(z)));
+  const meshOpts = {
+    rOuter,
     H: meshH, hl, z0: capH, n, m,
     rfo: 1.0, rfi: 0.5, gfo: 0.5, gfi: 0.5,
     wo: o.wo, wi: o.wi, autoWidth: true, cooling,
-  });
+  };
+  // Tabulate wi(z) once per pass: evaluating layerWidths inside rInner on every arc sample is far too slow.
+  const wiTable = (src) => {
+    const N = 256, zA = capH, zB = capH + meshH;
+    const ws = new Float64Array(N + 1);
+    for (let i = 0; i <= N; i++) ws[i] = src ? src.layerWidths(zA + ((zB - zA) * i) / N).wi : o.wi;
+    return (z) => {
+      const u = Math.max(0, Math.min(N, ((z - zA) / (zB - zA)) * N));
+      const i = Math.min(N - 1, Math.floor(u));
+      return ws[i] + (ws[i + 1] - ws[i]) * (u - i);
+    };
+  };
+  let mesh = profiledSpokeMesh({ ...meshOpts, rInner: rInnerFor(() => o.wi) });
+  for (let it = 0; it < 3; it++) {
+    mesh = profiledSpokeMesh({ ...meshOpts, rInner: rInnerFor(wiTable(mesh)) });
+  }
   // Flush outer/inner plastic edges where spiralAnnulus caps meet ProfiledSpokeMesh.
   // v115: use the autoWidth-effective widths (the narrow top neck scales wo below o.wo).
   const wBot = mesh.layerWidths(capH);
   const wTop = mesh.layerWidths(zCollar);
   const rBotOut = rOuter(0, capH) + wBot.wo * 0.5;
-  const rBotIn = Math.max(1.0, Math.min(rBotOut - 1.4, rInner(0, capH) - wBot.wi * 0.5));
+  const rBotIn = Math.max(1.0, Math.min(rBotOut - 1.4, mesh.rInner(0, capH) - wBot.wi * 0.5));
   const rCollarOut = rOuter(0, zCollar) + wTop.wo * 0.5;
   const rCollarTop = Math.min(rCollarOut - 0.5, Math.max(rSh + 1.0, rSh + 1.4));
 
@@ -1030,7 +1047,7 @@ function snippet(values = {}) {
   const zKnurlStart = zCollar - knurlLen;
   const rBotCenter = rGrip * (1 - 0.03 * (1 - smoothstep(0, baseRim * 1.6, capH))) + Math.sin(Math.PI * smoothstep(0, zCollar - neckH * 0.5, capH)) * (rGrip * 0.05);
   // v115: match the autoWidth-effective bead widths of the mesh at each joint
-  const probe = profiledSpokeMesh({
+  let probe = profiledSpokeMesh({
     H: meshH, hl, z0: capH, n, m, wo: o.wo, wi: o.wi, autoWidth: true,
     rOuter: fourierProfile({
       base: (z) => lerp(rGrip * (1 - 0.03 * (1 - smoothstep(0, baseRim * 1.6, z))), rNeck, smoothstep(zCollar - neckH, zCollar, z)) + Math.sin(Math.PI * smoothstep(0, zCollar - neckH * 0.5, z)) * (rGrip * 0.05) - Math.max(0, chamferZ - z),
@@ -1041,6 +1058,16 @@ function snippet(values = {}) {
     }),
     rInner: (_phi, z) => lerp(rSto, rKnurl, smoothstep(zKnurlStart - boreTrans, zKnurlStart, z)) + o.entryFlare * Math.max(0, 1 - z / 2) + ((z) => { const u = o.detentH > 0 ? (z - o.detentZ) / o.detentH : -1; if (!(o.detentDepth > 0) || u <= 0 || u >= 1) return 0; const s = Math.sin(Math.PI * u); return o.detentDepth * s * s; })(z),
   });
+  // v118: plastic bore -> centerline offset = wi(z) / 2, iterated like makeParts
+  const boreOf = probe.rInner;
+  const probeOpts = {
+    H: meshH, hl, z0: capH, n, m, wo: o.wo, wi: o.wi, autoWidth: true,
+    rOuter: probe.rOuter,
+  };
+  for (let it = 0; it < 3; it++) {
+    const src = probe;
+    probe = profiledSpokeMesh({ ...probeOpts, rInner: (phi, z) => boreOf(phi, z) + 0.5 * src.layerWidths(z).wi });
+  }
   const wBot = probe.layerWidths(capH);
   const wTop = probe.layerWidths(zCollar);
   const rBotOut = rBotCenter + wBot.wo * 0.5;
@@ -1059,7 +1086,7 @@ function snippet(values = {}) {
     "        { k: " + (2 * sides) + ", amp: (z) => " + f(0.18 * o.facetAmp) + " * smoothstep(" + f(baseRim * 0.6) + ", " + f(baseRim * 1.5) + ", z) * (1 - smoothstep(" + f(zCollar - neckH * 1.3) + ", " + f(zCollar - neckH * 0.45) + ", z)) },",
     "      ],",
     "    }),",
-    "    rInner: (_phi, z) => lerp(" + f(rSto) + ", " + f(rKnurl) + ", smoothstep(" + f(zKnurlStart - boreTrans) + ", " + f(zKnurlStart) + ", z)) + " + f(o.entryFlare) + " * Math.max(0, 1 - z / 2) + " + f(o.detentDepth) + " * Math.pow((z > " + f(o.detentZ) + " && z < " + f(o.detentZ + o.detentH) + ") ? Math.sin(Math.PI * (z - " + f(o.detentZ) + ") / " + f(o.detentH) + ") : 0, 2),",
+    "    rInner: (_phi, z) => lerp(" + f(rSto + 0.5 * probe.layerWidths(0.5 * (capH + zKnurlStart - boreTrans)).wi) + ", " + f(rKnurl + 0.5 * wTop.wi) + ", smoothstep(" + f(zKnurlStart - boreTrans) + ", " + f(zKnurlStart) + ", z)) + " + f(o.entryFlare) + " * Math.max(0, 1 - z / 2) + " + f(o.detentDepth) + " * Math.pow((z > " + f(o.detentZ) + " && z < " + f(o.detentZ + o.detentH) + ") ? Math.sin(Math.PI * (z - " + f(o.detentZ) + ") / " + f(o.detentH) + ") : 0, 2),",
     "  }),",
     "  spiralAnnulus({ R: " + f(rCollarOut) + ", rTop: " + f(rCollarTop) + ", rIn: " + f(rSh) + ", layers: " + collarLayers + ", hl: " + f(hl) + ", z0: " + f(zCollar) + ", w: 0.65, cooling: true }),",
     ")",
@@ -1175,8 +1202,8 @@ function makeParts(v = {}) {
   const { n, m } = spokeCountForSides(sides, o.targetN, o.m);
   const cooling = true; // v117: full speed for z <= 2 mm, slower above; small blade slows most
 
-  // Blade bottom outside radius equals the handle straight-section inside plastic radius
-  const rHandleBoreIn = Math.max(1.5, o.rStorage - o.wiHandle * 0.5);
+  // v118: handle rStorage is the plastic bore ID (centerline shifted out by wi/2), so the blade OD matches rStorage
+  const rHandleBoreIn = Math.max(1.5, o.rStorage);
   const rBladeCenter = Math.max(1.0, rHandleBoreIn - o.ewBottom * 0.5);
   const rBladeIn = rBladeCenter - o.ewBottom * 0.5;
   const rCapInner = Math.max(1.2, Math.min(o.rCapInner, rBladeIn - 0.3));

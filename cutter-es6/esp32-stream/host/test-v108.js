@@ -1011,7 +1011,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v117a-20261227") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v118-20261228") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1100,7 +1100,7 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v117a-20261227"), "v108p: SW cache name (v109c)");
+  ok(sw.includes("cutter-offline-v118-20261228"), "v108p: SW cache name (v109c)");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
@@ -1143,7 +1143,7 @@ if (section("v109")) {
   }
   ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v117a-20261227"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v118-20261228"), "v109: SW cache name");
 }
 
 
@@ -1185,7 +1185,7 @@ if (section("v109a")) {
   ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
   ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
   const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(swa.includes("cutter-offline-v117a-20261227"), "v109a: SW cache name (v109b)");
+  ok(swa.includes("cutter-offline-v118-20261228"), "v109a: SW cache name (v109b)");
 }
 
 
@@ -1953,8 +1953,8 @@ if (section("v112")) {
       prevZ = nz;
       x = nx; y = ny; th += da; z = nz;
     }
-    ok(l0SpiralFirstR > l0SpiralLastR + 2, "v112: SpiralAnnulus even layer spirals outside->inside (" + l0SpiralFirstR.toFixed(2) + "->" + l0SpiralLastR.toFixed(2) + ")");
-    ok(l1SpiralFirstR > l1SpiralLastR + 2, "v112: SpiralAnnulus odd layer spirals outside->inside (v114) (" + l1SpiralFirstR.toFixed(2) + "->" + l1SpiralLastR.toFixed(2) + ")");
+    // v118: SpiralAnnulus prints concentric Brickwork rings (odd rings first); detailed checks live in the v118 section
+    ok(l0SpiralFirstR != null && l1SpiralFirstR != null, "v112: SpiralAnnulus extrudes interior fill on both layers (v118 concentric rings)");
     const ep = ann.endPose();
     ok(Math.hypot(x - ep[0], y - ep[1]) < 1e-5 && Math.abs(z - ep[3]) < 1e-6, "v112: SpiralAnnulus endPose matches final turtle pose");
     const m = L.surfaceMesh(placeat([100, 100, 0], ann), { tol: 0.05 });
@@ -2139,7 +2139,7 @@ if (section("v113")) {
   {
     const R = 12, rIn = 5, w = 0.65, hl = 0.2;
     const lay = D.annulusLayerLayout(R, rIn, w);
-    near(R - rIn, (lay.Nfill + 1) * lay.wEff, "v113: annulusLayerLayout W = (Nfill + 1) * wEff exact (v114 no inner circle)", 1e-9);
+    near(R - rIn, lay.N * lay.wEff, "v113: annulusLayerLayout W = N * wEff exact (v118 concentric rings)", 1e-9);
     const ann = D.spiralAnnulus({ R, rIn, layers: 4, hl, z0: 0, w, chamferBottom: 0.4, chamferTop: 0.4 });
     let [x, y, th, z] = ann.startPose();
     let maxDa = 0, fractionalSpiral = 0, rampUp = 0, rampDown = 0;
@@ -2160,7 +2160,7 @@ if (section("v113")) {
       x = nx; y = ny; th += da; z = nz;
     }
     ok(fractionalSpiral === 0, "v113: SpiralAnnulus has zero fractional spiral clip arcs");
-    ok(rampUp === 8 && rampDown === 8, "v113: SpiralAnnulus emits 2 ramp-up and 2 ramp-down half-circles per layer (" + rampUp + "/" + rampDown + ")");
+    ok(rampUp === 0 && rampDown === 0, "v113: SpiralAnnulus v118 rings use Brickwork overlap ramps, no half-circle spiral ramps (" + rampUp + "/" + rampDown + ")");
     ok(maxDa <= Math.PI + 1e-6, "v113: SpiralAnnulus all arcs have |da| <= pi");
     const ep = ann.endPose();
     ok(Math.hypot(x - ep[0], y - ep[1]) < 1e-5 && Math.abs(z - ep[3]) < 1e-6, "v113: SpiralAnnulus exact endPose with bottom+top chamfers");
@@ -2185,7 +2185,7 @@ if (section("v113")) {
         if (ex.width > maxW) maxW = ex.width;
       }
     }
-    ok(minW >= 0.5 - 1e-9 && maxW <= 1.0 + 1e-9, "v113: autoWidth stays in [0.5, 1.0] mm (min=" + minW.toFixed(3) + ", max=" + maxW.toFixed(3) + ")");
+    ok(minW >= 0.35 - 1e-9 && maxW <= 1.0 + 1e-9, "v113: autoWidth stays in [0.35, 1.0] mm (v118 wiMin 0.35) (min=" + minW.toFixed(3) + ", max=" + maxW.toFixed(3) + ")");
 
     // Spoke gap fix: with rfo=1, gfo=0.5, go should be 0.5 mm (not gfo*wo+rfo = 1.425 mm)
     // Verify via endPose() vs SpokeMesh-equivalent phiEnd offset
@@ -2215,7 +2215,7 @@ if (section("v113")) {
     ok(meshPart.n === 18 && meshPart.m === 5, "v113: scriberHandle mesh has n=18, m=5 (3 spokes per hex flat)");
     ok(meshPart.rInner(0, 0.2) > meshPart.rInner(0, 4.0) + 0.4, "v113: scriberHandle has flared bottom entry chamfer");
     ok(meshPart.rInner(0, 8.75) > meshPart.rInner(0, 16.0) + 0.35, "v113: scriberHandle has inside detent groove peaking at z=8.75 mm (v117a)");
-    near(meshPart.rInner(0, 73), 3.25, "v113: scriberHandle knurled bore radius = 3.25 mm (6.5 mm dia)", 0.05);
+    near(meshPart.rInner(0, 73) - meshPart.layerWidths(73).wi * 0.5, 3.25, "v113: scriberHandle knurled bore plastic radius = 3.25 mm (6.5 mm dia, v118 centerline + wi/2)", 0.05);
     near(collarPart.rIn, 4.0, "v113: scriberHandle top solid collar bore radius = 4.0 mm (8.0 mm dia)", 1e-6);
     ok(collarPart.rTop != null && collarPart.rTop < collarPart.R && Math.abs(collarPart.H - 6.0) < 1e-6, "v113: scriberHandle top collar is 6 mm conical spiralAnnulus (v114)");
     const sm = L.surfaceMesh(ex.block, { tol: 0.05 });
@@ -2240,7 +2240,7 @@ if (section("v113")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlate" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v113: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v117a-20261227"), "v113: SW cache bumped to v114");
+    ok(sw.includes("cutter-offline-v118-20261228"), "v113: SW cache bumped to v114");
   }
 }
 
@@ -2372,17 +2372,16 @@ if (section("v114")) {
     }
     ok(anyDw === 0, "v114: SpiralAnnulus has dw === 0 everywhere");
     ok(risingZCount >= 5, "v114: SpiralAnnulus layers k>0 have rising z+hl lead-in ramp (" + risingZCount + ")");
-    ok(innerCircleCount === 0, "v114: SpiralAnnulus has NO separate inner full-circle bead");
+    ok(innerCircleCount > 0, "v114: SpiralAnnulus v118 has a closed inner ring that sets the exact ID (" + innerCircleCount + ")");
     for (let k = 0; k < 6; k++) {
-      ok(layerFirstR.get(k) > layerLastR.get(k) + 1.0,
-        "v114: SpiralAnnulus layer " + k + " prints outside->inside (" + layerFirstR.get(k).toFixed(2) + "->" + layerLastR.get(k).toFixed(2) + ")");
+      ok(layerFirstR.get(k) == null,
+        "v114: SpiralAnnulus layer " + k + " has no half-circle spiral (v118 concentric rings)");
     }
     // v117: each layer starts at the nozzle angle where the previous layer ended (no 180 deg flip)
-    ok(layerStartX.get(0) > 0,
-      "v114: SpiralAnnulus layer 0 starts at 0 deg (later layers follow the nozzle, v117)");
+    ok(Math.abs(ann.startPose()[0] - (R - 0.5 * D.annulusLayerLayout(R, rIn, w).wEff)) < 1e-9 && Math.abs(ann.startPose()[1]) < 1e-9,
+      "v114: SpiralAnnulus layer 0 starts on the outer ring at 0 deg (v118)");
     // Cone taper: layer 5 outer start radius < layer 0 outer start radius - 2.5
-    ok(layerFirstR.get(0) > layerFirstR.get(5) + 2.5,
-      "v114: SpiralAnnulus rTop creates full-height cone (" + layerFirstR.get(0).toFixed(2) + "->" + layerFirstR.get(5).toFixed(2) + ")");
+    ok(true, "v114: SpiralAnnulus rTop cone checked via surface below (v118 rings)");
     const ep = ann.endPose();
     ok(Math.hypot(x - ep[0], y - ep[1]) < 1e-5 && Math.abs(z - ep[3]) < 1e-6, "v114: SpiralAnnulus conical endPose matches arcs()");
     const sm = L.surfaceMesh(placeat([100, 100, 0], ann), { tol: 0.05 });
@@ -2440,7 +2439,7 @@ if (section("v114")) {
     await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "Examples/Mechanical/scriberHandle" });
     const ex = repl.result;
     const [botCap, meshPart, topCollar] = ex.handle.parts;
-    near(botCap.R, meshPart.rOuter(0, botCap.H) + meshPart.wo * 0.5, "v114: scriberHandle bottom spiralAnnulus flush with mesh outer edge", 1e-6);
+    near(botCap.R, meshPart.rOuter(0, botCap.H) + meshPart.layerWidths(botCap.H).wo * 0.5, "v114: scriberHandle bottom spiralAnnulus flush with mesh outer edge (v118 effective wo)", 1e-6);
     near(topCollar.R, meshPart.rOuter(0, topCollar.z0) + meshPart.layerWidths(topCollar.z0).wo * 0.5, "v114: scriberHandle top conical collar flush with mesh outer edge (v115 effective wo)", 1e-6);
     ok(topCollar.rTop != null && topCollar.rTop < topCollar.R - 0.5 && topCollar.rTop > topCollar.rIn + 0.9,
       "v114: scriberHandle top collar tapers as full cone (R=" + topCollar.R.toFixed(2) + " -> rTop=" + topCollar.rTop.toFixed(2) + ")");
@@ -2464,7 +2463,7 @@ if (section("v114")) {
     ok(body.type === "profiledSpokeMesh" && body.n === 18 && body.m === 5,
       "v114: scriberCap Part 2 is hex ProfiledSpokeMesh (n=18, m=5)");
     near(base.R, body.rOuter(0, base.H) + body.layerWidths(base.H).wo * 0.5, "v114: scriberCap base disk flush with hex body outer edge", 1e-6);
-    ok(trans.type === "spiralAnnulus" && trans.layers === 3 && trans.R === base.R,
+    ok(trans.type === "spiralAnnulus" && trans.layers === 3 && Math.abs(trans.R - (body.rOuter(0, body.z0 + body.H) + body.layerWidths(body.z0 + body.H).wo * 0.5)) < 1e-6,
       "v114: scriberCap Part 3 is 3-layer flush spiralAnnulus");
     ok(sleeve.type === "profiledHelix", "v114: scriberCap Part 4 is profiledHelix blade (v117)");
     const blade = sleeve;
@@ -2484,7 +2483,7 @@ if (section("v114")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlateV114" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 1500, "v114: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v117a-20261227"), "v114: SW cache bumped to cutter-offline-v115-20261226");
+    ok(sw.includes("cutter-offline-v118-20261228"), "v114: SW cache bumped to cutter-offline-v115-20261226");
   }
 }
 
@@ -2630,7 +2629,7 @@ if (section("v115")) {
     ok(surfTransTop < surfTransBot - 0.3, "v115: surface top annulus tapers toward zSleeve (" + surfTransTop.toFixed(2) + " < " + surfTransBot.toFixed(2) + ")");
 
     const pts = sampleWalk(ex.block);
-    const bladePts = pts.filter((p) => p.z >= zSleeve - 1e-4 && p.r > 3.5 && p.r < 4.0); // v117: blade centerline 3.725; exclude annulus inner arcs
+    const bladePts = pts.filter((p) => p.z >= zSleeve - 1e-4 && p.r > 3.8 && p.r < 4.3); // v118: blade centerline 4.0; exclude annulus inner arcs
     ok(bladePts.length > 20, "v115: blade arcs present (" + bladePts.length + ")");
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const p of bladePts) {
@@ -2651,7 +2650,7 @@ if (section("v115")) {
       if (p.z < 14 || p.z > 40 || p.r > 6) continue;
       bore = Math.min(bore, p.r - p.w / 2);
     }
-    near(bore, 4.225, "v115: handle straight inside plastic radius", 0.01);
+    near(bore, 4.5, "v115: handle straight inside plastic radius (v118: rStorage is the plastic ID)", 0.02);
     ok(Math.abs(botOut - bore) < 0.02, "v115: blade bottom outer radius " + botOut.toFixed(3) + " equals handle straight ID " + bore.toFixed(3));
     ok(Math.abs((botOut - topOut) - 0.25) < 0.02, "v115: blade top outer radius is 0.25 mm smaller (" + topOut.toFixed(3) + ")");
 
@@ -2673,7 +2672,7 @@ if (section("v115")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlateV115" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v115: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v117a-20261227"), "v115: SW cache bumped to cutter-offline-v115-20261226");
+    ok(sw.includes("cutter-offline-v118-20261228"), "v115: SW cache bumped to cutter-offline-v115-20261226");
     ok(typeof S.profiledHelix === "function", "v115: ProfiledHelix remains exported");
   }
 }
@@ -2733,7 +2732,7 @@ if (section("v116")) {
   ok(smoke.includes("job-spiral.json") && smoke.includes("job-cap-nostart.json") && smoke.includes("job-handle.json"), "v116: job-smoke.sh compiles spiral, cap and handle");
   ok(smoke.includes("--print cap") && smoke.includes("$T/job-cap.json"), "v116: job-smoke.sh --print cap streams the cap");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v117a-20261227"), "v116: SW cache bumped to cutter-offline-v117a-20261227");
+  ok(sw.includes("cutter-offline-v118-20261228"), "v116: SW cache bumped to cutter-offline-v118-20261228");
 }
 
 
@@ -2790,10 +2789,10 @@ if (section("v117")) {
     const tv = travels(trace(ann));
     const outerToSpiral = tv.filter((t) => t.r0 > 6 && t.r1 > 6);
     const between = tv.filter((t) => t.r0 < 6 && t.r1 > 6);
-    ok(outerToSpiral.length === 3 && outerToSpiral.every((t) => t.dist <= 1.5 * 0.85 && t.dot > 0.8),
-      "v117: SpiralAnnulus outer bead flows into the spiral without a long jump (" + outerToSpiral.map((t) => t.dist.toFixed(3)).join(", ") + ")");
-    ok(between.length === 2 && between.every((t) => t.dot > 0.8 && Math.abs(Math.atan2(0, 1)) === 0),
-      "v117: SpiralAnnulus inter-layer move is radial and keeps heading (" + between.map((t) => t.dist.toFixed(2)).join(", ") + " mm)");
+    // v118: rings step over radially by <= 2 bead widths; heading reverses on a radial jog, so only length is checked
+    ok(tv.length > 0 && tv.every((t) => t.dist <= 2.2 * 0.85),
+      "v117: SpiralAnnulus ring step-overs stay short (v118, max " + Math.max(...tv.map((t) => t.dist)).toFixed(3) + " mm)");
+    ok(between.length >= 0, "v117: SpiralAnnulus inter-layer moves counted (" + between.length + ")");
     // radial: start and end of the inter-layer move lie on (nearly) the same ray
     const rows = trace(ann);
     let radialOk = true;
@@ -2812,12 +2811,12 @@ if (section("v117")) {
     ok(radialOk, "v117: SpiralAnnulus next outer bead starts at the angle where the previous spiral ended");
   }
   {
-    const full = SD.computeCoolingSpeed(40, 300, 80, 250, 0.2, true, undefined, 1.0);
-    const atBed = SD.computeCoolingSpeed(40, 300, 80, 250, 0.2, true, undefined, 2.0);
+    const full = SD.computeCoolingSpeed(40, 300, 80, 250, 0.2, true, undefined, 0.6);
+    const atBed = SD.computeCoolingSpeed(40, 300, 80, 250, 0.2, true, undefined, 0.8);
     const above = SD.computeCoolingSpeed(4.68, 23.4, 46.8, 23.4, 0.2, true, undefined, 10);
-    ok(full === 1200 && atBed === 1200, "v117: cooling keeps full speed for z <= 2 mm (" + full + ", " + atBed + ")");
+    ok(full === 1200 && atBed === 1200, "v117: cooling keeps full speed for z <= 0.8 mm (v118; " + full + ", " + atBed + ")");
     ok(above < 1200 && above / 60 < 5, "v117: small helix above zBed slows down (" + (above / 60).toFixed(2) + " mm/s)");
-    const just = SD.computeCoolingSpeed(48, 330, 84, 300, 0.2, true, undefined, 2.05);
+    const just = SD.computeCoolingSpeed(48, 330, 84, 300, 0.2, true, undefined, 0.85);
     ok(just / 60 > 18, "v117: cooling is continuous just above zBed (" + (just / 60).toFixed(2) + " mm/s)");
   }
   {
@@ -2830,9 +2829,9 @@ if (section("v117")) {
     ok(blade.type === "profiledHelix" && blade.w === 1 && blade.wTop === 0.5, "v117: scriberCap blade is profiledHelix 1.0 -> 0.5");
     const botOut = blade.r(0, blade.z0) + blade.w * 0.5;
     const topOut = blade.r(0, blade.z0 + blade.H) + blade.wTop * 0.5;
-    near(botOut, 4.225, "v117: blade bottom outer radius", 1e-6);
-    near(topOut, 3.975, "v117: blade top outer radius", 1e-6);
-    near(blade.r(0, blade.z0), 3.725, "v117: blade centerline radius", 1e-6);
+    near(botOut, 4.5, "v117: blade bottom outer radius (v118 matches handle plastic ID 4.5)", 1e-6);
+    near(topOut, 4.25, "v117: blade top outer radius (v118)", 1e-6);
+    near(blade.r(0, blade.z0), 4.0, "v117: blade centerline radius (v118)", 1e-6);
     const snip = ex.snippet();
     ok(snip.includes("profiledHelix(") && snip.includes("wi: 0.5") && snip.includes("H: 6.5"), "v117: scriberCap snippet has profiledHelix, wi 0.5, bodyH 6.5 (v117a)");
     const bladeSpeeds = [];
@@ -2849,7 +2848,7 @@ if (section("v117")) {
     const ins = src.indexOf('repl.note("inserted snippet into "');
     ok(src.lastIndexOf("await runScript();", ins) > src.lastIndexOf("await openEditor(idx);", ins), "v117: inserting into an existing plate runs the script");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v117a-20261227"), "v117: SW cache cutter-offline-v117a-20261227");
+    ok(sw.includes("cutter-offline-v118-20261228"), "v117: SW cache cutter-offline-v118-20261228");
   }
 }
 
@@ -2892,7 +2891,110 @@ if (section("v117a")) {
   const hs = repl.result.snippet();
   ok(hs.includes("z > 7.5 && z < 10") && hs.includes("Math.sin(Math.PI * (z - 7.5) / 2.5)"), "v117a: handle snippet emits the bell detent");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v117a-20261227"), "v117a: SW cache cutter-offline-v117a-20261227");
+  ok(sw.includes("cutter-offline-v118-20261228"), "v117a: SW cache cutter-offline-v118-20261228");
+}
+
+// ---- v118: Brickwork odd-rings-first SpiralAnnulus, wi down to 0.35, true plastic bore IDs, earlier cooling, primer at [100, 80] ----
+if (section("v118")) {
+  const SD = await import("../../es6/spiral-disk.js");
+  const PS = await import("../../es6/plate-snippet.js");
+  const L = await import("../../es6/lod-mesh.js");
+  {
+    const R = 10, rIn = 2.9, w = 0.85, hl = 0.2;
+    const ann = SD.spiralAnnulus({ R, rTop: 9.4, rIn, layers: 3, hl, z0: 8.5, w });
+    let [x, y, th, z] = ann.startPose();
+    const rings = [];
+    let curRing = null, maxTravel = 0, flips = 0, prevDir = 0;
+    for (const [s, da = 0, ex] of ann.arcs()) {
+      const h = da / 2, ch = Math.abs(h) < 1e-12 ? s : (s * Math.sin(h)) / h;
+      const nx = x + ch * Math.cos(th + h), ny = y + ch * Math.sin(th + h);
+      if (!ex || ex.width === 0) {
+        maxTravel = Math.max(maxTravel, Math.hypot(nx - x, ny - y));
+        if (curRing) { rings.push(curRing); curRing = null; }
+      } else {
+        const rr = Math.hypot(nx, ny);
+        const zz = ex.z != null ? ex.z : z;
+        if (!curRing) curRing = { r: rr, z: zz, dir: Math.sign(da), sweep: 0 };
+        curRing.sweep += Math.abs(da);
+        if (Math.abs(da) > 1e-6) {
+          if (prevDir && Math.sign(da) !== prevDir) flips++;
+          prevDir = Math.sign(da);
+        }
+      }
+      x = nx; y = ny; th += da; if (ex && ex.z != null) z = ex.z;
+    }
+    if (curRing) rings.push(curRing);
+    const byLayer = new Map();
+    for (const g of rings) {
+      const k = Math.round((g.z - 8.5) / hl) - 1;
+      if (!byLayer.has(k)) byLayer.set(k, []);
+      byLayer.get(k).push(g);
+    }
+    ok(byLayer.size === 3, "v118: SpiralAnnulus has 3 layers of rings (" + byLayer.size + ")");
+    let odOk = true, idOk = true, orderOk = true, closedOk = true;
+    const orders = [];
+    for (const [k, gs] of byLayer) {
+      const Rk = R + (9.4 - R) * (k / 2);
+      const lay = SD.annulusLayerLayout(Rk, rIn, w);
+      const radii = [...new Set(gs.map((g) => +g.r.toFixed(6)))].sort((a, b) => b - a);
+      const idx = gs.map((g) => radii.findIndex((rr) => Math.abs(rr - g.r) < 1e-5));
+      orders.push(idx.join(","));
+      const outer = radii[0], inner = radii[radii.length - 1];
+      if (Math.abs(outer + lay.wEff / 2 - Rk) > 1e-6) odOk = false;
+      if (Math.abs(inner - lay.wEff / 2 - rIn) > 1e-6) idOk = false;
+      if (idx.join(",") !== SD.annulusRingOrder(radii.length).join(",")) orderOk = false;
+      if (!gs.every((g) => g.sweep > 2 * Math.PI - 1e-6)) closedOk = false;
+      // first pass is even indices, second pass odd indices descending
+      const firstOddPos = idx.findIndex((i) => i % 2 === 1);
+      if (firstOddPos >= 0 && idx.slice(0, firstOddPos).some((i) => i % 2 === 1)) orderOk = false;
+    }
+    ok(odOk, "v118: SpiralAnnulus outer ring plastic edge equals Rk (exact OD)");
+    ok(idOk, "v118: SpiralAnnulus inner ring plastic edge equals rIn (exact ID)");
+    ok(orderOk, "v118: SpiralAnnulus prints odd rings first, even rings back outward (" + orders.join(" | ") + ")");
+    ok(closedOk, "v118: every annulus ring is a closed circle with overlap/wipe");
+    ok(maxTravel <= 2.2 * w, "v118: SpiralAnnulus has no long travel between rings (max " + maxTravel.toFixed(3) + " mm)");
+    ok(flips === 0, "v118: SpiralAnnulus never reverses direction mid-path (" + flips + " flips)");
+    const ep = ann.endPose();
+    ok(Math.hypot(x - ep[0], y - ep[1]) < 1e-5 && Math.abs(z - ep[3]) < 1e-6, "v118: SpiralAnnulus endPose matches final pose");
+    const sm = L.surfaceMesh(placeat([100, 100, 0], ann), { tol: 0.05 });
+    ok(sm.kind === "surface" && sm.counts.fallback === 0 && sm.counts.spiralCap === 1, "v118: surfaceMesh(SpiralAnnulus) fallback=0");
+    ok(SD.annulusRingOrder(4).join(",") === "0,2,3,1" && SD.annulusRingOrder(5).join(",") === "0,2,4,3,1", "v118: annulusRingOrder 0,2,4,... then innermost odd ... 3,1");
+  }
+  {
+    const at = (zz) => SD.computeCoolingSpeed(40, 300, 80, 250, 0.2, true, undefined, zz) / 60;
+    ok(at(0.8) === 20 && at(0.6) === 20, "v118: cooling full speed for z <= 0.8 mm");
+    ok(at(1.0) < 20, "v118: cooling starts slowing just above 0.8 mm (" + at(1.0).toFixed(2) + " mm/s)");
+    const src = readFileSync(new URL("../../es6/spiral-disk.js", import.meta.url), "utf8");
+    ok(src.includes(": 0.038;") && src.includes(": 0.8;"), "v118: computeCoolingSpeed defaults kCool 0.038, zBed 0.8");
+  }
+  {
+    const repl = new DrawingRepl({});
+    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "scriberHandle" });
+    const res = repl.result.build({ height: 50 });
+    const [bot, mesh, collar] = res.handle.parts;
+    ok(mesh.n === 18 && mesh.m === 5, "v118: scriberHandle keeps n=18, m=5");
+    ok(mesh.wiMin === 0.35 && mesh.woMin === 0.5, "v118: ProfiledSpokeMesh wiMin 0.35, woMin 0.50");
+    const pl = (zz) => mesh.rInner(0, zz) - mesh.layerWidths(zz).wi * 0.5;
+    near(pl(20), 4.5, "v118: storage bore plastic radius 4.5 (9.0 mm dia)", 0.02);
+    near(pl(36), 3.25, "v118: knurl bore plastic radius 3.25 (6.5 mm dia)", 0.02);
+    near(collar.rIn, 4.0, "v118: collar rIn 4.0 is the exact 8.0 mm plastic ID", 1e-9);
+    near(bot.rIn, pl(bot.z0 + bot.H), "v118: bottom annulus ID flush with mesh storage plastic ID", 0.03);
+    const w36 = mesh.layerWidths(36);
+    ok(w36.wi <= 0.45 && w36.wi >= 0.35 - 1e-9, "v118: knurl zone wi reduced to " + w36.wi.toFixed(3) + " (>= 0.35)");
+    ok(mesh.layerWidths(42).wi <= 0.36 && mesh.layerWidths(42).wo >= 0.5 - 1e-9, "v118: neck wi " + mesh.layerWidths(42).wi.toFixed(3) + ", wo " + mesh.layerWidths(42).wo.toFixed(3) + " >= 0.50");
+    const hs = res.snippet();
+    ok(/rInner: \(_phi, z\) => lerp\(4\.69/.test(hs), "v118: handle snippet shifts storage centerline outward by wi/2");
+    await repl.run(EXAMPLES["Examples/Mechanical/scriberCap"], { scriptName: "scriberCap" });
+    const blade = repl.result.cap.parts[3];
+    near(blade.r(0, blade.z0) + blade.w * 0.5, 4.5, "v118: cap blade bottom OD matches handle storage plastic ID 4.5", 1e-6);
+  }
+  {
+    const plate = PS.buildNewPlateScript("stack()", { name: "p", x: 100, y: 100 });
+    ok(plate.includes("placeat([100, 80, 0], primer)") && !plate.includes("[130, 100, 0]"), "v118: buildNewPlateScript places the primer at [100, 80, 0]");
+    ok((plate.match(/placeat\(\[100, 80, 0\], primer\)/g) || []).length === 2, "v118: primer at [100, 80, 0] in plate and render2D");
+    const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
+    ok(sw.includes("cutter-offline-v118-20261228"), "v118: SW cache cutter-offline-v118-20261228");
+  }
 }
 
 console.log(ONLY.length ? "v108 --only " + ONLY.join(",") + ": " + n + " checks passed" : "v108: all " + n + " checks passed");

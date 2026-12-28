@@ -661,8 +661,13 @@ export class ProfiledSpokeMesh extends Block {
     this.speed = opts.speed;
     // v112: automatic width cap (prevents fill ratio > 100%) and optional surface-area cooling throttle
     this.autoWidth = opts.autoWidth !== false;
-    this.maxFill = Number(opts.maxFill) > 0 ? Number(opts.maxFill) : 0.98;
+    // v118: total layer fill target 0.82 (was 0.98); inner width may drop to 0.35 mm (0.35 nozzle, hl 0.2)
+    this.maxFill = Number(opts.maxFill) > 0 ? Number(opts.maxFill) : 0.82;
     this.minWidth = Number(opts.minWidth) > 0 ? Number(opts.minWidth) : 0.5;
+    this.woMin = Number(opts.woMin) > 0 ? Number(opts.woMin) : this.minWidth;
+    this.wiMin = Number(opts.wiMin) > 0 ? Number(opts.wiMin) : 0.35;
+    this.maxInnerFill = Number(opts.maxInnerFill) > 0 ? Number(opts.maxInnerFill) : 0.95;
+    this.innerBand = Number(opts.innerBand) > 0 ? Number(opts.innerBand) : 1.0;
     this.maxWidth = Number(opts.maxWidth) > 0 ? Number(opts.maxWidth) : 1.0;
     this.cooling = opts.cooling || false;
   }
@@ -742,16 +747,35 @@ export class ProfiledSpokeMesh extends Block {
 
     const lSpokes = 2 * this.n * (spokeSum / K);
     const lLayer = pOut + pIn + lSpokes;
-    let woEff = Math.max(this.minWidth, Math.min(this.maxWidth, this.wo));
-    let wiEff = Math.max(this.minWidth, Math.min(this.maxWidth, this.wi));
+    let woEff = Math.max(this.woMin, Math.min(this.maxWidth, this.wo));
+    let wiEff = Math.max(this.wiMin, Math.min(this.maxWidth, this.wi));
     const wMidNom = 0.5 * (woEff + wiEff);
     const vLayer = aLayer * this.hl;
     let vExtr = (pOut * woEff + pIn * wiEff + lSpokes * wMidNom) * this.hl;
 
     if (this.autoWidth && vLayer > 1e-6 && vExtr > this.maxFill * vLayer) {
       const scale = (this.maxFill * vLayer) / vExtr;
-      woEff = Math.max(this.minWidth, Math.min(this.maxWidth, woEff * scale));
-      wiEff = Math.max(this.minWidth, Math.min(this.maxWidth, wiEff * scale));
+      woEff = Math.max(this.woMin, Math.min(this.maxWidth, woEff * scale));
+      wiEff = Math.max(this.wiMin, Math.min(this.maxWidth, wiEff * scale));
+      vExtr = (pOut * woEff + pIn * wiEff + lSpokes * 0.5 * (woEff + wiEff)) * this.hl;
+    }
+
+    // v118: inner-ring local fill. In the ~1 mm band outside the inner plastic edge the inner rim
+    // contributes pIn * wi and the 2 * n spoke crossings per layer contribute ~2 * n * band * wi.
+    // If that exceeds maxInnerFill, thin only wi (down to wiMin) so the bore is not squeezed inward.
+    if (this.autoWidth) {
+      const rInAvg = pIn / TAU;
+      const band = this.innerBand;
+      for (let it = 0; it < 3; it++) {
+        const rP = Math.max(0.2, rInAvg - 0.5 * wiEff);
+        const bandArea = Math.PI * ((rP + band) * (rP + band) - rP * rP);
+        const innerLen = 1.15 * (pIn + 2 * this.n * band);
+        const innerFill = bandArea > 1e-9 ? (innerLen * wiEff) / bandArea : 0;
+        if (!(innerFill > this.maxInnerFill)) break;
+        const next = Math.max(this.wiMin, wiEff * (this.maxInnerFill / innerFill));
+        if (next >= wiEff - 1e-9) break;
+        wiEff = next;
+      }
       vExtr = (pOut * woEff + pIn * wiEff + lSpokes * 0.5 * (woEff + wiEff)) * this.hl;
     }
 

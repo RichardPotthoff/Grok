@@ -802,3 +802,12 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - **scriberCap:** `rCapBot` 12.0 mm (24 mm OD, matching the hex flats so they rise straight up) and `rCapTop` 10.0 mm (20 mm OD). `morphBot` 1.5 mm, `morphTop` 3.0 mm, `bodyH` 6.5 mm (2.0 mm full-hex grip). Base `spiralDisk` R = 12; transition `spiralAnnulus` R = 10, rTop = 9.4. `wi` 0.50, cooling, and the `profiledHelix` blade are unchanged.
 - **scriberHandle:** inner bell detent from `detentZ` 7.5 mm over `detentH` 2.5 mm, depth `detentDepth` 0.4 mm (peak at z = 8.75 mm). Replaces the Gaussian bump centered at 9 mm.
 - SW `cutter-offline-v117a-20261227`. Fixtures job-cap.json / job-handle.json regenerated from the snippets.
+
+### v118 (2026-12-28) — Brickwork annulus, narrower inner beads, true bore sizes
+
+- `SpiralAnnulus`: concentric rings instead of the outside-in spiral. Ring `i` is centered at `Rk - wEff/2 - i*wEff`, so the outer edge of ring 0 is exactly `Rk` and the inner edge of the last ring is exactly `rIn`. Print order is even rings outward-to-inward, then odd rings inward-to-outward (`annulusRingOrder`). Each ring starts at the current nozzle angle. The first ring of a layer after the first ramps z from the previous layer.
+- Cooling defaults: `zBed` 0.8 mm (was 2.0), `kCool` 0.038 (was 0.05).
+- `ProfiledSpokeMesh` auto width: total fill target 0.82 (was 0.98). Inner bead may thin to `wiMin` 0.35 mm; outer bead floor `woMin` stays 0.50 mm. An inner-band estimate (rim plus spoke crossings, scaled by 1.15) caps the inner bead when that band would exceed 95% fill.
+- `scriberHandle`: storage, knurl and shoulder bore radii are now plastic inner edges. The bead centerline is shifted outward by half the local inner width. The cap blade outer radius follows the storage bore (4.5 mm).
+- Add to plate: primer spiral at `[x, y - 20]` (default `[100, 80]`), same x as the part.
+- SW cache `cutter-offline-v118-20261228`.
