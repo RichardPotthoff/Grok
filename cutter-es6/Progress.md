@@ -819,3 +819,10 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Default `overlap` 6 mm (was 1.5) and `wipe` 4 mm (was 1.5) on both `Annulus` and `SpiralDisk`; still capped at a quarter of the ring circumference.
 - Ramped segments (overlap ramp-up, ramp-down, rising inter-layer lead-in) are split into steps of about 1 mm.
 - SW cache `cutter-offline-v118a-20261228`.
+
+### v118b (2026-12-28) — scriberCap blade clearance and detent bumps
+
+- `scriberCap`: new `bladeClearance` (0.1 mm). Blade outer radius at the base = `rStorage - wiHandle/2 - bladeClearance` = 4.125 mm (OD 8.25 mm; top OD 7.75 mm), 0.1 mm smaller radius than v118a's 4.225 mm.
+- `scriberCap`: two opposite C1-smooth detent bumps on the `profiledHelix` blade (`nSeg` 64), analytic `r(phi, z) -> [r, drdphi, drdz]`, no `Math.pow`. Defaults: `detentPos` 9.0 mm from the blade base, `detentH` 2.5 mm, `detentAmp` 0.55 mm, `detentHalfDeg` 25. Peak centerline r 4.175 mm (outer radius about 4.47 mm, OD about 8.94 mm). Set `detentAmp` 0 for a plain blade.
+- `scriberHandle` snippet and host `job-fixtures.py`: the detent groove `Math.pow(sin(...), 2)` is now `0.5 * (1 - cos(2*pi*u))`, same shape, no `Math.pow`.
+- SW cache `cutter-offline-v118b-20261228`.

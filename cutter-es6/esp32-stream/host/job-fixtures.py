@@ -125,7 +125,7 @@ const part = stack(
         { k: 12, amp: (z) => 0.099 * smoothstep(4.8, 12, z) * (1 - smoothstep(54.5392, 70.5328, z)) },
       ],
     }),
-    rInner: (_phi, z) => lerp(4.69446, 3.425, smoothstep(65.5, 67, z)) + 0.8 * Math.max(0, 1 - z / 2) + 0.4 * Math.pow((z > 7.5 && z < 10) ? Math.sin(Math.PI * (z - 7.5) / 2.5) : 0, 2),
+    rInner: (_phi, z) => lerp(4.69446, 3.425, smoothstep(65.5, 67, z)) + 0.8 * Math.max(0, 1 - z / 2) + 0.4 * 0.5 * (1 - Math.cos(2 * Math.PI * ((z > 7.5 && z < 10) ? (z - 7.5) / 2.5 : 0))),
   }),
   annulus({ R: 6.25, rTop: 5.4, rIn: 4, layers: 30, hl: 0.2, z0: 79, w: 0.65, cooling: true }),
 );

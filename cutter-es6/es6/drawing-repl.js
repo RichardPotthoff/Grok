@@ -1086,7 +1086,7 @@ function snippet(values = {}) {
     "        { k: " + (2 * sides) + ", amp: (z) => " + f(0.18 * o.facetAmp) + " * smoothstep(" + f(baseRim * 0.6) + ", " + f(baseRim * 1.5) + ", z) * (1 - smoothstep(" + f(zCollar - neckH * 1.3) + ", " + f(zCollar - neckH * 0.45) + ", z)) },",
     "      ],",
     "    }),",
-    "    rInner: (_phi, z) => lerp(" + f(rSto + 0.5 * probe.layerWidths(0.5 * (capH + zKnurlStart - boreTrans)).wi) + ", " + f(rKnurl + 0.5 * wTop.wi) + ", smoothstep(" + f(zKnurlStart - boreTrans) + ", " + f(zKnurlStart) + ", z)) + " + f(o.entryFlare) + " * Math.max(0, 1 - z / 2) + " + f(o.detentDepth) + " * Math.pow((z > " + f(o.detentZ) + " && z < " + f(o.detentZ + o.detentH) + ") ? Math.sin(Math.PI * (z - " + f(o.detentZ) + ") / " + f(o.detentH) + ") : 0, 2),",
+    "    rInner: (_phi, z) => lerp(" + f(rSto + 0.5 * probe.layerWidths(0.5 * (capH + zKnurlStart - boreTrans)).wi) + ", " + f(rKnurl + 0.5 * wTop.wi) + ", smoothstep(" + f(zKnurlStart - boreTrans) + ", " + f(zKnurlStart) + ", z)) + " + f(o.entryFlare) + " * Math.max(0, 1 - z / 2) + " + f(o.detentDepth) + " * 0.5 * (1 - Math.cos(2 * Math.PI * ((z > " + f(o.detentZ) + " && z < " + f(o.detentZ + o.detentH) + ") ? (z - " + f(o.detentZ) + ") / " + f(o.detentH) + " : 0))),",
     "  }),",
     "  annulus({ R: " + f(rCollarOut) + ", rTop: " + f(rCollarTop) + ", rIn: " + f(rSh) + ", layers: " + collarLayers + ", hl: " + f(hl) + ", z0: " + f(zCollar) + ", w: 0.65, cooling: true }),",
     ")",
@@ -1160,6 +1160,11 @@ const DEFAULTS = {
   hl:          0.2,
   wo:          0.85,
   wi:          0.50,
+  bladeClearance: 0.1,
+  detentPos:   9.0,
+  detentH:     2.5,
+  detentAmp:   0.55,
+  detentHalfDeg: 25,
 };
 
 const params = {
@@ -1184,6 +1189,11 @@ const params = {
   hl:          { label: "Layer height",    value: DEFAULTS.hl,          min: 0.1,  max: 0.3,  step: 0.02, unit: "mm" },
   wo:          { label: "Outer width",     value: DEFAULTS.wo,          min: 0.5,  max: 1.0,  step: 0.05, unit: "mm" },
   wi:          { label: "Inner width",     value: DEFAULTS.wi,          min: 0.5,  max: 1.0,  step: 0.05, unit: "mm" },
+  bladeClearance: { label: "Blade clearance", value: DEFAULTS.bladeClearance, min: -0.3, max: 0.5, step: 0.05, unit: "mm" },
+  detentPos:   { label: "Detent Z (from base)", value: DEFAULTS.detentPos, min: 3.0, max: 14.0, step: 0.25, unit: "mm" },
+  detentH:     { label: "Detent height",   value: DEFAULTS.detentH,     min: 1.0,  max: 5.0,  step: 0.25, unit: "mm" },
+  detentAmp:   { label: "Detent bump R",   value: DEFAULTS.detentAmp,   min: 0,    max: 1.0,  step: 0.05, unit: "mm" },
+  detentHalfDeg: { label: "Detent half-angle", value: DEFAULTS.detentHalfDeg, min: 10, max: 45, step: 1, unit: "deg" },
 };
 
 const PRINTER = { tol: 0.05, nominalWidth: 0.7, nominalSpeed: 20, maxSpeed: 30 };
@@ -1203,7 +1213,8 @@ function makeParts(v = {}) {
   const cooling = true; // v117: full speed for z <= 2 mm, slower above; small blade slows most
 
   // v118: handle rStorage is the plastic bore ID (centerline shifted out by wi/2), so the blade OD matches rStorage
-  const rHandleBoreIn = Math.max(1.5, o.rStorage);
+  // v118b: bladeClearance shrinks the blade (0.1 mm radial clearance); wiHandle is the handle's inner bead width
+  const rHandleBoreIn = Math.max(1.5, o.rStorage - o.wiHandle * 0.5 - o.bladeClearance);
   const rBladeCenter = Math.max(1.0, rHandleBoreIn - o.ewBottom * 0.5);
   const rBladeIn = rBladeCenter - o.ewBottom * 0.5;
   const rCapInner = Math.max(1.2, Math.min(o.rCapInner, rBladeIn - 0.3));
@@ -1254,8 +1265,27 @@ function makeParts(v = {}) {
   });
   // v117: profiledHelix (cooling-aware) with the v115 blade geometry: constant centerline
   // rBladeCenter, width ewBottom -> ewTop. Unlike helix(seg(...)), it is already centered on the axis.
+  // v118b: two opposite C1-smooth detent bumps at phi = 0 and phi = PI, centered detentPos above the blade base
+  const bumps = o.detentAmp > 0 && o.detentH > 0;
+  let bladeR = rBladeCenter;
+  if (bumps) {
+    const zBump0 = zSleeve + o.detentPos - 0.5 * o.detentH;
+    const wPhi = o.detentHalfDeg * Math.PI / 180;
+    bladeR = (phi, z) => {
+      const u = (z - zBump0) / o.detentH;
+      if (u <= 0 || u >= 1) return [rBladeCenter, 0, 0];
+      let a = ((phi % Math.PI) + Math.PI) % Math.PI;
+      if (a > Math.PI * 0.5) a -= Math.PI;
+      if (Math.abs(a) >= wPhi) return [rBladeCenter, 0, 0];
+      const sz = 0.5 * (1 - Math.cos(2 * Math.PI * u));
+      const dsz = (Math.PI / o.detentH) * Math.sin(2 * Math.PI * u);
+      const sp = 0.5 * (1 + Math.cos(Math.PI * a / wPhi));
+      const dsp = -(0.5 * Math.PI / wPhi) * Math.sin(Math.PI * a / wPhi);
+      return [rBladeCenter + o.detentAmp * sz * sp, o.detentAmp * sz * dsp, o.detentAmp * dsz * sp];
+    };
+  }
   const blade = profiledHelix({
-    r: rBladeCenter, w: o.ewBottom, wTop: o.ewTop, H: o.sleeveLen, hl, z0: zSleeve, cooling,
+    r: bladeR, w: o.ewBottom, wTop: o.ewTop, H: o.sleeveLen, hl, z0: zSleeve, nSeg: 64, cooling,
   });
 
   return {
@@ -1282,6 +1312,32 @@ function snippet(values = {}) {
   const rBotCenter = body.rOuter(0, baseH);
   const rTopCenter = body.rOuter(0, zTrans);
   const rTransTop = Math.max(rCapInner + 0.6, rTransOut - transH);
+  // v118b: same blade as makeParts(): nSeg 64, analytic detent bumps (no Math.pow)
+  const bumps = o.detentAmp > 0 && o.detentH > 0;
+  let bladeLine;
+  if (bumps) {
+    const zBump0 = zSleeve + o.detentPos - 0.5 * o.detentH;
+    const rc = f(rBladeCenter), amp = f(o.detentAmp), dh = f(o.detentH);
+    bladeLine = [
+      "  profiledHelix({",
+      "    r: (phi, z) => {",
+      "      const u = (z - " + f(zBump0) + ") / " + dh + ";",
+      "      if (u <= 0 || u >= 1) return [" + rc + ", 0, 0];",
+      "      let a = ((phi % Math.PI) + Math.PI) % Math.PI;",
+      "      if (a > Math.PI * 0.5) a -= Math.PI;",
+      "      if (Math.abs(a) >= " + f(o.detentHalfDeg * Math.PI / 180) + ") return [" + rc + ", 0, 0];",
+      "      const sz = 0.5 * (1 - Math.cos(2 * Math.PI * u));",
+      "      const dsz = (" + f(Math.PI / o.detentH) + ") * Math.sin(2 * Math.PI * u);",
+      "      const sp = 0.5 * (1 + Math.cos(Math.PI * a / " + f(o.detentHalfDeg * Math.PI / 180) + "));",
+      "      const dsp = -(" + f(0.5 * Math.PI / (o.detentHalfDeg * Math.PI / 180)) + ") * Math.sin(Math.PI * a / " + f(o.detentHalfDeg * Math.PI / 180) + ");",
+      "      return [" + rc + " + " + amp + " * sz * sp, " + amp + " * sz * dsp, " + amp + " * dsz * sp];",
+      "    },",
+      "    w: " + f(o.ewBottom) + ", wTop: " + f(o.ewTop) + ", H: " + f(o.sleeveLen) + ", hl: " + f(hl) + ", z0: " + f(zSleeve) + ", nSeg: 64, cooling: true,",
+      "  }),",
+    ].join("\\n");
+  } else {
+    bladeLine = "  profiledHelix({ r: " + f(rBladeCenter) + ", w: " + f(o.ewBottom) + ", wTop: " + f(o.ewTop) + ", H: " + f(o.sleeveLen) + ", hl: " + f(hl) + ", z0: " + f(zSleeve) + ", nSeg: 64, cooling: true }),";
+  }
   const tBotS = "smoothstep(" + f(baseH) + ", " + f(baseH + morphBot) + ", z)";
   const tTopS = "(1 - smoothstep(" + f(zTrans - morphTop) + ", " + f(zTrans) + ", z))";
   const env = tBotS + " * " + tTopS;
@@ -1300,7 +1356,7 @@ function snippet(values = {}) {
     "    rInner: " + f(rCapInner + o.wi * 0.5) + ",",
     "  }),",
     "  annulus({ R: " + f(rTransOut) + ", rTop: " + f(rTransTop) + ", rIn: " + f(rCapInner) + ", layers: " + transLayers + ", hl: " + f(hl) + ", z0: " + f(zTrans) + ", w: " + f(o.wo) + ", cooling: true }),",
-    "  profiledHelix({ r: " + f(rBladeCenter) + ", w: " + f(o.ewBottom) + ", wTop: " + f(o.ewTop) + ", H: " + f(o.sleeveLen) + ", hl: " + f(hl) + ", z0: " + f(zSleeve) + ", cooling: true }),",
+    bladeLine,
     ")",
   ].join("\\n");
 }
@@ -1326,7 +1382,7 @@ function build(values = {}) {
     renderGalleryPreview: (ui) => ui.show3D(cap, { lod: "surface" }),
     info: (p) => ({
       ...printInfo(part, p),
-      detail: "Cap bulge Ø" + (2 * o.rCap).toFixed(1) + " → bottom Ø" + (2 * o.rCapBot).toFixed(1) + " / top Ø" + (2 * o.rCapTop).toFixed(1) + " mm (" + baseH.toFixed(1) + " disk + " + bodyH.toFixed(1) + " hex n=" + n + "/m=" + m + " + " + transH.toFixed(1) + " ann ID Ø" + (2 * rCapInner).toFixed(1) + ") + blade Ø" + (2 * rHandleBoreIn).toFixed(2) + "×" + o.sleeveLen + " mm (" + o.ewBottom + "→" + o.ewTop + ")",
+      detail: "Cap bulge Ø" + (2 * o.rCap).toFixed(1) + " → bottom Ø" + (2 * o.rCapBot).toFixed(1) + " / top Ø" + (2 * o.rCapTop).toFixed(1) + " mm (" + baseH.toFixed(1) + " disk + " + bodyH.toFixed(1) + " hex n=" + n + "/m=" + m + " + " + transH.toFixed(1) + " ann ID Ø" + (2 * rCapInner).toFixed(1) + ") + blade Ø" + (2 * rHandleBoreIn).toFixed(2) + "×" + o.sleeveLen + " mm (" + o.ewBottom + "→" + o.ewTop + ")" + (o.detentAmp > 0 && o.detentH > 0 ? " + 2 detent bumps +" + o.detentAmp + " mm R at " + o.detentPos + " mm from blade base, " + o.detentH + " mm high, ±" + o.detentHalfDeg + "°" : ""),
     }),
   };
 }
