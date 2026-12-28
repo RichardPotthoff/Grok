@@ -1013,7 +1013,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118c-20261228") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v118d-20261228") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1102,7 +1102,7 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v118c-20261228"), "v108p: SW cache name (v109c)");
+  ok(sw.includes("cutter-offline-v118d-20261228"), "v108p: SW cache name (v109c)");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
@@ -1145,7 +1145,7 @@ if (section("v109")) {
   }
   ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v118c-20261228"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v118d-20261228"), "v109: SW cache name");
 }
 
 
@@ -1187,7 +1187,7 @@ if (section("v109a")) {
   ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
   ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
   const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(swa.includes("cutter-offline-v118c-20261228"), "v109a: SW cache name (v109b)");
+  ok(swa.includes("cutter-offline-v118d-20261228"), "v109a: SW cache name (v109b)");
 }
 
 
@@ -2063,8 +2063,8 @@ if (section("v112")) {
     const meshPart = ex.handle.parts[1];
     ok(meshPart.rOuter(0, 2) > meshPart.rOuter(0, 78) + 2.8,
       "v112: scriberHandle is flipped wide-side down (bottom r=" + meshPart.rOuter(0, 2).toFixed(2) + " > top r=" + meshPart.rOuter(0, 78).toFixed(2) + ")");
-    ok(meshPart.rInner(0, 8.75) > meshPart.rInner(0, 16) + 0.35,
-      "v112: scriberHandle has inside detent notch near bottom bore (v117a peak z=8.75)");
+    ok(meshPart.rInner(0, 9.25) > meshPart.rInner(0, 16) + 0.35,
+      "v112: scriberHandle has inside detent notch near bottom bore (v118d peak z=9.25)");
 
     const sm = L.surfaceMesh(ex.block, { tol: 0.05 });
     ok(sm.kind === "surface" && sm.counts.fallback === 0 && sm.counts.spiralCap === 2 && sm.counts.profiledSpoke === 1,
@@ -2216,7 +2216,7 @@ if (section("v113")) {
     const collarPart = ex.handle.parts[2];
     ok(meshPart.n === 18 && meshPart.m === 5, "v113: scriberHandle mesh has n=18, m=5 (3 spokes per hex flat)");
     ok(meshPart.rInner(0, 0.2) > meshPart.rInner(0, 4.0) + 0.4, "v113: scriberHandle has flared bottom entry chamfer");
-    ok(meshPart.rInner(0, 8.75) > meshPart.rInner(0, 16.0) + 0.35, "v113: scriberHandle has inside detent groove peaking at z=8.75 mm (v117a)");
+    ok(meshPart.rInner(0, 9.25) > meshPart.rInner(0, 16.0) + 0.35, "v113: scriberHandle has inside detent groove peaking at z=9.25 mm (v118d)");
     near(meshPart.rInner(0, 73) - meshPart.layerWidths(73).wi * 0.5, 3.25, "v113: scriberHandle knurled bore plastic radius = 3.25 mm (6.5 mm dia, v118 centerline + wi/2)", 0.05);
     near(collarPart.rIn, 4.0, "v113: scriberHandle top solid collar bore radius = 4.0 mm (8.0 mm dia)", 1e-6);
     ok(collarPart.rTop != null && collarPart.rTop < collarPart.R && Math.abs(collarPart.H - 6.0) < 1e-6, "v113: scriberHandle top collar is 6 mm conical annulus (v114)");
@@ -2242,7 +2242,7 @@ if (section("v113")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlate" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v113: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118c-20261228"), "v113: SW cache bumped to v114");
+    ok(sw.includes("cutter-offline-v118d-20261228"), "v113: SW cache bumped to v114");
   }
 }
 
@@ -2485,7 +2485,7 @@ if (section("v114")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlateV114" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 1500, "v114: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118c-20261228"), "v114: SW cache bumped to cutter-offline-v115-20261226");
+    ok(sw.includes("cutter-offline-v118d-20261228"), "v114: SW cache bumped to cutter-offline-v115-20261226");
   }
 }
 
@@ -2653,13 +2653,13 @@ if (section("v115")) {
       bore = Math.min(bore, p.r - p.w / 2);
     }
     near(bore, 4.5, "v115: handle straight inside plastic radius (v118: rStorage is the plastic ID)", 0.02);
-    ok(Math.abs(botOut - (bore - 0.375)) < 0.02, "v115: blade bottom outer radius " + botOut.toFixed(3) + " is handle straight ID " + bore.toFixed(3) + " minus 0.375 (v118b clearance)");
+    ok(Math.abs(botOut - (bore - 0.325)) < 0.02, "v115: blade bottom outer radius " + botOut.toFixed(3) + " is handle straight ID " + bore.toFixed(3) + " minus 0.325 (v118d clearance)");
     ok(Math.abs((botOut - topOut) - 0.25) < 0.02, "v115: blade top outer radius is 0.25 mm smaller (" + topOut.toFixed(3) + ")");
 
     const sb = surfBand(sm, zSleeve, zSleeve + 0.02, 2.5, 5.2);
     ok(sb.n > 10 && Math.abs(sb.cx - 100) < 0.05 && Math.abs(sb.cy - 100) < 0.05,
       "v115: blade centered at (100,100) in Surface view (" + sb.cx.toFixed(3) + "," + sb.cy.toFixed(3) + ")");
-    near(sb.maxR, bore - 0.375, "v115: Surface-view blade bottom outer radius is handle bore minus 0.375 (v118b)", 0.03);
+    near(sb.maxR, bore - 0.325, "v115: Surface-view blade bottom outer radius is handle bore minus 0.325 (v118d)", 0.03);
     const st = surfBand(sm, zSleeve + blade.H - 0.02, zSleeve + blade.H + 0.05, 2.5, 5.2);
     near(st.maxR, topOut, "v115: Surface-view blade top outer radius", 0.03);
 
@@ -2674,7 +2674,7 @@ if (section("v115")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlateV115" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v115: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118c-20261228"), "v115: SW cache bumped to cutter-offline-v115-20261226");
+    ok(sw.includes("cutter-offline-v118d-20261228"), "v115: SW cache bumped to cutter-offline-v115-20261226");
     ok(typeof S.profiledHelix === "function", "v115: ProfiledHelix remains exported");
   }
 }
@@ -2734,7 +2734,7 @@ if (section("v116")) {
   ok(smoke.includes("job-spiral.json") && smoke.includes("job-cap-nostart.json") && smoke.includes("job-handle.json"), "v116: job-smoke.sh compiles spiral, cap and handle");
   ok(smoke.includes("--print cap") && smoke.includes("$T/job-cap.json"), "v116: job-smoke.sh --print cap streams the cap");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118c-20261228"), "v116: SW cache bumped to cutter-offline-v118c-20261228");
+  ok(sw.includes("cutter-offline-v118d-20261228"), "v116: SW cache bumped to cutter-offline-v118d-20261228");
 }
 
 
@@ -2831,9 +2831,9 @@ if (section("v117")) {
     ok(blade.type === "profiledHelix" && blade.w === 1 && blade.wTop === 0.5, "v117: scriberCap blade is profiledHelix 1.0 -> 0.5");
     const botOut = bladeR0(blade, blade.z0) + blade.w * 0.5;
     const topOut = bladeR0(blade, blade.z0 + blade.H) + blade.wTop * 0.5;
-    near(botOut, 4.125, "v117: blade bottom outer radius (v118b: 4.125, OD 8.25)", 1e-6);
-    near(topOut, 3.875, "v117: blade top outer radius (v118b: 3.875, OD 7.75)", 1e-6);
-    near(bladeR0(blade, blade.z0), 3.625, "v117: blade centerline radius (v118b: 3.625)", 1e-6);
+    near(botOut, 4.175, "v117: blade bottom outer radius (v118d: 4.175, OD 8.35)", 1e-6);
+    near(topOut, 3.925, "v117: blade top outer radius (v118d: 3.925, OD 7.85)", 1e-6);
+    near(bladeR0(blade, blade.z0), 3.675, "v117: blade centerline radius (v118d: 3.675)", 1e-6);
     const snip = ex.snippet();
     ok(snip.includes("profiledHelix(") && snip.includes("wi: 0.5") && snip.includes("H: 6.5"), "v117: scriberCap snippet has profiledHelix, wi 0.5, bodyH 6.5 (v117a)");
     const bladeSpeeds = [];
@@ -2850,7 +2850,7 @@ if (section("v117")) {
     const ins = src.indexOf('repl.note("inserted snippet into "');
     ok(src.lastIndexOf("await runScript();", ins) > src.lastIndexOf("await openEditor(idx);", ins), "v117: inserting into an existing plate runs the script");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118c-20261228"), "v117: SW cache cutter-offline-v118c-20261228");
+    ok(sw.includes("cutter-offline-v118d-20261228"), "v117: SW cache cutter-offline-v118d-20261228");
   }
 }
 
@@ -2885,15 +2885,15 @@ if (section("v117a")) {
 
   await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "scriberHandle" });
   const mesh = repl.result.handle.parts[1];
-  const r0 = mesh.rInner(0, 7.5), rp = mesh.rInner(0, 8.75), r1 = mesh.rInner(0, 10), rb = mesh.rInner(0, 4);
-  ok(Math.abs(r0 - rb) < 0.02 && Math.abs(r1 - rb) < 0.02, "v117a: detent groove starts at z=7.5 and ends at z=10 (r " + r0.toFixed(3) + ", " + r1.toFixed(3) + ")");
-  ok(Math.abs((rp - rb) - 0.4) < 0.02, "v117a: detent peaks +0.40 mm at z=8.75 (" + (rp - rb).toFixed(3) + ")");
-  ok(repl.result.params.detentH.value === 2.5 && repl.result.params.detentZ.value === 7.5 && repl.result.params.detentDepth.value === 0.4,
-    "v117a: handle detent params detentZ=7.5, detentDepth=0.4, detentH=2.5");
+  const r0 = mesh.rInner(0, 7.5), rp = mesh.rInner(0, 9.25), r1 = mesh.rInner(0, 11), rb = mesh.rInner(0, 4);
+  ok(Math.abs(r0 - rb) < 0.02 && Math.abs(r1 - rb) < 0.02, "v117a: detent groove starts at z=7.5 and ends at z=11 (v118d) (r " + r0.toFixed(3) + ", " + r1.toFixed(3) + ")");
+  ok(Math.abs((rp - rb) - 0.4) < 0.02, "v117a: detent peaks +0.40 mm at z=9.25 (v118d) (" + (rp - rb).toFixed(3) + ")");
+  ok(repl.result.params.detentH.value === 3.5 && repl.result.params.detentZ.value === 7.5 && repl.result.params.detentDepth.value === 0.4,
+    "v117a: handle detent params detentZ=7.5, detentDepth=0.4, detentH=3.5 (v118d)");
   const hs = repl.result.snippet();
-  ok(hs.includes("z > 7.5 && z < 10") && hs.includes("0.5 * (1 - Math.cos(2 * Math.PI *") && !hs.includes("Math.pow"), "v117a: handle snippet emits the bell detent (v118b: no Math.pow)");
+  ok(hs.includes("z > 7.5 && z < 11") && hs.includes("0.5 * (1 - Math.cos(2 * Math.PI *") && !hs.includes("Math.pow"), "v117a: handle snippet emits the bell detent (v118b: no Math.pow)");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118c-20261228"), "v117a: SW cache cutter-offline-v118c-20261228");
+  ok(sw.includes("cutter-offline-v118d-20261228"), "v117a: SW cache cutter-offline-v118d-20261228");
 }
 
 // ---- v118: Brickwork odd-rings-first Annulus, wi down to 0.35, true plastic bore IDs, earlier cooling, primer at [100, 80] ----
@@ -2989,14 +2989,14 @@ if (section("v118")) {
     ok(/rInner: \(_phi, z\) => lerp\(4\.69/.test(hs), "v118: handle snippet shifts storage centerline outward by wi/2");
     await repl.run(EXAMPLES["Examples/Mechanical/scriberCap"], { scriptName: "scriberCap" });
     const blade = repl.result.cap.parts[3];
-    near(bladeR0(blade, blade.z0) + blade.w * 0.5, 4.125, "v118: cap blade bottom outer radius 4.125 (v118b: plastic ID 4.5 - wiHandle/2 - 0.1 clearance)", 1e-6);
+    near(bladeR0(blade, blade.z0) + blade.w * 0.5, 4.175, "v118: cap blade bottom outer radius 4.175 (v118d: plastic ID 4.5 - wiHandle/2 - 0.05 clearance)", 1e-6);
   }
   {
     const plate = PS.buildNewPlateScript("stack()", { name: "p", x: 100, y: 100 });
     ok(plate.includes("placeat([100, 80, 0], primer)") && !plate.includes("[130, 100, 0]"), "v118: buildNewPlateScript places the primer at [100, 80, 0]");
     ok((plate.match(/placeat\(\[100, 80, 0\], primer\)/g) || []).length === 2, "v118: primer at [100, 80, 0] in plate and render2D");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118c-20261228"), "v118: SW cache cutter-offline-v118c-20261228");
+    ok(sw.includes("cutter-offline-v118d-20261228"), "v118: SW cache cutter-offline-v118d-20261228");
   }
 }
 
@@ -3082,7 +3082,7 @@ if (section("v118a")) {
   }
   {
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118c-20261228"), "v118a: SW cache cutter-offline-v118c-20261228");
+    ok(sw.includes("cutter-offline-v118d-20261228"), "v118a: SW cache cutter-offline-v118d-20261228");
   }
 }
 
@@ -3097,22 +3097,27 @@ if (section("v118b")) {
   const R = (phi, z) => bladeR0(blade, z, phi);
   for (const k of ["bladeClearance", "detentPos", "detentH", "detentAmp", "detentHalfDeg"]) ok(cap.params && cap.params[k], "v118b: scriberCap param " + k);
   ok(blade.nSeg === 64, "v118b: cap blade profiledHelix nSeg 64 (got " + blade.nSeg + ")");
-  near(R(0, z0), 3.625, "v118b: scriberCap default rBladeCenter 3.625", 1e-9);
-  near(R(0, z0) + blade.w * 0.5, 4.125, "v118b: blade base outer radius 4.125 (OD 8.25 mm)", 1e-9);
-  near(R(0, z0 + blade.H) + blade.wTop * 0.5, 3.875, "v118b: blade top outer radius 3.875 (OD 7.75 mm)", 1e-9);
-  near(R(0, z0 + 9.0), 4.175, "v118b: detent bump peak at phi=0, z=zSleeve+9 (r 4.175)", 1e-9);
-  near(R(Math.PI, z0 + 9.0), 4.175, "v118b: detent bump peak at phi=PI, z=zSleeve+9 (r 4.175)", 1e-9);
-  near(R(2 * Math.PI, z0 + 9.0), 4.175, "v118b: detent bump peak repeats at phi=2*PI", 1e-9);
-  near(R(Math.PI / 2, z0 + 9.0), 3.625, "v118b: no bump at phi=PI/2", 1e-9);
-  near(R(0, z0), 3.625, "v118b: no bump at blade base z=zSleeve", 1e-9);
-  near(R(0, z0 + 11.0), 3.625, "v118b: no bump at blade top z=zSleeve+11", 1e-9);
-  const wBump = blade.w + (blade.wTop - blade.w) * (9.0 / blade.H);
-  near(R(0, z0 + 9.0) + wBump * 0.5, 4.4704545, "v118b: bump peak outer radius ~4.47 mm (OD ~8.94 mm)", 1e-6);
+  const cp = cap.params;
+  ok(cp.bladeClearance.value === 0.05 && cp.detentPos.value === 8.0 && cp.detentH.value === 2.0 && cp.detentAmp.value === 0.65,
+    "v118b: scriberCap defaults (v118d) bladeClearance=0.05, detentPos=8.0, detentH=2.0, detentAmp=0.65");
+  near(R(0, z0), 3.675, "v118b: scriberCap default rBladeCenter 3.675 (v118d)", 1e-9);
+  near(R(0, z0) + blade.w * 0.5, 4.175, "v118b: blade base outer radius rHandleBoreIn 4.175 (OD 8.35 mm)", 1e-9);
+  near(R(0, z0 + blade.H) + blade.wTop * 0.5, 3.925, "v118b: blade top outer radius 3.925 (OD 7.85 mm)", 1e-9);
+  near(R(0, z0 + 8.0), 4.325, "v118b: detent bump peak at phi=0, z=zSleeve+8 (r 4.325)", 1e-9);
+  near(R(Math.PI, z0 + 8.0), 4.325, "v118b: detent bump peak at phi=PI, z=zSleeve+8 (r 4.325)", 1e-9);
+  near(R(2 * Math.PI, z0 + 8.0), 4.325, "v118b: detent bump peak repeats at phi=2*PI", 1e-9);
+  near(R(Math.PI / 2, z0 + 8.0), 3.675, "v118b: no bump at phi=PI/2", 1e-9);
+  near(R(0, z0), 3.675, "v118b: no bump at blade base z=zSleeve", 1e-9);
+  near(R(0, z0 + 11.0), 3.675, "v118b: no bump at blade top z=zSleeve+11", 1e-9);
+  near(R(0, z0 + 7.0), 3.675, "v118b: bump starts at z=zSleeve+7", 1e-9);
+  near(R(0, z0 + 9.0), 3.675, "v118b: bump ends at z=zSleeve+9", 1e-9);
+  const wBump = blade.w + (blade.wTop - blade.w) * (8.0 / blade.H);
+  near(R(0, z0 + 8.0) + wBump * 0.5, 4.6431818, "v118b: bump peak outer radius ~4.643 mm (OD ~9.29 mm)", 1e-6);
   // analytic drdphi / drdz agree with finite differences inside a bump
   {
-    const v = blade.r(0.2, z0 + 9.3), e = 1e-6;
-    near(v[1], (R(0.2 + e, z0 + 9.3) - R(0.2 - e, z0 + 9.3)) / (2 * e), "v118b: analytic drdphi matches finite difference", 1e-6);
-    near(v[2], (R(0.2, z0 + 9.3 + e) - R(0.2, z0 + 9.3 - e)) / (2 * e), "v118b: analytic drdz matches finite difference", 1e-6);
+    const v = blade.r(0.2, z0 + 8.3), e = 1e-6;
+    near(v[1], (R(0.2 + e, z0 + 8.3) - R(0.2 - e, z0 + 8.3)) / (2 * e), "v118b: analytic drdphi matches finite difference", 1e-6);
+    near(v[2], (R(0.2, z0 + 8.3 + e) - R(0.2, z0 + 8.3 - e)) / (2 * e), "v118b: analytic drdz matches finite difference", 1e-6);
   }
   const cs = cap.snippet();
   ok(!cs.includes("Math.pow") && cs.includes("nSeg: 64") && cs.includes("r: (phi, z) => {"), "v118b: scriberCap snippet has analytic bump r, nSeg 64, no Math.pow");
@@ -3128,7 +3133,7 @@ if (section("v118b")) {
     const sb = await new AsyncFunction("load", "const { stack } = await load(\"blocks\"); const { profiledSpokeMesh, profiledHelix, spiralDisk, annulus, fourierProfile, smoothstep, lerp } = await load(\"spoke\"); return " + cs)(async (nm) => siteGet(nm));
     const b2 = sb.parts[3];
     let worst = 0;
-    for (const phi of [0, 0.2, 0.4, 1.5, 3.0, 3.3]) for (const dz of [0, 8, 8.5, 9, 9.6, 10.25, 11]) {
+    for (const phi of [0, 0.2, 0.4, 1.5, 3.0, 3.3]) for (const dz of [0, 7, 7.5, 8, 8.6, 9, 11]) {
       const a = R(phi, z0 + dz), b = b2.r(phi, b2.z0 + dz);
       worst = Math.max(worst, Math.abs(a - (Array.isArray(b) ? b[0] : b)));
     }
@@ -3149,7 +3154,7 @@ if (section("v118b")) {
     ok(lines > 1000 && g1 > 1000 && bad === 0, "v118b: scriberCap plate G-code valid (" + lines + " lines, " + g1 + " G1, " + bad + " bad)");
   }
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118c-20261228"), "v118b: SW cache cutter-offline-v118c-20261228");
+  ok(sw.includes("cutter-offline-v118d-20261228"), "v118b: SW cache cutter-offline-v118d-20261228");
 }
 
 console.log(ONLY.length ? "v108 --only " + ONLY.join(",") + ": " + n + " checks passed" : "v108: all " + n + " checks passed");

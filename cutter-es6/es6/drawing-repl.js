@@ -854,7 +854,7 @@ return build(DEFAULTS);
 export const SCRIBER_HANDLE_SCRIPT = `// Examples/Mechanical/scriberHandle — hexagonal parametric scriber handle (v118: bore radii are plastic IDs, wi down to 0.35)
 // 85 mm body flipped wide-side down on the build plate with a 45° bottom chamfer (anti-Elephant's-Foot),
 // flush 3-layer annulus base cap, hexagonal Fourier grip (n=18, m=5, 3 spokes per flat),
-// flared cap opening + smooth inner detent groove from detentZ (7.5 mm) over detentH (2.5 mm), stepped metal-insert bore (6.5 mm Ø x 12 mm knurled
+// flared cap opening + smooth inner detent groove from detentZ (7.5 mm) over detentH (3.5 mm, to 11.0 mm), stepped metal-insert bore (6.5 mm Ø x 12 mm knurled
 // section inside the spoke mesh + 8.0 mm Ø x 6 mm flush conical solid annulus shoulder collar).
 
 const {
@@ -878,7 +878,7 @@ const DEFAULTS = {
   entryFlare:  0.8,
   detentZ:     7.5,
   detentDepth: 0.4,
-  detentH:     2.5,
+  detentH:     3.5,
   capLayers:   3,
   targetN:     18,
   m:           5,
@@ -957,7 +957,7 @@ function makeParts(v = {}) {
     ],
   });
 
-  // Inner bore: flared opening (z=0..2), smooth bell detent groove from detentZ (7.5 mm) over detentH (2.5 mm),
+  // Inner bore: flared opening (z=0..2), smooth bell detent groove from detentZ (7.5 mm) over detentH (3.5 mm, to 11.0 mm),
   // 45° internal transition to 6.5 mm Ø x 12 mm knurled metal-insert bore at top of mesh.
   const zKnurlStart = zCollar - knurlLen;
   const detentGroove = (z) => {
@@ -1128,8 +1128,10 @@ export const SCRIBER_CAP_SCRIPT = `// Examples/Mechanical/scriberCap — 4-part 
 //   1. 5-layer (1.0 mm) solid spiralDisk base, R = rCapBot, 45° bottom chamfer (z=0 starts at 11 mm R)
 //   2. ProfiledSpokeMesh body: circular rCapBot -> hex bulge -> circular rCapTop
 //   3. 3-layer (0.6 mm) annulus transition, R = rCapTop, 45° taper toward the top, ID smaller than the blade for support
-//   4. Plain cookie-cutter helix blade, ew_bottom = 1.0 mm, ew_top = 0.5 mm,
-//      bottom outside radius = handle straight-section inside plastic radius
+//   4. Cookie-cutter helix blade, ew_bottom = 1.0 mm, ew_top = 0.5 mm,
+//      bottom outside radius = handle straight-section inside plastic radius - wiHandle / 2 - bladeClearance (0.05 mm),
+//      nominal OD 8.35 -> 7.85 mm. Two opposite detent bumps (detentAmp = 0.65 mm radial) centered detentPos = 8.0 mm
+//      above the blade base, detentH = 2.0 mm tall (7.0..9.0 mm); the handle groove spans 7.5..11.0 mm
 
 const {
   profiledSpokeMesh, profiledHelix, spiralDisk, annulus,
@@ -1160,10 +1162,10 @@ const DEFAULTS = {
   hl:          0.2,
   wo:          0.85,
   wi:          0.50,
-  bladeClearance: 0.1,
-  detentPos:   9.0,
-  detentH:     2.5,
-  detentAmp:   0.55,
+  bladeClearance: 0.05,
+  detentPos:   8.0,
+  detentH:     2.0,
+  detentAmp:   0.65,
   detentHalfDeg: 25,
 };
 
@@ -1213,7 +1215,7 @@ function makeParts(v = {}) {
   const cooling = true; // v117: full speed for z <= 2 mm, slower above; small blade slows most
 
   // v118: handle rStorage is the plastic bore ID (centerline shifted out by wi/2), so the blade OD matches rStorage
-  // v118b: bladeClearance shrinks the blade (0.1 mm radial clearance); wiHandle is the handle's inner bead width
+  // v118d: bladeClearance shrinks the blade (0.05 mm radial clearance); wiHandle is the handle's inner bead width
   const rHandleBoreIn = Math.max(1.5, o.rStorage - o.wiHandle * 0.5 - o.bladeClearance);
   const rBladeCenter = Math.max(1.0, rHandleBoreIn - o.ewBottom * 0.5);
   const rBladeIn = rBladeCenter - o.ewBottom * 0.5;

@@ -1746,3 +1746,9 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 - Host XS (`xst-big`), median of 3 runs, `block.arcs()` / `gcodeLines()` ms, before -> after: scriberHandle H=20 538 / 1037 -> 401 / 791; scriberHandle plate H=85 2726 / 5373 -> 1874 / 3934; scriberCap plate 531 / 998 -> 225 / 610; spokeCam 526 / 808 -> 517 / 756. Peak RSS unchanged (~102.9 MB, spokeCam ~70.1 MB).
 - Output bit-for-bit identical (lines / bytes / fnv1a32), XS and Node: scriberHandle H=20 26,985 / 930,364 / e1192a86; scriberHandle plate 141,523 / 5,192,762 / d76c3440; scriberCap plate 25,952 / 888,360 / 1cda622d (XS), e270ca29 (Node); spokeCam 17,359 / 647,610 / 46b73e3d.
 - SW cache `cutter-offline-v118c-20261228`.
+
+### v118d (2026-12-28) — scriberCap and scriberHandle detent and clearance tweaks
+
+- `scriberCap`: `bladeClearance` 0.1 -> 0.05 mm (`rHandleBoreIn` 4.175 mm, `rBladeCenter` 3.675 mm, nominal OD 8.35 -> 7.85 mm). Detent bumps: `detentPos` 9.0 -> 8.0 mm, `detentH` 2.5 -> 2.0 mm (7.0..9.0 mm), `detentAmp` 0.55 -> 0.65 mm.
+- `scriberHandle`: `detentZ` stays 7.5 mm; `detentH` 2.5 -> 3.5 mm, widening the groove to 7.5..11.0 mm so the cap bumps do not hit its far end. Handle fixture updated to match.
+- SW cache `cutter-offline-v118d-20261228`.
