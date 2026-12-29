@@ -1013,7 +1013,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118e-20261229") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v118f-20261229") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1102,7 +1102,7 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v118e-20261229"), "v108p: SW cache name (v109c)");
+  ok(sw.includes("cutter-offline-v118f-20261229"), "v108p: SW cache name (v109c)");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
@@ -1145,7 +1145,7 @@ if (section("v109")) {
   }
   ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v118e-20261229"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v118f-20261229"), "v109: SW cache name");
 }
 
 
@@ -1187,7 +1187,7 @@ if (section("v109a")) {
   ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
   ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
   const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(swa.includes("cutter-offline-v118e-20261229"), "v109a: SW cache name (v109b)");
+  ok(swa.includes("cutter-offline-v118f-20261229"), "v109a: SW cache name (v109b)");
 }
 
 
@@ -2242,7 +2242,7 @@ if (section("v113")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlate" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v113: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118e-20261229"), "v113: SW cache bumped to v114");
+    ok(sw.includes("cutter-offline-v118f-20261229"), "v113: SW cache bumped to v114");
   }
 }
 
@@ -2485,7 +2485,7 @@ if (section("v114")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlateV114" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 1500, "v114: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118e-20261229"), "v114: SW cache bumped to cutter-offline-v115-20261226");
+    ok(sw.includes("cutter-offline-v118f-20261229"), "v114: SW cache bumped to cutter-offline-v115-20261226");
   }
 }
 
@@ -2674,7 +2674,7 @@ if (section("v115")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlateV115" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v115: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118e-20261229"), "v115: SW cache bumped to cutter-offline-v115-20261226");
+    ok(sw.includes("cutter-offline-v118f-20261229"), "v115: SW cache bumped to cutter-offline-v115-20261226");
     ok(typeof S.profiledHelix === "function", "v115: ProfiledHelix remains exported");
   }
 }
@@ -2734,7 +2734,7 @@ if (section("v116")) {
   ok(smoke.includes("job-spiral.json") && smoke.includes("job-cap-nostart.json") && smoke.includes("job-handle.json"), "v116: job-smoke.sh compiles spiral, cap and handle");
   ok(smoke.includes("--print cap") && smoke.includes("$T/job-cap.json"), "v116: job-smoke.sh --print cap streams the cap");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118e-20261229"), "v116: SW cache bumped to cutter-offline-v118e-20261229");
+  ok(sw.includes("cutter-offline-v118f-20261229"), "v116: SW cache bumped to cutter-offline-v118f-20261229");
 }
 
 
@@ -2850,7 +2850,7 @@ if (section("v117")) {
     const ins = src.indexOf('repl.note("inserted snippet into "');
     ok(src.lastIndexOf("await runScript();", ins) > src.lastIndexOf("await openEditor(idx);", ins), "v117: inserting into an existing plate runs the script");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118e-20261229"), "v117: SW cache cutter-offline-v118e-20261229");
+    ok(sw.includes("cutter-offline-v118f-20261229"), "v117: SW cache cutter-offline-v118f-20261229");
   }
 }
 
@@ -2893,7 +2893,7 @@ if (section("v117a")) {
   const hs = repl.result.snippet();
   ok(hs.includes("z > 7.5 && z < 11") && hs.includes("0.5 * (1 - Math.cos(2 * Math.PI *") && !hs.includes("Math.pow"), "v117a: handle snippet emits the bell detent (v118b: no Math.pow)");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118e-20261229"), "v117a: SW cache cutter-offline-v118e-20261229");
+  ok(sw.includes("cutter-offline-v118f-20261229"), "v117a: SW cache cutter-offline-v118f-20261229");
 }
 
 // ---- v118: Brickwork odd-rings-first Annulus, wi down to 0.35, true plastic bore IDs, earlier cooling, primer at [100, 80] ----
@@ -2996,7 +2996,7 @@ if (section("v118")) {
     ok(plate.includes("placeat([100, 80, 0], primer)") && !plate.includes("[130, 100, 0]"), "v118: buildNewPlateScript places the primer at [100, 80, 0]");
     ok((plate.match(/placeat\(\[100, 80, 0\], primer\)/g) || []).length === 2, "v118: primer at [100, 80, 0] in plate and render2D");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118e-20261229"), "v118: SW cache cutter-offline-v118e-20261229");
+    ok(sw.includes("cutter-offline-v118f-20261229"), "v118: SW cache cutter-offline-v118f-20261229");
   }
 }
 
@@ -3082,7 +3082,7 @@ if (section("v118a")) {
   }
   {
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118e-20261229"), "v118a: SW cache cutter-offline-v118e-20261229");
+    ok(sw.includes("cutter-offline-v118f-20261229"), "v118a: SW cache cutter-offline-v118f-20261229");
   }
 }
 
@@ -3154,7 +3154,7 @@ if (section("v118b")) {
     ok(lines > 1000 && g1 > 1000 && bad === 0, "v118b: scriberCap plate G-code valid (" + lines + " lines, " + g1 + " G1, " + bad + " bad)");
   }
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118e-20261229"), "v118b: SW cache cutter-offline-v118e-20261229");
+  ok(sw.includes("cutter-offline-v118f-20261229"), "v118b: SW cache cutter-offline-v118f-20261229");
 }
 
 // ---- v118e: retained runtime built-ins; preview Play vs Print-page simulation meshes ----
@@ -3336,7 +3336,215 @@ if (section("v118e")) {
   ok(take() === "tube" && kind() === "tube", "v118e: preview Play returns to tubeMesh after a Print-page simulation");
 
   const sw = read("../../sw.js");
-  ok(sw.includes("cutter-offline-v118e-20261229"), "v118e: SW cache cutter-offline-v118e-20261229");
+  ok(sw.includes("cutter-offline-v118f-20261229"), "v118e: SW cache cutter-offline-v118f-20261229");
+}
+
+// ---- v118f: native C helper for G-code sampling + formatting (v118f-c) ----
+if (section("v118f")) {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const cp = await import("node:child_process");
+  const { gcodeRing, DONE } = await import("../../es6-cb/gcode-ring.js");
+  const { jobCursor } = await import("../job-cursor.js");
+  const PS = await import("../../es6/plate-snippet.js");
+  const G = await import("../../es6/gcode.js");
+  const here = path.dirname(new URL(import.meta.url).pathname);
+  const esp = path.join(here, "..");
+  const read = (p) => readFileSync(p, "utf8");
+  const fnv = (text) => { let h = 0x811c9dc5; for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16).padStart(8, "0"); };
+  const jsText = (block, p) => { let t = ""; for (const c of gcodeLines(block, p)) for (const l of String(c).split("\n")) t += l + "\n"; return t; };
+  const ringText = (block, p, R) => {
+    const jc = jobCursor(block); jc.reset();
+    const ring = gcodeRing(p, jc.cursor, { ring: R, now: () => 0, next: jc.next });
+    const out = [];
+    for (;;) {
+      const st = ring.produce(1e9);
+      const k = ring.ready(), pos = ring.pos();
+      for (let i = 0; i < k; i++) out.push(ring.buf[(pos + i) % ring.R]);
+      ring.consume(k);
+      if (st === DONE) break;
+    }
+    return Buffer.from(out).toString("latin1");
+  };
+  const hex = (x) => { const b = new DataView(new ArrayBuffer(8)); b.setFloat64(0, Number(x)); return "0x" + b.getBigUint64(0).toString(16).padStart(16, "0"); };
+  const dumpArcs = (block, p) => {
+    const rows = [];
+    for (const [s, da, extra] of block.arcs()) {
+      let flags = 0; const v = [0, 0, 0, 0, 0, 0, 0];
+      if (extra) {
+        if (extra.width != null) { flags |= 1; v[0] = extra.width; }
+        if (extra.dw != null) { flags |= 2; v[1] = extra.dw; }
+        if (extra.hl != null) { flags |= 4; v[2] = extra.hl; }
+        if (extra.dhl != null) { flags |= 8; v[3] = extra.dhl; }
+        if (extra.dz != null) { flags |= 16; v[4] = extra.dz; }
+        if (extra.z != null) { flags |= 32; v[5] = extra.z; }
+        if (extra.speed != null) { flags |= 64; v[6] = extra.speed; }
+      }
+      rows.push("A " + hex(s) + " " + hex(da) + " " + flags + " " + v.map(hex).join(" "));
+    }
+    return "P " + [p.seg, p.tol, p.flow, p.filament, p.travel, p.speed, p.width, p.nozzle, p.layer, p.nominalSpeed, p.nominalWidth, p.maxSpeed].map(hex).join(" ") + "\n" + rows.join("\n") + "\n";
+  };
+
+  ok(globalThis.gcodeNative === undefined, "v118f: no native helper global on Node (JS fallback)");
+  const plates = {};
+  for (const name of ["scriberHandle", "scriberCap"]) {
+    const repl = new DrawingRepl();
+    repl.consumeResult = false;
+    await repl.run(EXAMPLES["Examples/Mechanical/" + name], { scriptName: name });
+    const src = PS.buildNewPlateScript(repl.result.snippet(), { name: name + "Plate", x: 100, y: 100 });
+    await repl.run(src, { scriptName: name + "Plate" });
+    const r = repl.result;
+    const p = printerDefaults({ ...(r.printer || {}) });
+    plates[name] = { block: typeof r.print3D === "function" ? await r.print3D(p) : r.block, p };
+  }
+  const hj = jsText(plates.scriberHandle.block, plates.scriberHandle.p);
+  ok(hj.split("\n").length - 1 === 141538 && hj.length === 5192753 && fnv(hj) === "74e31eae",
+    "v118f: JS fallback scriberHandle plate unchanged (" + (hj.split("\n").length - 1) + " lines, " + hj.length + " bytes, " + fnv(hj) + ")");
+
+  // host harness around the plain-C core
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cutter-v118f-"));
+  let built = true;
+  try {
+    cp.execFileSync("gcc", ["-std=c99", "-O2", "-ffp-contract=off", "-I", esp, "-o", path.join(dir, "harness"), path.join(here, "gcode-native-harness.c"), path.join(esp, "gcode-native-core.c"), "-lm"], { stdio: "pipe" });
+  } catch (e) { built = false; ok(false, "v118f: gcc build of the C harness failed: " + (e.stderr || e.message)); }
+  if (built) {
+    for (const name of ["scriberHandle", "scriberCap"]) {
+      const { block, p } = plates[name];
+      const js = jsText(block, p);
+      fs.writeFileSync(path.join(dir, name + ".arcs"), dumpArcs(block, p));
+      fs.writeFileSync(path.join(dir, name + ".head"), G.startText(p) + "\n");
+      fs.writeFileSync(path.join(dir, name + ".foot"), G.endText(p) + "\n");
+      const args = [path.join(dir, name + ".arcs"), path.join(dir, name + ".head"), path.join(dir, name + ".foot")];
+      const c = cp.execFileSync(path.join(dir, "harness"), args, { maxBuffer: 1 << 28 }).toString("latin1");
+      ok(c === js, "v118f: C harness " + name + " plate byte-identical to JS gcodeLines (" + (c.split("\n").length - 1) + " lines, " + c.length + " bytes, fnv " + fnv(c) + ")");
+      const ring = ringText(block, p, 2048);
+      ok(ring === js, "v118f: JS gcodeRing " + name + " plate byte-identical to gcodeLines");
+
+      // stand-in of the native class, fed arc by arc with the C output, drives the JS glue paths
+      const marked = cp.execFileSync(path.join(dir, "harness"), ["--marks", ...args], { maxBuffer: 1 << 28 }).toString("latin1");
+      const head = G.startText(p) + "\n", foot = G.endText(p) + "\n";
+      const body = marked.slice(head.length, marked.length - foot.length).split("\x1e\n");
+      body.pop();
+      const groups = body.map((g) => g.split("\n").filter((l) => l.length));
+      class StandIn {
+        begin() { this.gi = 0; this.cur = []; this.li = 0; this.arcs = 0; }
+        arc() { this.cur = groups[this.gi++] || []; this.li = 0; this.arcs++; }
+        next() { return this.li < this.cur.length ? this.cur[this.li++] : undefined; }
+        nextBytes(u8) { const l = this.next(); if (l === undefined) return 0; for (let i = 0; i < l.length; i++) u8[i] = l.charCodeAt(i); return l.length; }
+        z() { return 0; }
+      }
+      let arcCount = 0; for (const _ of block.arcs()) arcCount++;
+      ok(groups.length === arcCount, "v118f: C harness marks one group per arc (" + groups.length + " / " + arcCount + ")");
+      globalThis.gcodeNative = StandIn;
+      try {
+        const viaLines = jsText(block, p);
+        ok(viaLines === js, "v118f: gcodeLines native branch " + name + " equals JS fallback");
+        for (const R of [512, 2048, 8192]) {
+          const viaRing = ringText(block, p, R);
+          ok(viaRing === js, "v118f: gcodeRing native branch " + name + " equals JS fallback (ring " + R + ")");
+        }
+      } finally { delete globalThis.gcodeNative; }
+    }
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  const manifest = JSON.parse(read(path.join(esp, "manifest.json")));
+  const esp32 = manifest.platforms.esp32.modules, lin = manifest.platforms["x-cli-lin"].modules;
+  ok(esp32["*"] && esp32["*"].includes("./gcode-native-native") && esp32["gcode-native"] === "./gcode-native" && lin["gcode-native"] === "./host/gcode-native-stub",
+    "v118f: manifest builds the native helper on esp32 only (host stub on x-cli-lin)");
+  const mainSrc = read(path.join(esp, "main.js"));
+  ok(mainSrc.includes('import GcodeNative from "gcode-native"') && mainSrc.includes("if (GcodeNative) globalThis.gcodeNative = GcodeNative;"), "v118f: main.js publishes globalThis.gcodeNative when the native class exists");
+  ok(read(path.join(esp, "host/gcode-native-stub.js")).includes("export default null"), "v118f: host stub exports null");
+}
+
+
+// ---- v118f: flattened SpiralDisk and Annulus generators, identical to v118e ----
+if (section("v118f")) {
+  const SD = await import("../../es6/spiral-disk.js");
+  const src = readFileSync(new URL("../../es6/spiral-disk.js", import.meta.url), "utf8");
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, "").split(String.fromCharCode(10)).map((l) => l.replace(/\/\/.*/, "")).join(String.fromCharCode(10));
+  ok(!code.includes("yield*"), "v118f: spiral-disk.js has no delegated generators");
+  ok((src.match(/^  \*arcs\(/gm) || []).length === 2 && !src.includes("function*"), "v118f: only SpiralDisk.arcs() and Annulus.arcs() are generators");
+
+  const nl = String.fromCharCode(10);
+  const dv = new DataView(new ArrayBuffer(8));
+  const hex = (h) => (h >>> 0).toString(16).padStart(8, "0");
+  const value = (v) => {
+    if (typeof v !== "number") return typeof v + ":" + String(v);
+    dv.setFloat64(0, v);
+    return dv.getUint32(0).toString(16) + ":" + dv.getUint32(4).toString(16);
+  };
+  const hash = (h, s) => {
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ (s.charCodeAt(i) & 255), 16777619) >>> 0;
+    return h;
+  };
+  const summary = (block) => {
+    let ah = 2166136261 >>> 0, gh = 2166136261 >>> 0, arcs = 0, lines = 0, bytes = 0;
+    let first = null, reused = true;
+    for (const row of block.arcs()) {
+      if (!first) first = row;
+      if (row !== first || row[2] !== first[2]) reused = false;
+      let s = "A " + row.length + " " + value(row[0]) + " " + value(row[1]);
+      for (const k of Object.keys(row[2])) s += " " + k + "=" + value(row[2][k]);
+      ah = hash(ah, s + nl);
+      arcs++;
+    }
+    for (const l of gcodeLines(block, printerDefaults())) {
+      const s = l.endsWith(nl) ? l : l + nl;
+      gh = hash(gh, s);
+      lines++; bytes += s.length;
+    }
+    return { got: arcs + " " + hex(ah) + " " + lines + " " + bytes + " " + hex(gh), reused };
+  };
+  // v118e reference: arc count, FNV of exact IEEE-754 arc fields, G-code count, bytes, FNV.
+  const cases = [
+    ["disk-default","SpiralDisk",{},"200 738deef5 3699 99196 684e235c"],
+    ["disk-no-overlap-wipe","SpiralDisk",{"R":8,"layers":4,"overlap":0,"wipe":0},"128 4d047c8b 1548 39767 401ab8ec"],
+    ["disk-overlap-only","SpiralDisk",{"R":6,"layers":3,"overlap":2.5,"wipe":0,"z0":1.4},"95 9ac90f9d 711 18048 4d530460"],
+    ["disk-taper-chamfer","SpiralDisk",{"R":10,"rTop":5,"layers":5,"chamferBottom":0.6,"chamferTop":0.4,"overlap":100,"wipe":100,"cooling":true},"268 ca4695f0 1770 45673 a788240e"],
+    ["disk-tiny","SpiralDisk",{"R":0.5,"layers":2},"11 d1593b69 51 1358 01d34940"],
+    ["ann-default","Annulus",{},"771 b50b94fe 3350 89633 3d455d20"],
+    ["ann-no-overlap-wipe","Annulus",{"R":8.5,"rIn":4.25,"w":0.85,"layers":4,"overlap":0,"wipe":0},"119 2a255357 933 24220 2fc34aa4"],
+    ["ann-wipe-only","Annulus",{"R":4,"rIn":3.2,"w":0.8,"layers":3,"overlap":0,"wipe":100},"17 4d7dc34c 96 2478 0b4ff25a"],
+    ["ann-taper","Annulus",{"R":12,"rTop":8,"rIn":4,"layers":6,"wMin":0.35,"cooling":true,"z0":2,"speed":1200},"1041 4622a4d7 3297 87206 d2e27a5c"],
+    ["ann-chamfer","Annulus",{"R":9,"rIn":0,"layers":4,"chamferBottom":0.5,"chamferTop":0.5,"overlap":100,"wipe":2},"1157 5d11be0f 2375 61745 2cb21f7c"],
+    ["ann-one-layer","Annulus",{"R":3,"rIn":2.5,"layers":1,"overlap":0,"wipe":0},"2 19003279 20 589 bb29f83c"],
+  ];
+  for (const [name, cls, opts, expected] of cases) {
+    const r = summary(new SD[cls](opts));
+    ok(r.got === expected, "v118f: " + name + " arc stream and G-code match v118e (" + r.got + ")");
+    ok(r.reused, "v118f: " + name + " reuses one arc row and extra object");
+  }
+
+  const encode = (v) => JSON.stringify(v, (k, x) => typeof x === "number" && Object.is(x, -0) ? "-0" : x);
+  const snap = (it) => { const r = it.next(); return r.done ? null : encode(r.value); };
+  for (const cls of [SD.SpiralDisk, SD.Annulus]) {
+    const block = new cls({ R: 8, layers: 3 });
+    const ref = [];
+    for (const row of block.arcs()) ref.push(encode(row));
+    const a = block.arcs(), b = block.arcs();
+    let same = true;
+    for (let i = 0; i < ref.length; i++) {
+      if (snap(a) !== ref[i] || snap(b) !== ref[i]) same = false;
+      if (i === 10) {
+        const early = block.arcs();
+        early.next();
+        early.return();
+      }
+    }
+    same = same && a.next().done && b.next().done;
+    ok(same, "v118f: interleaved " + cls.name + " iterators and early return are independent");
+  }
+
+  const prime = new SD.SpiralDisk({ R: 7, layers: 1 });
+  const plate = new Seq([
+    placeat([100, 80, 0], prime),
+    placeat([100, 100, 0], new SD.SpiralDisk({ R: 6, layers: 2, overlap: 2, wipe: 1 })),
+    placeat([120, 100, 0], new SD.Annulus({ R: 6, rIn: 2, layers: 3, overlap: 0, wipe: 2 }))
+  ]);
+  const primed = summary(plate);
+  ok(primed.got === "226 e5947888 1333 37474 8be8a642", "v118f: SpiralDisk and Annulus on a plate starting at [100, 80, 0] (" + primed.got + ")");
 }
 
 

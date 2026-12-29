@@ -58,6 +58,7 @@ import wifiLocal from "wifi-local";
 import WebSocketClient from "embedded:network/websocket/client";
 import WebSocketHandshake from "embedded:network/http/server/route/ws/handshake";
 import { makeSyncHub } from "sync-ws";
+import GcodeNative from "gcode-native";   // v118f-c: ESP32 native G-code helper (host build: stub, null)
 
 const log = (s) => trace(s + "\n");
 const ms = () => Time.ticks;
@@ -115,6 +116,9 @@ const cfg = {
 };
 // Changes on every boot. Diagnostic URLs must carry &boot=<this id> (the page reads it from /status): a browser
 // that retries a GET after the board crashed and rebooted sends the old id and is refused instead of crashing it again.
+// v118f-c: es6/gcode.js and es6-cb/gcode-ring.js use the native helper only when this global exists
+if (GcodeNative) globalThis.gcodeNative = GcodeNative;
+
 const bootId = Math.floor(Math.random() * 0xffffff).toString(16) + (Time.ticks & 0xfff).toString(16);
 
 // ---- 1. job ----

@@ -11,7 +11,6 @@
  */
 
 import { Block } from "./blocks.js";
-import { moveTo } from "./place.js";
 
 const TAU = 2 * Math.PI;
 const NUDGE_FRAC = 0.15;
@@ -56,112 +55,191 @@ export function computeCoolingSpeed(vExtr, lLayer, pLat, aLayer, hl, cooling, fa
   return full;
 }
 
+const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
 /**
- * Emit a closed circle of radius Rc centered at (0, 0) with Brickwork-style
- * lead-in ramp, full bead, overlap ramp-down, and zero-flow wipe (width = w, hl = 0).
- * When zPrev != null (rising inter-layer ramp), starts at zPrev and ramps z smoothly
- * from zPrev -> z simultaneously as hl ramps 0 -> hl over the lead-in overlap distance.
- * Updates cur = [x, y, th, z] in place.
+ * v118f: scratch state local to one SpiralDisk.arcs() / Annulus.arcs() call.
+ * Non-generator helpers fill the reused row; the outer generator yields it.
  */
-function* emitClosedCircle(cur, Rc, a0, dir, w, hl, z, overlap, wipe, speed, extra, row, zPrev = null) {
-  if (!(Rc > 1e-4)) return;
-  const Lo = TAU * Rc;
-  const rising = zPrev != null && Math.abs(z - zPrev) > 1e-9;
-  const ov = Math.max(rising ? Math.min(1.5, Lo * 0.25) : 0, Math.min(overlap, Lo * 0.25));
-  const wp = Math.max(0, Math.min(wipe, Lo * 0.25));
+class DiskEmitter {
+  constructor(cur, extra, row) {
+    this.cur = cur;
+    this.extra = extra;
+    this.row = row;
+    this.tx = 0; this.ty = 0; this.tth = 0; this.tz = 0;
+    this.tphase = 5;
+    this.tup = false; this.tdown = false;
+    this.tlen = 0; this.tdh = 0; this.taim = 0;
+    this.Rc = 0; this.a0 = 0; this.dir = 1;
+    this.hl = 0; this.z = 0; this.zStart = 0;
+    this.Lo = 0; this.ov = 0; this.wp = 0;
+    this.part = 0; this.distDone = 0;
+    this.nSeg = 0;
+    this.ds = 0; this.da = 0;
+    this.stepDhl = 0; this.hlStart = 0;
+    this.stepDz = 0; this.zA = 0;
+  }
 
-  const sx = Rc * Math.cos(a0);
-  const sy = Rc * Math.sin(a0);
-  const sth = a0 + dir * (Math.PI * 0.5);
-  const zStart = rising ? zPrev : z;
-  yield* moveTo(cur, [sx, sy, sth, zStart], extra, row);
+  // Same pen-up move as place.js moveTo(): Z up first, turn, line, turn, Z down last.
+  beginTravel(x, y, th, z) {
+    const from = this.cur, extra = this.extra;
+    const zFrom = from[3], zTo = z == null ? zFrom : z;
+    this.tx = x; this.ty = y; this.tth = th; this.tz = zTo;
+    this.tup = zTo > zFrom + 1e-9;
+    this.tdown = zTo < zFrom - 1e-9;
+    extra.width = 0; extra.dw = 0; extra.hl = 0; extra.dhl = 0; extra.dz = 0;
+    extra.speed = undefined;
+    extra.z = this.tup ? zTo : zFrom;
+    this.row[2] = extra;
+    this.tphase = 0;
+  }
 
-  const emitSeg = function* (len, hlMid, dhl, zA, zB) {
-    if (!(len > 1e-9)) return;
-    // Split arcs > pi so chord/viewer sampling stays clean; v118a: ramped segments (dhl != 0) also split into ~1 mm steps
-    const nSeg = Math.abs(dhl) > 1e-9
-      ? Math.max(1, Math.ceil(len / 1.0), Math.ceil((len / Rc) / Math.PI))
-      : Math.max(1, Math.ceil((len / Rc) / Math.PI));
-    const ds = len / nSeg;
-    const da = dir * (ds / Rc);
-    const stepDhl = dhl / nSeg;
-    const hlStart = hlMid - 0.5 * dhl;
-    const stepDz = (zB - zA) / nSeg;
-    for (let i = 0; i < nSeg; i++) {
-      extra.width = w;
-      extra.dw = 0;
-      extra.hl = hlStart + (i + 0.5) * stepDhl;
-      extra.dhl = stepDhl;
-      extra.dz = stepDz;
-      extra.z = zA + (i + 1) * stepDz;
-      extra.speed = speed;
-      row[0] = ds;
-      row[1] = da;
-      row[2] = extra;
-      yield row;
+  nextTravel() {
+    const row = this.row;
+    while (this.tphase < 5) {
+      const p = this.tphase++;
+      if (p === 0) {
+        if (this.tup) { row[0] = 0; row[1] = 0; return true; }
+      } else if (p === 1) {
+        const from = this.cur;
+        const c = Math.cos(from[2]), s = Math.sin(from[2]);
+        const dx = this.tx - from[0], dy = this.ty - from[1];
+        const rx = c * dx + s * dy, ry = -s * dx + c * dy;
+        const len = Math.hypot(rx, ry);
+        const dh = wrapA(this.tth - from[2]);
+        this.tlen = len;
+        this.tdh = dh;
+        if (len > 1e-9) {
+          const aim = Math.atan2(ry, rx);
+          this.taim = aim;
+          row[0] = 0; row[1] = aim; return true;
+        }
+        this.tphase = 4;
+        if (Math.abs(dh) > 1e-12) { row[0] = 0; row[1] = dh; return true; }
+      } else if (p === 2) {
+        row[0] = this.tlen; row[1] = 0; return true;
+      } else if (p === 3) {
+        row[0] = 0; row[1] = wrapA(this.tdh - this.taim); return true;
+      } else {
+        const from = this.cur;
+        from[0] = this.tx; from[1] = this.ty; from[2] += this.tdh; from[3] = this.tz;
+        if (this.tdown) {
+          this.extra.z = this.tz;
+          row[0] = 0; row[1] = 0; return true;
+        }
+      }
     }
-    const aEnd = a0 + dir * (distDone / Rc);
+    return false;
+  }
+
+  /**
+   * Closed circle of radius Rc centered at (0, 0): lead-in ramp, full bead,
+   * overlap ramp-down, and zero-flow wipe.
+   * When zPrev != null, z rises from zPrev -> z together with hl over the lead-in.
+   */
+  beginCircle(Rc, a0, dir, hl, z, overlap, wipe, zPrev = null) {
+    if (!(Rc > 1e-4)) return false;
+    const Lo = TAU * Rc;
+    const rising = zPrev != null && Math.abs(z - zPrev) > 1e-9;
+    this.ov = Math.max(rising ? Math.min(1.5, Lo * 0.25) : 0, Math.min(overlap, Lo * 0.25));
+    this.wp = Math.max(0, Math.min(wipe, Lo * 0.25));
+    this.Rc = Rc; this.a0 = a0; this.dir = dir;
+    this.hl = hl; this.z = z; this.Lo = Lo;
+    const zStart = rising ? zPrev : z;
+    this.zStart = zStart;
+    this.part = this.ov > 1e-9 ? 0 : 1;
+    this.distDone = 0;
+    this.beginTravel(Rc * Math.cos(a0), Rc * Math.sin(a0), a0 + dir * (Math.PI * 0.5), zStart);
+    return true;
+  }
+
+  nextPart() {
+    while (this.part < 4) {
+      const p = this.part++;
+      const hl = this.hl, z = this.z;
+      let len, hlMid, dhl = 0, zA = z;
+      if (p === 0) {
+        len = this.ov; hlMid = 0.5 * hl; dhl = hl; zA = this.zStart;
+      } else if (p === 1) {
+        if (this.ov > 1e-9) len = this.Lo - this.ov;
+        else { len = this.Lo; this.part = 3; }
+        hlMid = hl;
+      } else if (p === 2) {
+        len = this.ov; hlMid = 0.5 * hl; dhl = -hl;
+      } else {
+        if (!(this.wp > 1e-9)) return false;
+        len = this.wp; hlMid = 0;
+      }
+      this.distDone += len;
+      if (!(len > 1e-9)) continue;
+      const Rc = this.Rc;
+      // Split arcs > pi so chord/viewer sampling stays clean; v118a: ramped segments (dhl != 0) also split into ~1 mm steps
+      const nSeg = Math.abs(dhl) > 1e-9
+        ? Math.max(1, Math.ceil(len / 1.0), Math.ceil((len / Rc) / Math.PI))
+        : Math.max(1, Math.ceil((len / Rc) / Math.PI));
+      const ds = len / nSeg;
+      this.nSeg = nSeg;
+      this.ds = ds;
+      this.da = this.dir * (ds / Rc);
+      this.stepDhl = dhl / nSeg;
+      this.hlStart = hlMid - 0.5 * dhl;
+      this.stepDz = (z - zA) / nSeg;
+      this.zA = zA;
+      return true;
+    }
+    return false;
+  }
+
+  endPart() {
+    const cur = this.cur, Rc = this.Rc;
+    const aEnd = this.a0 + this.dir * (this.distDone / Rc);
     cur[0] = Rc * Math.cos(aEnd);
     cur[1] = Rc * Math.sin(aEnd);
-    cur[2] = aEnd + dir * (Math.PI * 0.5);
-    cur[3] = zB;
-  };
-
-  let distDone = 0;
-  if (ov > 1e-9) {
-    distDone += ov;
-    yield* emitSeg(ov, 0.5 * hl, hl, zStart, z);
-    distDone += Lo - ov;
-    yield* emitSeg(Lo - ov, hl, 0, z, z);
-    distDone += ov;
-    yield* emitSeg(ov, 0.5 * hl, -hl, z, z);
-  } else {
-    distDone += Lo;
-    yield* emitSeg(Lo, hl, 0, z, z);
+    cur[2] = aEnd + this.dir * (Math.PI * 0.5);
+    cur[3] = this.z;
   }
-  if (wp > 1e-9) {
-    distDone += wp;
-    yield* emitSeg(wp, 0, 0, z, z);
+
+  beginHalfTravel(x0, x1, dir, rot, z) {
+    const cx = 0.5 * (x0 + x1);
+    const r = 0.5 * Math.abs(x1 - x0);
+    this.tphase = 5;
+    if (!(r > 1e-9)) return;
+    const a0 = x0 >= cx ? 0 : Math.PI;
+    const cr = Math.cos(rot), sr = Math.sin(rot);
+    this.beginTravel(x0 * cr, x0 * sr, a0 + dir * (Math.PI * 0.5) + rot, z);
   }
-}
 
-/**
- * Emit an exact 180-degree half-circle connecting (x0, 0) to (x1, 0) on the local x-axis
- * (rotated by rot, v117: any angle so the spiral starts where the outer bead ended), sweeping da = dir * pi, with constant width = wEff
- * and linear layer-height flow ramp hlStart -> hlEnd.
- * Updates cur = [x, y, th, z] in place.
- */
-function* emitHalfCircle(cur, x0, x1, dir, rot, wEff, hlStart, hlEnd, z, speed, extra, row, first) {
-  const cx = 0.5 * (x0 + x1);
-  const r = 0.5 * Math.abs(x1 - x0);
-  if (!(r > 1e-9)) return;
-  const a0 = x0 >= cx ? 0 : Math.PI;
-  const da = dir * Math.PI;
-  const a1 = a0 + da;
-  const cr = Math.cos(rot), sr = Math.sin(rot);
-  const gx0 = x0 * cr, gy0 = x0 * sr;
-  const th0 = a0 + dir * (Math.PI * 0.5) + rot;
-
-  if (first) {
-    yield* moveTo(cur, [gx0, gy0, th0, z], extra, row);
+  /**
+   * Exact 180-degree half-circle connecting (x0, 0) to (x1, 0) on the local x-axis
+   * (rotated by rot), sweeping da = dir * pi, with constant width = wEff
+   * and linear layer-height flow ramp hlStart -> hlEnd.
+   * Updates cur, which is private to this arcs() call.
+   */
+  fillHalf(x0, x1, dir, rot, wEff, hlStart, hlEnd, z, speed) {
+    const cx = 0.5 * (x0 + x1);
+    const r = 0.5 * Math.abs(x1 - x0);
+    if (!(r > 1e-9)) return false;
+    const a0 = x0 >= cx ? 0 : Math.PI;
+    const da = dir * Math.PI;
+    const a1 = a0 + da;
+    const cr = Math.cos(rot), sr = Math.sin(rot);
+    const extra = this.extra, row = this.row, cur = this.cur;
+    extra.width = wEff;
+    extra.dw = 0;
+    extra.hl = 0.5 * (hlStart + hlEnd);
+    extra.dhl = hlEnd - hlStart;
+    extra.dz = 0;
+    extra.z = z;
+    extra.speed = speed;
+    row[0] = Math.PI * r;
+    row[1] = da;
+    row[2] = extra;
+    cur[0] = x1 * cr;
+    cur[1] = x1 * sr;
+    cur[2] = a1 + dir * (Math.PI * 0.5) + rot;
+    cur[3] = z;
+    return true;
   }
-  const len = Math.PI * r;
-  extra.width = wEff;
-  extra.dw = 0;
-  extra.hl = 0.5 * (hlStart + hlEnd);
-  extra.dhl = hlEnd - hlStart;
-  extra.dz = 0;
-  extra.z = z;
-  extra.speed = speed;
-  row[0] = len;
-  row[1] = da;
-  row[2] = extra;
-  yield row;
-
-  cur[0] = x1 * cr;
-  cur[1] = x1 * sr;
-  cur[2] = a1 + dir * (Math.PI * 0.5) + rot;
-  cur[3] = z;
 }
 
 function layerRadius(R, rTop, chamferBottom, chamferTop, k, layers, hl) {
@@ -309,6 +387,7 @@ export class SpiralDisk extends Block {
     const extra = { width: this.w, dw: 0, hl, dhl: 0, dz: 0, z: this.z0 + hl, speed: this.speed };
     const row = [0, 0, extra];
     const cur = this.startPose();
+    const e = new DiskEmitter(cur, extra, row);
     // v117: continuous path. dir is the outer-bead direction; it only flips at the
     // center S-turn, and the next layer starts where this layer's outward leg ended.
     let dir = 1;
@@ -327,7 +406,27 @@ export class SpiralDisk extends Block {
 
       // 1. Outer perimeter circle, starting at the current nozzle angle for k > 0
       const a0 = k === 0 ? 0 : Math.atan2(cur[1], cur[0]);
-      yield* emitClosedCircle(cur, Rperim, a0, dir, wEff, hl, z, this.overlap, this.wipe, speed, extra, row);
+      if (e.beginCircle(Rperim, a0, dir, hl, z, this.overlap, this.wipe)) {
+        while (e.nextTravel()) yield row;
+        while (e.nextPart()) {
+          const nSeg = e.nSeg, ds = e.ds, da = e.da;
+          const hlStart = e.hlStart, stepDhl = e.stepDhl, zA = e.zA, stepDz = e.stepDz;
+          for (let q = 0; q < nSeg; q++) {
+            extra.width = wEff;
+            extra.dw = 0;
+            extra.hl = hlStart + (q + 0.5) * stepDhl;
+            extra.dhl = stepDhl;
+            extra.dz = stepDz;
+            extra.z = zA + (q + 1) * stepDz;
+            extra.speed = speed;
+            row[0] = ds;
+            row[1] = da;
+            row[2] = extra;
+            yield row;
+          }
+          e.endPart();
+        }
+      }
 
       if (K < 1) continue;
 
@@ -336,20 +435,19 @@ export class SpiralDisk extends Block {
       // Local start (xInTrans0, 0) sits at local angle 0 (sK > 0) or pi (sK < 0):
       // rotate so it lands at world angle aEnd.
       const rot = sK > 0 ? aEnd : aEnd + Math.PI;
-      let first = true;
-
       // 2. Inward hl-ramped transition half-circle, same rotational sense (+dir) as the outer bead
       const xInTrans0 = sK * (RoutEdge + nudge);
       const xInTrans1 = -sK * K * wEff;
-      yield* emitHalfCircle(cur, xInTrans0, xInTrans1, dir, rot, wEff, 0, hl, z, speed, extra, row, first);
-      first = false;
+      e.beginHalfTravel(xInTrans0, xInTrans1, dir, rot, z);
+      while (e.nextTravel()) yield row;
+      if (e.fillHalf(xInTrans0, xInTrans1, dir, rot, wEff, 0, hl, z, speed)) yield row;
 
       // 3. Inward exact full-flow half-circles j = K .. 1, ending at exact (0, 0) with r = wEff/2
       for (let j = K; j >= 1; j--) {
         const sj = (j % 2 === 1 ? 1 : -1);
         const x0 = -sj * j * wEff;
         const x1 = sj * (j - 1) * wEff;
-        yield* emitHalfCircle(cur, x0, x1, dir, rot, wEff, hl, hl, z, speed, extra, row, first);
+        if (e.fillHalf(x0, x1, dir, rot, wEff, hl, hl, z, speed)) yield row;
       }
 
       // 4. Outward exact full-flow half-circles j = 1 .. K (smooth G1 S-turn through (0, 0), now -dir)
@@ -357,13 +455,13 @@ export class SpiralDisk extends Block {
         const sj = (j % 2 === 1 ? 1 : -1);
         const x0 = -sj * (j - 1) * wEff;
         const x1 = sj * j * wEff;
-        yield* emitHalfCircle(cur, x0, x1, -dir, rot, wEff, hl, hl, z, speed, extra, row, first);
+        if (e.fillHalf(x0, x1, -dir, rot, wEff, hl, hl, z, speed)) yield row;
       }
 
       // 5. Outward hl-ramped return transition half-circle (hl -> 0, constant width = wEff, NO nudge)
       const xOutTrans0 = sK * K * wEff;
       const xOutTrans1 = -sK * RoutEdge;
-      yield* emitHalfCircle(cur, xOutTrans0, xOutTrans1, -dir, rot, wEff, hl, 0, z, speed, extra, row, first);
+      if (e.fillHalf(xOutTrans0, xOutTrans1, -dir, rot, wEff, hl, 0, z, speed)) yield row;
 
       // Next layer's outer bead continues in the mirrored direction
       dir = -dir;
@@ -437,6 +535,7 @@ export class Annulus extends Block {
     const extra = { width: this.w, dw: 0, hl, dhl: 0, dz: 0, z: this.z0 + hl, speed: this.speed };
     const row = [0, 0, extra];
     const cur = this.startPose();
+    const e = new DiskEmitter(cur, extra, row);
     const dir = 1;
 
     for (let k = 0; k < this.layers; k++) {
@@ -458,7 +557,27 @@ export class Annulus extends Block {
         // Start each ring at the current nozzle angle (layer 0 ring 0 at angle 0)
         const a0 = (k === 0 && j === 0) ? 0 : Math.atan2(cur[1], cur[0]);
         // Rising inter-layer ramp only on the first ring of layers k > 0
-        yield* emitClosedCircle(cur, ri, a0, dir, wEff, hl, z, this.overlap, this.wipe, speed, extra, row, j === 0 ? zPrev : null);
+        if (e.beginCircle(ri, a0, dir, hl, z, this.overlap, this.wipe, j === 0 ? zPrev : null)) {
+          while (e.nextTravel()) yield row;
+          while (e.nextPart()) {
+            const nSeg = e.nSeg, ds = e.ds, da = e.da;
+            const hlStart = e.hlStart, stepDhl = e.stepDhl, zA = e.zA, stepDz = e.stepDz;
+            for (let q = 0; q < nSeg; q++) {
+              extra.width = wEff;
+              extra.dw = 0;
+              extra.hl = hlStart + (q + 0.5) * stepDhl;
+              extra.dhl = stepDhl;
+              extra.dz = stepDz;
+              extra.z = zA + (q + 1) * stepDz;
+              extra.speed = speed;
+              row[0] = ds;
+              row[1] = da;
+              row[2] = extra;
+              yield row;
+            }
+            e.endPart();
+          }
+        }
       }
     }
   }

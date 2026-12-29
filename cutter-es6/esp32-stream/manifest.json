@@ -118,9 +118,11 @@
 					"./uartdiag-native",
 					"./serial-fixed-native",
 					"./wifidiag-native",
-					"./memdiag-native"
+					"./memdiag-native",
+					"./gcode-native-native"
 				],
-				"memdiag": "./memdiag"
+				"memdiag": "./memdiag",
+				"gcode-native": "./gcode-native"
 			},
 			"include": [
 				"$(EMBEDDED)/io/digital",
@@ -160,6 +162,7 @@
 				"config/socket": "$(EMBEDDED)/io/socket/config",
 				"mc/config": "./host/config-lin",
 				"memdiag": "./host/memdiag-lin",
+				"gcode-native": "./host/gcode-native-stub",
 				"file": "$(MODULES)/files/file/file"
 			},
 			"preload": [

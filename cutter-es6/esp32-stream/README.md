@@ -1776,3 +1776,10 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 - Standard 3D / Editor preview Play uses `tubeMesh` progressive reveal. Uploaded `.gcode`, App Sim, ESP32 → App Sim and Mirror use `gcodeToMesh`.
 - Added a persistent FTDI `latency_timer` udev rule to `esp32-stream/README.md` ("Stable port names on the Pi").
 - SW cache `cutter-offline-v118e-20261229`.
+
+### v118f (2026-12-28) — native C G-code helper; flattened SpiralDisk and Annulus generators
+
+- Native C arc sampling and G1 formatting (`esp32-stream/gcode-native*`) are used by `gcodeLines()` and `gcodeRing()` on the ESP32 only; other environments use the JS fallback. The host gcc harness matched JS byte for byte: scriberHandle plate 141538 lines / 5192753 B / fnv `74e31eae`; scriberCap plate 25960 lines / 887961 B / fnv `b65a951c`.
+- The XS glue is untested and requires an ESP32 reflash. Check firmware size (2.25 MB factory partition) and run `pi/job-smoke.sh` after flashing.
+- `SpiralDisk.arcs()` and `Annulus.arcs()` are single generators with bit-identical output and less live memory: Annulus arcs 12.3 → 8.6 ms, peak live memory for arcs 9.7 → 6.0 KB and for G-code 12.9 → 9.2 KB. The host RSS rise is a GC-timing artifact.
+- Tests: `node esp32-stream/host/test-v108.js --only v118f`. SW cache `cutter-offline-v118f-20261229`.

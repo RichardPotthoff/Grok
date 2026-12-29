@@ -75,6 +75,48 @@ export function gcodeRing(printer, cursor, opts) {
     ends[lw & LM] = W; lw++;
   };
   const S = sampler(printer, line);
+  // v118f-c: ESP32 native helper (globalThis.gcodeNative, published by main.js). It samples each arc and
+  // formats its G1 lines in C into nbuf; the bytes are copied into the ring exactly as line() does.
+  // Absent on Node / host xst, where the JS sampler above runs unchanged.
+  const nativeGcode = globalThis.gcodeNative;
+  let ng = null, nbuf = null;
+  if (nativeGcode !== undefined) {
+    const q = S.p;
+    ng = new nativeGcode();
+    ng.begin(q.seg, q.tol, q.flow, q.filament, q.travel, q.speed, q.width, q.nozzle, q.layer, q.nominalSpeed, q.nominalWidth, q.maxSpeed);
+    nbuf = new Uint8Array(MAXLINE);
+  }
+  const ncopy = (k) => {
+    let n = w;
+    for (let j = 0; j < k; j++) buf[n++] = nbuf[j];
+    buf[n++] = 10;
+    W += n - w;
+    if (n >= R) { for (let i = R; i < n; i++) buf[i - R] = buf[i]; n -= R; }   // mirrored tail
+    w = n;
+    ends[lw & LM] = W; lw++;
+  };
+  const nativeStart = (s, da, extra) => {
+    let flags = 0, width = 0, dw = 0, hl = 0, dhl = 0, dz = 0, zAbs = 0, fAbs = 0;
+    if (extra) {
+      if (extra.width != null) { flags |= 1; width = extra.width; }
+      if (extra.dw != null) { flags |= 2; dw = extra.dw; }
+      if (extra.hl != null) { flags |= 4; hl = extra.hl; }
+      if (extra.dhl != null) { flags |= 8; dhl = extra.dhl; }
+      if (extra.dz != null) { flags |= 16; dz = extra.dz; }
+      if (extra.z != null) { flags |= 32; zAbs = extra.z; }
+      if (extra.speed != null) { flags |= 64; fAbs = extra.speed; }
+    }
+    ng.arc(s, da, flags, width, dw, hl, dhl, dz, zAbs, fAbs);
+  };
+  // same contract as S.rowRun(room): false = paused before a line
+  const nativeRun = () => {
+    for (;;) {
+      if (!roomOrTime()) return false;
+      const k = ng.nextBytes(nbuf);
+      if (k === 0) return true;
+      ncopy(k);
+    }
+  };
   /** header / footer bytes, one at a time (rare); false = ring full */
   function text() {
     while (tp < tb.length) {
@@ -94,12 +136,12 @@ export function gcodeRing(printer, cursor, opts) {
       for (;;) {
         if (phase === ROWS) {
           if (rowActive) {
-            if (!S.rowRun(roomOrTime)) return why;
+            if (!(ng !== null ? nativeRun() : S.rowRun(roomOrTime))) return why;
             rowActive = false;
           }
           const r = next(cursor);
           if (r === null) { phase = FTR; tb = textBytes(endText(S.p)); tp = 0; continue; }
-          S.rowStart(r[0], r[1], r[2]);
+          if (ng !== null) nativeStart(r[0], r[1], r[2]); else S.rowStart(r[0], r[1], r[2]);
           rowActive = true;
         } else if (phase === HDR) {
           if (tb === null) { tb = textBytes(startText(S.p)); tp = 0; }
@@ -124,6 +166,6 @@ export function gcodeRing(printer, cursor, opts) {
     get consumed() { return Rd; },
     get lines() { return lw; },
     get linesSent() { return lsent; },
-    get z() { return S.state.z; },
+    get z() { return ng !== null ? ng.z() : S.state.z; },
   };
 }

@@ -198,6 +198,34 @@ function* arcSamples(pose, s, da, extra, p, state) {
 /** G-code lines for one block. Does not retain the file. */
 export function* gcodeLines(block, printer = {}) {
   const p = printerDefaults(printer);
+  // v118f-c: on the ESP32 main.js publishes the native helper class as globalThis.gcodeNative;
+  // elsewhere (Node, host xst, browser) it is absent and the JS loop below runs unchanged.
+  const nativeGcode = globalThis.gcodeNative;
+  if (nativeGcode !== undefined) {
+    yield startText(p);
+    const ng = new nativeGcode();
+    ng.begin(p.seg, p.tol, p.flow, p.filament, p.travel, p.speed, p.width, p.nozzle, p.layer, p.nominalSpeed, p.nominalWidth, p.maxSpeed);
+    for (const [s, da, extra] of block.arcs()) {
+      let flags = 0, width = 0, dw = 0, hl = 0, dhl = 0, dz = 0, zAbs = 0, fAbs = 0;
+      if (extra) {
+        if (extra.width != null) { flags |= 1; width = extra.width; }
+        if (extra.dw != null) { flags |= 2; dw = extra.dw; }
+        if (extra.hl != null) { flags |= 4; hl = extra.hl; }
+        if (extra.dhl != null) { flags |= 8; dhl = extra.dhl; }
+        if (extra.dz != null) { flags |= 16; dz = extra.dz; }
+        if (extra.z != null) { flags |= 32; zAbs = extra.z; }
+        if (extra.speed != null) { flags |= 64; fAbs = extra.speed; }
+      }
+      ng.arc(s, da, flags, width, dw, hl, dhl, dz, zAbs, fAbs);
+      for (;;) {
+        const line = ng.next();
+        if (line === undefined) break;
+        yield line;
+      }
+    }
+    yield endText(p);
+    return;
+  }
   yield startText(p);
   const pose = [0, 0, 0];
   const state = { s: 0, e: 0, z: 0, wq: null, fw: 0 };
