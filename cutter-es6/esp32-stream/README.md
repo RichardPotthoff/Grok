@@ -1791,3 +1791,11 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 - Host xst_instr peak live RAM (slots + chunks) above the loaded-module baseline while iterating default G-code: Tripod **+68.7 KiB** (182,946 lines, 3.79 s on xst64), Capstan +29.9 KiB (34,875 lines, 1.24 s), scriberCap +40.8 KiB, scriberHandle +39.6 KiB. Capstan should fit on the ESP32; Tripod uses about 29 KiB more host memory than the handle, so it is tight and may approach the 32 KB jobMinFree limit. Not yet tested on the board.
 - Board test, after flashing: from `/Grok/cutter-es6/esp32-stream run `sh pi/job-smoke.sh 10.0.0.39 --tripod` (or the default `sh pi/job-smoke.sh 10.0.0.39`, which includes the same Tripod job). This compiles and builds the default Tripod with start:false; it does not stream the full G-code.
 - Tests: test-frozen.js (Node and xst64), test-tripod.js, test-klipper-smoke.js, test-job.js, test-v108.js `--only v118f --only v118e`. SW cache `cutter-offline-v118g-20261229`.
+
+### v118h (2026-12-29) — surface preview placement and Tripod streaming test
+
+- Fixed the PWA "surface" 3D preview for placed stacks with an explicit `start`, such as cookie cutters: it now puts the centroid on the target, like the full preview and G-code. The primers, scriberCap and scriberHandle already matched and remain unchanged. G-code is unchanged.
+- `sh pi/job-smoke.sh 10.0.0.39 --print tripod` streams the default Tripod (paced): about 183k lines, ~15 min at ~200 lines/s with FTDI latency_timer 1. Start the simulator first from `~/Grok/cutter-es6/esp32-stream`:
+  `node pi/printer_sim.mjs --port /dev/gcode-uart --baud 115200 --speed 10000 --instant-temp --stats`
+  Node output: 182,961 lines, 6,684,955 bytes, fnv1a32 `2b8cafcf` (optional `--expect 2b8cafcf`). ESP32 libm differences may change the hash; the cap matched before. `--tripod` is still compile only.
+- SW cache `cutter-offline-v118h-20261229`.

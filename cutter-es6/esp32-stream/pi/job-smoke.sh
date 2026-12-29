@@ -6,6 +6,11 @@
 #   sh pi/job-smoke.sh 10.0.0.39 --print    also streams the duck job (paced):
 #   sh pi/job-smoke.sh 10.0.0.39 --print duck   same as --print
 #   sh pi/job-smoke.sh 10.0.0.39 --print cap    streams the compact 4-part scriberCap job (paced) instead of the duck
+#   sh pi/job-smoke.sh 10.0.0.39 --print tripod streams the default Tripod (paced) instead of the duck (v118h)
+#        about 183k lines: ~15 min at ~200 lines/s (FTDI latency_timer 1)
+#        start printer_sim.mjs first, e.g.   node pi/printer_sim.mjs --port /dev/gcode-uart --baud 115200 --speed 10000 --instant-temp --stats
+#        Tripod in Node: 182961 lines, 6684955 bytes, fnv1a32 2b8cafcf; append --expect 2b8cafcf to verify.
+#        ESP32 libm differences may change the hash (the cap matched before).
 #        start printer_sim.py first, e.g.   python3 pi/printer_sim.py --port /dev/gcode-uart --buffer 4 --speed 20000 --idle 30
 # v94: a job that does not fit the free heap is answered 503 (phase "memory", with the numbers) or, when a restart
 # would give it enough, 202 + a restart: this script then waits for the new boot and shows job.last.
@@ -68,7 +73,15 @@ if [ "$PRINT" = --print ]; then
   case "$WHAT" in
     duck) echo "duck via device library (paced stream):"; job duck $T/job-lib.json job ok,started,error ;;
     cap)  echo "scriberCap 4-part (paced stream):"; job cap $T/job-cap.json job ok,started,error ;;
-    *) echo "unknown --print target '$WHAT' (duck or cap)"; rm -rf $T; exit 1 ;;
+    tripod)
+      python3 - "$T/job-tripod.json" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p)); d.pop("start", None)
+d.update(mode="paced", printer={"filamentDiameter": 1.75})
+json.dump(d, open(p, "w"))
+PY
+      echo "tripod (paced stream, about 183k lines, ~15 min):"; job tripod $T/job-tripod.json job ok,started,error ;;
+    *) echo "unknown --print target '$WHAT' (duck, cap or tripod)"; rm -rf $T; exit 1 ;;
   esac
   for i in $(seq 1 3600); do curl -s -o $T/r $U/status; [ "$(python3 -c "import json; print(json.load(open('$T/r'))['state'])")" != running ] && break; sleep 2; done
   show final state,lines,bytes,fnv,memdiag,heap,peak

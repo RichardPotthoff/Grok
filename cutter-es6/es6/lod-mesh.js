@@ -1178,10 +1178,23 @@ export function surfaceMesh(block, printer = {}) {
     const t = blk.type;
 
     if (t === "placeat") {
-      // v114: stack already composes each part's startPose(), so pass blk.at (the stack origin) directly
-      const dest = blk.of && blk.of.type === "stack"
-        ? [blk.at[0] || 0, blk.at[1] || 0, blk.at[2] || 0, blk.at[3]]
-        : (typeof blk.destPlain === "function" ? blk.destPlain() : composePose2D(blk.at, startPoseOf(blk.of)));
+      // v114: stack already composes each part's startPose(); only compensate for an explicit stack.start (cookie cutters).
+      let dest;
+      if (blk.of && blk.of.type === "stack") {
+        const at = [blk.at[0] || 0, blk.at[1] || 0, blk.at[2] || 0, blk.at[3]];
+        dest = at;
+        const st = startPoseOf(blk.of);
+        const own = typeof blk.of.startPose === "function" ? blk.of.startPose() : [0, 0, 0, null];
+        const ox = own[0] || 0, oy = own[1] || 0, ot = own[2] || 0;
+        if (st[0] !== ox || st[1] !== oy || st[2] !== ot) {
+          const c = Math.cos(ot), s = Math.sin(ot);
+          const inv = [-(c * ox + s * oy), s * ox - c * oy, -ot, null];
+          dest = composePose2D(at, composePose2D(st, inv));
+          dest[3] = at[3];
+        }
+      } else {
+        dest = typeof blk.destPlain === "function" ? blk.destPlain() : composePose2D(blk.at, startPoseOf(blk.of));
+      }
       const childPose = composePose2D(pose, dest);
       const nextZ = blk.at && blk.at[3] != null ? blk.at[3] : (dest[3] != null ? dest[3] : pose[3]);
       childPose[3] = nextZ;
