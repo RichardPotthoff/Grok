@@ -12,8 +12,11 @@
 
 import { biarcArcsInto } from "./biarc.js"; // v118c: allocation-free, same results as computeBiarc(..., { p })
 import { line } from "./connector.js";
-import { Ata, Block, Pose, Slice, asBlock, composeInto, pose3, startPoseOf } from "./blocks.js";
+import { Ata, Block, Pose, SpokeOutlineSlice, asBlock, composeInto, pose3, startPoseOf } from "./blocks.js";
 import { computeCoolingSpeed } from "./spiral-disk.js";
+import { PathWeight } from "./path-weight.js";
+import { stepPose } from "./gcode.js";
+import { wrapPi } from "./close-path.js";
 
 /**
  * v107m: per-outline walker for one SpokeMesh.arcs() run (created there, nothing at module level).
@@ -21,8 +24,71 @@ import { computeCoolingSpeed } from "./spiral-disk.js";
  * the interface of [previous s, s]. One Slice and one accumulated Pose are reused for every spoke
  * instead of a new Slice(outline, 0, s) that walks from 0 on every spoke end.
  */
+/** M12: fixed-field per-run walker. Its Slice reuses output rows; SpokeMesh copies each row before yielding. */
+class OutlineWalker {
+  constructor(outline) {
+    this.outline = outline;
+    this.s = 0;
+    this.p = new Pose();
+    this.slice = new SpokeOutlineSlice(outline);
+    this.pose = [0, 0, 0, 0];
+  }
+}
+
 function outlineWalker(outline) {
-  return { outline, s: 0, p: new Pose(), slice: new Slice(outline, 0, 0) };
+  return new OutlineWalker(outline);
+}
+
+/** M12: reused bead state (nozzle height and layer height). */
+class BeadScratch {
+  constructor() {
+    this.z = 0;
+    this.hl = 0;
+  }
+  set(zRaw, H, layerH) {
+    this.z = Math.min(Math.max(zRaw, 0), H);
+    this.hl = Math.max(0, Math.min(layerH, H, zRaw, H + layerH - zRaw));
+    return this;
+  }
+}
+
+/** M7: arrival on the curved side just after a corner -> that corner (slit heading). */
+function snapArrival(snap, s, dist, Li) {
+  const cs = snap.s;
+  // corner copies at c + j*Li, j = floor(s/Li) or one less
+  const j = Math.floor(s / Li);
+  for (let k = 0; k < cs.length; k++) {
+    if (snap.before[k]) continue;
+    const c = cs[k];
+    for (let jj = j - 1; jj <= j; jj++) {
+      const cc = c + jj * Li;
+      if (s > cc + 1e-9 && s <= cc + dist) return cc - 1e-4;
+    }
+  }
+  return s;
+}
+
+/** M7: departure on the curved side just before a corner (or on it) -> just past the corner. */
+function snapDeparture(snap, s, dist, Li, eps) {
+  const cs = snap.s;
+  const j = Math.floor(s / Li);
+  for (let k = 0; k < cs.length; k++) {
+    if (!snap.before[k]) continue;
+    const c = cs[k];
+    for (let jj = j; jj <= j + 1; jj++) {
+      const cc = c + jj * Li;
+      if (s >= cc - dist && s <= cc + 1e-9) return cc + eps;
+    }
+  }
+  return s;
+}
+
+/** Inward outer chamfer offset at height z (mm). Same as tripod.js outerChamferAt (M11b inlined chamfer). */
+function outerChamferAt(z, H, wChamfer) {
+  if (!(wChamfer > 0)) return 0;
+  const bot = wChamfer - z;
+  const top = wChamfer - (H - z);
+  return bot > 0 ? (bot > top ? bot : top) : (top > 0 ? top : 0);
 }
 
 export class SpokeMesh extends Block {
@@ -45,6 +111,8 @@ export class SpokeMesh extends Block {
    * @param {number} [opts.pitchI]      unused; z is turns-based
    * @param {number} [opts.wo]          outer bead width
    * @param {number} [opts.wi]          inner bead width
+   * @param {ArrayLike<number>|PathWeight} [opts.ostretch] outer per-arc stretch factors (or PathWeight)
+   * @param {ArrayLike<number>|PathWeight} [opts.istretch] inner per-arc stretch factors (or PathWeight)
    */
   constructor(opts = {}, fields = {}) {
     super("spokemesh", fields);
@@ -65,6 +133,14 @@ export class SpokeMesh extends Block {
     this.wi = Number(opts.wi) || 0.5;
     this.pitchO = opts.pitchO;
     this.pitchI = opts.pitchI;
+    this.ostretch = opts.ostretch || null;
+    this.istretch = opts.istretch || null;
+    // M7: opt-in (Tripod). Snap inner spoke ends that land on the curved side of a
+    // -90° inner corner (within innerCornerSnapDist mm) onto the slit side of the
+    // corner, so the inner ATA fillet stays tangent to the slit instead of
+    // sweeping ~2.5 rad across it.
+    this.innerCornerSnap = opts.innerCornerSnap === true;
+    this.innerCornerSnapDist = Number(opts.innerCornerSnapDist) > 0 ? Number(opts.innerCornerSnapDist) : 0.6;
     this._opose = [0, 0, 0, 0];
     this._ipose = [0, 0, 0, 0];
     this._tmp = [0, 0, 0, 0];
@@ -79,24 +155,39 @@ export class SpokeMesh extends Block {
     const Li = this.iline.length(ctx);
     if (!(Lo > 0) || !(Li > 0)) return;
 
+    // Optional variable spoke spacing via PathWeight (hingebot mesh_transformer).
+    // Weighted position maps to physical arc length via sAt(...), then physical fillet
+    // gaps go/gi are applied in mm so fillets keep constant physical size.
+    const pwO = this.ostretch
+      ? (this.ostretch instanceof PathWeight ? this.ostretch : PathWeight.fromStretch(this.oline, this.ostretch, ctx))
+      : null;
+    const pwI = this.istretch
+      ? (this.istretch instanceof PathWeight ? this.istretch : PathWeight.fromStretch(this.iline, this.istretch, ctx))
+      : null;
+    if ((pwO && !(pwO.totalWeight > 0)) || (pwI && !(pwI.totalWeight > 0))) return;
+    const curO = pwO ? pwO.cursor(true) : null;
+    const curI = pwI ? pwI.cursor(true) : null;
+    const Wo = pwO ? pwO.totalWeight : Lo;
+    const Wi = pwI ? pwI.totalWeight : Li;
+
     // Same height per turn on both outlines. m turns complete one
-    // pattern and rise by hl, so z = (parameter / L) * (hl / m).
-    // Using emitted length instead made the hub (more gaps relative
-    // to its length) fall behind the rim.
+    // pattern and rise by hl, so z = (turn_phase) * (hl / m).
+    // With stretch, turn_phase = W(s) / totalWeight so outer & inner stay in z-sync.
     const zPerTurn = this.hl / this.m;
-    const zOf = (s, L) => (s / L) * zPerTurn;
+    const zOfO = curO ? (s) => (curO.weightAt(s) / Wo) * zPerTurn : (s) => (s / Lo) * zPerTurn;
+    const zOfI = curI ? (s) => (curI.weightAt(s) / Wi) * zPerTurn : (s) => (s / Li) * zPerTurn;
     // Uncorrected z may run past H. Nozzle holds at H; bead height
     // ramps 0→hl on the first layer and hl→0 on the extra m turns.
-    const bead = (zRaw) => {
-      const z = Math.min(Math.max(zRaw, 0), this.H);
-      const hl = Math.max(0, Math.min(this.hl, this.H, zRaw, this.H + this.hl - zRaw));
-      return { z, hl };
-    };
+    const beadA = new BeadScratch();
+    const beadB = new BeadScratch();
+    const bead = (zRaw) => beadA.set(zRaw, this.H, this.hl);
+    const bead2 = (zRaw) => beadB.set(zRaw, this.H, this.hl);
     const go = this.rfo * this.gfo;
     const gi = this.rfi * this.gfi;
     const tansa = Math.tan(this.sa);
-    const dlo = (Lo * this.m + this.hl * tansa) / (this.n * this.m);
-    const dli = (Li * this.m + this.hl * tansa * Li / Lo) / (this.n * this.m);
+    const driftTurns = (this.hl * tansa) / Lo;
+    const dwo = curO ? (Wo * (this.m + driftTurns)) / (this.n * this.m) : (Lo * this.m + this.hl * tansa) / (this.n * this.m);
+    const dwi = curI ? (Wi * (this.m + driftTurns)) / (this.n * this.m) : (Li * this.m + this.hl * tansa * Li / Lo) / (this.n * this.m);
     // +1 pattern (n iterations) so the last m turns taper at z = H
     const nl = Math.max(1, Math.round(this.H / this.hl));
     const extra = {};
@@ -107,146 +198,211 @@ export class SpokeMesh extends Block {
 
     yield* line([0, 0, 0, 0], this.ostart, { width: 0 }).arcs(ctx);
 
+    // M11b: Tripod outer-chamfer scratch (per run; only used when a subclass sets wChamfer > 0)
+    const chOn = this.wChamfer > 0;
+    const chPose = chOn ? [0, 0, 0, 0] : null;
+    const chStep = chOn ? [0, 0, 0] : null;
+    const chTurnRes = chOn ? [0, 0, { width: 0, dz: 0 }] : null;
+
+    let wo = dwo * 0.5;
     let lo = 0;
-    let lo1 = dlo * 0.5 - go;
+    let lo1 = (curO ? curO.sAt(wo) : wo) - go;
     let zO = this.ostart[3] || 0;
     let zI = this.istart[3] || 0;
-    // v118c: inlined _outline (no nested generator)
-    if (!(lo1 > lo)) zO = bead(zOf(lo, Lo)).z;
-    else {
-      let z = zO;
-      let s = lo;
-      const sl = wO.slice;
-      sl.from = lo; sl.to = lo1;
-      for (const arc of sl.arcs(ctx)) {
-        const len = arc[0];
-        s += len;
-        const b1 = bead(zOf(s, Lo));
-        const hl0 = bead(zOf(s - len, Lo)).hl;
-        extra.width = this.wo;
-        extra.dw = 0;
-        extra.hl = (hl0 + b1.hl) / 2;
-        extra.dhl = b1.hl - hl0;
-        extra.dz = b1.z - z;
-        result[0] = len;
-        result[1] = arc[1];
-        result[2] = extra;
-        yield result;
-        z = b1.z;
-      }
-      zO = z;
-    }
-    lo = lo1;
 
-    let li = dli * 2 + gi;
-    zI = bead(zOf(li, Li)).z;
+    let wi, li, snap;
+    let snapD;
+    const snapEps = 1e-4;
+    let liPrev = 0; // lower bound: previous departure (outline stays monotone)
 
-    for (let i = 0; i < this.n * (nl + 1); i++) {
-      const bO = bead(zOf(lo, Lo));
-      const bI = bead(zOf(li, Li));
-      zO = bO.z;
-      zI = bI.z;
-      this._poseAt(wO, this.ostart, lo, zO, this._opose, ctx);
-      this._poseAt(wI, this.istart, li, zI, this._ipose, ctx);
-      // v118c: inlined _spoke (no nested generator)
-      {
-        spoke.init(this._opose, this._ipose, this.rfo, -this.rfi, Infinity);
-        const kids = spoke.children;
-        let total = 0;
-        for (let j = 0; j < 3; j++) total += Math.abs(kids[j].s);
-        const dz = this._ipose[3] - this._opose[3];
-        const dw = this.wi - this.wo;
-        const dhl = bI.hl - bO.hl;
-        const wMid = (this.wo + this.wi) / 2;
-        const hlMid = (bO.hl + bI.hl) / 2;
-        let acc = 0;
-        for (let j = 0; j < 3; j++) {
-          const len = kids[j].s, da = kids[j].dtheta;
-          if (len === 0 && da === 0) continue; // unused (zeroed) arc
-          const f0 = total > 0 ? acc / total : 0;
-          const f1 = total > 0 ? (acc + Math.abs(len)) / total : 1;
-          extra.width = wMid + (0.5 * (f0 + f1) - 0.5) * dw;
-          extra.dw = dw * (f1 - f0);
-          extra.hl = hlMid + (0.5 * (f0 + f1) - 0.5) * dhl;
-          extra.dhl = dhl * (f1 - f0);
-          extra.dz = dz * (f1 - f0);
-          result[0] = len;
-          result[1] = da;
-          result[2] = extra;
-          yield result;
-          acc += Math.abs(len);
+    // The first pass emits the initial outer outline through the same streaming loop.
+    for (let i = -1; i === -1 || i < this.n * (nl + 1); i++) {
+      let lo2;
+      if (i === -1) {
+        lo2 = lo1;
+      } else {
+        if (snap) {
+          const a = snapArrival(snap, li, snapD, Li);
+          if (a < li && a >= liPrev) li = a;
         }
+        const bO = bead(zOfO(lo));
+        const bI = bead2(zOfI(li));
+        zO = bO.z;
+        zI = bI.z;
+        this._poseAt(wO, this.ostart, lo, zO, this._opose, ctx);
+        this._poseAt(wI, this.istart, li, zI, this._ipose, ctx);
+        // v118c: inlined _spoke (no nested generator)
+        {
+          spoke.init(this._opose, this._ipose, this.rfo, -this.rfi, Infinity);
+          const kids = spoke.children;
+          let total = 0;
+          for (let j = 0; j < 3; j++) total += Math.abs(kids[j].s);
+          const dz = this._ipose[3] - this._opose[3];
+          const dw = this.wi - this.wo;
+          const dhl = bI.hl - bO.hl;
+          const wMid = (this.wo + this.wi) / 2;
+          const hlMid = (bO.hl + bI.hl) / 2;
+          let acc = 0;
+          for (let j = 0; j < 3; j++) {
+            const len = kids[j].s;
+            if (fillSpokeSegment(result, extra, kids[j], acc, total, wMid, dw, hlMid, dhl, dz)) yield result;
+            acc += Math.abs(len);
+          }
+        }
+
+        wi += dwi;
+        let li1 = Math.max(li, (curI ? curI.sAt(wi) : wi) - gi);
+        if (snap) {
+          const d = snapDeparture(snap, li1, snapD, Li, snapEps);
+          if (d > li1) {
+            // do not move the departure past the next arrival
+            const wiN = wi + (this.m - 1) * dwi;
+            const liN = Math.max(li1, (curI ? curI.sAt(wiN) : wiN) + gi);
+            if (d <= liN) li1 = d;
+          }
+        }
+        // v118c: inlined _outline (no nested generator)
+        if (!(li1 > li)) zI = bead(zOfI(li)).z;
+        else {
+          let z = zI;
+          let s = li;
+          const sl = wI.slice;
+          sl.from = li; sl.to = li1;
+          for (const arc of sl.arcs(ctx)) {
+            const len = arc[0];
+            s += len;
+            const b1 = bead2(zOfI(s));
+            const hl0 = bead(zOfI(s - len)).hl;
+            extra.width = this.wi;
+            extra.dw = 0;
+            extra.hl = (hl0 + b1.hl) / 2;
+            extra.dhl = b1.hl - hl0;
+            extra.dz = b1.z - z;
+            result[0] = len;
+            result[1] = arc[1];
+            result[2] = extra;
+            yield result;
+            z = b1.z;
+          }
+          zI = z;
+        }
+        li = li1;
+        liPrev = li1;
+
+        wo += (this.m - 1) * dwo;
+        lo = Math.max(lo, (curO ? curO.sAt(wo) : wo) + go);
+        const bO2 = bead(zOfO(lo));
+        const bI2 = bead2(zOfI(li));
+        zO = bO2.z;
+        zI = bI2.z;
+        this._poseAt(wO, this.ostart, lo, zO, this._opose, ctx);
+        this._poseAt(wI, this.istart, li, zI, this._ipose, ctx);
+        // v118c: inlined _spoke (no nested generator)
+        {
+          spoke.init(this._ipose, this._opose, -this.rfi, this.rfo, Infinity);
+          const kids = spoke.children;
+          let total = 0;
+          for (let j = 0; j < 3; j++) total += Math.abs(kids[j].s);
+          const dz = this._opose[3] - this._ipose[3];
+          const dw = this.wo - this.wi;
+          const dhl = bO2.hl - bI2.hl;
+          const wMid = (this.wi + this.wo) / 2;
+          const hlMid = (bI2.hl + bO2.hl) / 2;
+          let acc = 0;
+          for (let j = 0; j < 3; j++) {
+            const len = kids[j].s;
+            if (fillSpokeSegment(result, extra, kids[j], acc, total, wMid, dw, hlMid, dhl, dz)) yield result;
+            acc += Math.abs(len);
+          }
+        }
+        wo += dwo;
+        lo2 = Math.max(lo, (curO ? curO.sAt(wo) : wo) - go);
       }
 
-      const li1 = li + dli - 2 * gi;
+      let chDo = false;
+      let chDStart = 0;
+      if (chOn && lo2 > lo) {
+        const zS = bead(zOfO(lo)).z;
+        const zE = bead(zOfO(lo2)).z;
+        chDStart = outerChamferAt(Math.min(this.H, zS + this.hlStart), this.H, this.wChamfer);
+        const chDEnd = outerChamferAt(Math.min(this.H, zE + this.hlStart), this.H, this.wChamfer);
+        chDo = !(chDStart === 0 && chDEnd === 0);
+      }
       // v118c: inlined _outline (no nested generator)
-      if (!(li1 > li)) zI = bead(zOf(li, Li)).z;
-      else {
-        let z = zI;
-        let s = li;
-        const sl = wI.slice;
-        sl.from = li; sl.to = li1;
-        for (const arc of sl.arcs(ctx)) {
-          const len = arc[0];
-          s += len;
-          const b1 = bead(zOf(s, Li));
-          const hl0 = bead(zOf(s - len, Li)).hl;
-          extra.width = this.wi;
-          extra.dw = 0;
-          extra.hl = (hl0 + b1.hl) / 2;
-          extra.dhl = b1.hl - hl0;
-          extra.dz = b1.z - z;
-          result[0] = len;
-          result[1] = arc[1];
-          result[2] = extra;
-          yield result;
-          z = b1.z;
+      if (!(lo2 > lo)) zO = bead(zOfO(lo)).z;
+      else if (chDo) {
+        // M11b: Tripod outer chamfer (was ChamferedSpokeMesh._outline, dead once v118c inlined _outline).
+        // Same steps as that override; base _poseAt via SpokeMesh.prototype so the subclass pose offset is not applied twice.
+        {
+          const chA = lo, chB = lo2;
+          const zStart = bead(zOfO(chA)).z;
+          const pBuf = chPose;
+          SpokeMesh.prototype._poseAt.call(this, wO, this.ostart, chA, zStart, pBuf, ctx);
+          const step = chStep;
+          step[0] = pBuf[0];
+          step[1] = pBuf[1];
+          step[2] = pBuf[2];
+          let cx = step[0] - chDStart * Math.sin(step[2]);
+          let cy = step[1] + chDStart * Math.cos(step[2]);
+          let cth = step[2];
+          let z = zO;
+          let s = chA;
+          const sl = wO.slice;
+          sl.from = chA;
+          sl.to = chB;
+          for (const arc of sl.arcs(ctx)) {
+            const len = arc[0];
+            const da = arc[1];
+            if (Math.abs(len) < 1e-12 && Math.abs(da) < 1e-12) continue;
+            const k = Math.max(1, Math.ceil(Math.abs(len) / 0.5), Math.ceil(Math.abs(da) / 0.15));
+            const ds = len / k;
+            const dda = da / k;
+            for (let j = 0; j < k; j++) {
+              const s0 = s;
+              s += ds;
+              stepPose(step, ds, dda);
+              const b0 = bead(zOfO(s0));
+              const b1 = bead2(zOfO(s));
+              const zEff = Math.min(this.H, b1.z + this.hlStart);
+              const d1 = outerChamferAt(zEff, this.H, this.wChamfer);
+              const tx = step[0] - d1 * Math.sin(step[2]);
+              const ty = step[1] + d1 * Math.cos(step[2]);
+              const dx = tx - cx;
+              const dy = ty - cy;
+              const segLen = Math.hypot(dx, dy);
+              if (segLen > 1e-12) {
+                const segH = Math.atan2(dy, dx);
+                const dth = wrapPi(segH - cth);
+                if (Math.abs(dth) > 1e-12) {
+                  chTurnRes[1] = dth;
+                  yield chTurnRes;
+                  cth = segH;
+                }
+                extra.width = this.wo;
+                extra.dw = 0;
+                extra.hl = (b0.hl + b1.hl) * 0.5;
+                extra.dhl = b1.hl - b0.hl;
+                extra.dz = b1.z - z;
+                result[0] = segLen;
+                result[1] = 0;
+                result[2] = extra;
+                yield result;
+                cx = tx;
+                cy = ty;
+                z = b1.z;
+              } else if (Math.abs(b1.z - z) > 1e-12) {
+                z = b1.z;
+              }
+            }
+          }
+          const finalTurn = wrapPi(step[2] - cth);
+          if (Math.abs(finalTurn) > 1e-12) {
+            chTurnRes[1] = finalTurn;
+            yield chTurnRes;
+          }
+          zO = z;
         }
-        zI = z;
-      }
-      li = li1;
-
-      lo += (this.m - 1) * dlo + 2 * go;
-      const bO2 = bead(zOf(lo, Lo));
-      const bI2 = bead(zOf(li, Li));
-      zO = bO2.z;
-      zI = bI2.z;
-      this._poseAt(wO, this.ostart, lo, zO, this._opose, ctx);
-      this._poseAt(wI, this.istart, li, zI, this._ipose, ctx);
-      // v118c: inlined _spoke (no nested generator)
-      {
-        spoke.init(this._ipose, this._opose, -this.rfi, this.rfo, Infinity);
-        const kids = spoke.children;
-        let total = 0;
-        for (let j = 0; j < 3; j++) total += Math.abs(kids[j].s);
-        const dz = this._opose[3] - this._ipose[3];
-        const dw = this.wo - this.wi;
-        const dhl = bO2.hl - bI2.hl;
-        const wMid = (this.wi + this.wo) / 2;
-        const hlMid = (bI2.hl + bO2.hl) / 2;
-        let acc = 0;
-        for (let j = 0; j < 3; j++) {
-          const len = kids[j].s, da = kids[j].dtheta;
-          if (len === 0 && da === 0) continue; // unused (zeroed) arc
-          const f0 = total > 0 ? acc / total : 0;
-          const f1 = total > 0 ? (acc + Math.abs(len)) / total : 1;
-          extra.width = wMid + (0.5 * (f0 + f1) - 0.5) * dw;
-          extra.dw = dw * (f1 - f0);
-          extra.hl = hlMid + (0.5 * (f0 + f1) - 0.5) * dhl;
-          extra.dhl = dhl * (f1 - f0);
-          extra.dz = dz * (f1 - f0);
-          result[0] = len;
-          result[1] = da;
-          result[2] = extra;
-          yield result;
-          acc += Math.abs(len);
-        }
-      }
-
-      const lo2 = lo + dlo - 2 * go;
-      // v118c: inlined _outline (no nested generator)
-      if (!(lo2 > lo)) zO = bead(zOf(lo, Lo)).z;
-      else {
+      } else {
         let z = zO;
         let s = lo;
         const sl = wO.slice;
@@ -254,8 +410,8 @@ export class SpokeMesh extends Block {
         for (const arc of sl.arcs(ctx)) {
           const len = arc[0];
           s += len;
-          const b1 = bead(zOf(s, Lo));
-          const hl0 = bead(zOf(s - len, Lo)).hl;
+          const b1 = bead2(zOfO(s));
+          const hl0 = bead(zOfO(s - len)).hl;
           extra.width = this.wo;
           extra.dw = 0;
           extra.hl = (hl0 + b1.hl) / 2;
@@ -269,9 +425,20 @@ export class SpokeMesh extends Block {
         }
         zO = z;
       }
+      if (i === -1) {
+        lo = Math.max(0, lo1);
+        wi = dwi * 2;
+        li = Math.max(0, (curI ? curI.sAt(wi) : wi) + gi);
+        zI = bead(zOfI(li)).z;
+        // M7 corner snap tables (per run; null when disabled)
+        snap = this.innerCornerSnap ? this._innerCorners(ctx, Li) : null;
+        snapD = this.innerCornerSnapDist;
+        continue;
+      }
       lo = lo2;
-      li += (this.m - 1) * dli + 2 * gi;
-      if (zOf(lo, Lo) > this.H + this.hl && zOf(li, Li) > this.H + this.hl) break;
+      wi += (this.m - 1) * dwi;
+      li = Math.max(li, (curI ? curI.sAt(wi) : wi) + gi);
+      if (zOfO(lo) > this.H + this.hl && zOfI(li) > this.H + this.hl) break;
     }
   }
 
@@ -323,21 +490,45 @@ export class SpokeMesh extends Block {
     const hlMid = (hlFrom + hlTo) / 2;
     let acc = 0;
     for (let j = 0; j < 3; j++) {
-      const len = kids[j].s, da = kids[j].dtheta;
-      if (len === 0 && da === 0) continue; // unused (zeroed) arc
-      const f0 = total > 0 ? acc / total : 0;
-      const f1 = total > 0 ? (acc + Math.abs(len)) / total : 1;
-      extra.width = wMid + (0.5 * (f0 + f1) - 0.5) * dw;
-      extra.dw = dw * (f1 - f0);
-      extra.hl = hlMid + (0.5 * (f0 + f1) - 0.5) * dhl;
-      extra.dhl = dhl * (f1 - f0);
-      extra.dz = dz * (f1 - f0);
-      result[0] = len;
-      result[1] = da;
-      result[2] = extra;
-      yield result;
+      const len = kids[j].s;
+      if (fillSpokeSegment(result, extra, kids[j], acc, total, wMid, dw, hlMid, dhl, dz)) yield result;
       acc += Math.abs(len);
     }
+  }
+
+  /**
+   * M7: -90° corners of the inner outline (zero-length turns of about -pi/2).
+   * Returns { s: number[], before: number[] } where before[k]=1 if the
+   * curved side is before the corner (straight slit after), 0 if curved after.
+   */
+  _innerCorners(ctx, Li) {
+    const lens = [];
+    const das = [];
+    for (const arc of this.iline.arcs(ctx)) {
+      lens.push(Math.abs(arc[0]));
+      das.push(arc[1]);
+    }
+    const cs = [];
+    const cb = [];
+    const nA = lens.length;
+    let acc = 0;
+    for (let k = 0; k < nA; k++) {
+      if (lens[k] < 1e-9 && Math.abs(das[k] + Math.PI / 2) < 0.05) {
+        // neighbour arcs (skip other zero-length turns)
+        let p = k - 1;
+        for (let t = 0; t < nA && lens[(p + nA) % nA] < 1e-9; t++) p--;
+        let q = k + 1;
+        for (let t = 0; t < nA && lens[q % nA] < 1e-9; t++) q++;
+        const prevCurved = Math.abs(das[(p + nA) % nA]) > 1e-9;
+        const nextCurved = Math.abs(das[q % nA]) > 1e-9;
+        if (prevCurved !== nextCurved) {
+          cs.push(acc);
+          cb.push(prevCurved ? 1 : 0);
+        }
+      }
+      acc += lens[k];
+    }
+    return { s: cs, before: cb, Li };
   }
 
   /** Write the pose at arc length `s` (plus start pose and z) into `out`. */
@@ -355,7 +546,29 @@ export class SpokeMesh extends Block {
     }
     w.s = Math.max(s, 0);
     const iface = w.p;
-    composeInto(this._tmp, start, iface);
+    if (w.pose) {
+      // M12: same conversion as pose3(Pose), written into per-run scratch.
+      const q = w.pose;
+      q[0] = iface.x ?? 0;
+      q[1] = iface.y ?? 0;
+      q[2] = iface.th ?? 0;
+      q[3] = iface.z ?? 0;
+      const a = start;
+      const outT = this._tmp;
+      if (a && typeof a.length === "number" && a.length >= 3 && typeof a[0] === "number") {
+        const c = Math.cos(a[2]);
+        const sn = Math.sin(a[2]);
+        const dx = a[0] + c * q[0] - sn * q[1];
+        const dy = a[1] + sn * q[0] + c * q[1];
+        const dth = a[2] + q[2];
+        const dz = (a[3] || 0) + (q[3] || 0);
+        outT[0] = dx; outT[1] = dy; outT[2] = dth; outT[3] = dz;
+      } else {
+        composeInto(outT, start, q);
+      }
+    } else {
+      composeInto(this._tmp, start, iface);
+    }
     out[0] = this._tmp[0];
     out[1] = this._tmp[1];
     out[2] = this._tmp[2];
@@ -1026,47 +1239,23 @@ export class ProfiledSpokeMesh extends Block {
         const f0 = total > 1e-12 ? Math.abs(s0) / total : 0.5;
         const f1 = 1 - f0;
         if (Math.abs(s0) > 1e-12 || Math.abs(da0) > 1e-12) {
-          const e = buf[cnt][2];
-          e.speed = spd;
-          e.width = width; e.dw = 0;
-          e.hl = hlA + dhl * (f0 * 0.5); e.dhl = dhl * f0;
-          e.dz = dz * f0;
-          buf[cnt][0] = s0; buf[cnt][1] = da0;
-          cnt++;
+          cnt = fillRimRow(buf, cnt, spd, width, 0, hlA + dhl * (f0 * 0.5), dhl * f0, dz * f0, s0, da0);
         }
         if (Math.abs(s1) > 1e-12 || Math.abs(da1) > 1e-12) {
-          const e = buf[cnt][2];
-          e.speed = spd;
-          e.width = width; e.dw = 0;
-          e.hl = hlA + dhl * (f0 + f1 * 0.5); e.dhl = dhl * f1;
-          e.dz = dz * f1;
-          buf[cnt][0] = s1; buf[cnt][1] = da1;
-          cnt++;
+          cnt = fillRimRow(buf, cnt, spd, width, 0, hlA + dhl * (f0 + f1 * 0.5), dhl * f1, dz * f1, s1, da1);
         }
       } else {
         // Fallback chord turn-line-turn
         const aim = Math.atan2(ry, rx);
         if (Math.abs(aim) > 1e-12) {
-          const e = buf[cnt][2];
-          e.speed = spd;
-          e.width = width; e.dw = 0; e.hl = hlA; e.dhl = 0; e.dz = 0;
-          buf[cnt][0] = 0; buf[cnt][1] = aim;
-          cnt++;
+          cnt = fillRimRow(buf, cnt, spd, width, 0, hlA, 0, 0, 0, aim);
         }
         {
-          const e = buf[cnt][2];
-          e.speed = spd;
-          e.width = width; e.dw = 0; e.hl = 0.5 * (hlA + hlB); e.dhl = dhl; e.dz = dz;
-          buf[cnt][0] = chord; buf[cnt][1] = 0;
-          cnt++;
+          cnt = fillRimRow(buf, cnt, spd, width, 0, 0.5 * (hlA + hlB), dhl, dz, chord, 0);
         }
         const tail = wrapPiLocal(dh - aim);
         if (Math.abs(tail) > 1e-12) {
-          const e = buf[cnt][2];
-          e.speed = spd;
-          e.width = width; e.dw = 0; e.hl = hlB; e.dhl = 0; e.dz = 0;
-          buf[cnt][0] = 0; buf[cnt][1] = tail;
-          cnt++;
+          cnt = fillRimRow(buf, cnt, spd, width, 0, hlB, 0, 0, 0, tail);
         }
       }
       return cnt;
@@ -1300,39 +1489,20 @@ export class ProfiledHelix extends Block {
         const f0 = total > 1e-12 ? Math.abs(s0) / total : 0.5;
         const f1 = 1 - f0;
         if (Math.abs(s0) > 1e-12 || Math.abs(da0) > 1e-12) {
-          buf[cnt][2].speed = spd;
-          buf[cnt][2].width = wA + 0.5 * dWid * f0; buf[cnt][2].dw = dWid * f0;
-          buf[cnt][2].hl = hlA + dhl * (f0 * 0.5); buf[cnt][2].dhl = dhl * f0;
-          buf[cnt][2].dz = dz * f0;
-          buf[cnt][0] = s0; buf[cnt][1] = da0; 
-          cnt++;
+          cnt = fillRimRow(buf, cnt, spd, wA + 0.5 * dWid * f0, dWid * f0, hlA + dhl * (f0 * 0.5), dhl * f0, dz * f0, s0, da0);
         }
         if (Math.abs(s1) > 1e-12 || Math.abs(da1) > 1e-12) {
-          buf[cnt][2].speed = spd;
-          buf[cnt][2].width = wA + dWid * (f0 + 0.5 * f1); buf[cnt][2].dw = dWid * f1;
-          buf[cnt][2].hl = hlA + dhl * (f0 + f1 * 0.5); buf[cnt][2].dhl = dhl * f1;
-          buf[cnt][2].dz = dz * f1;
-          buf[cnt][0] = s1; buf[cnt][1] = da1; 
-          cnt++;
+          cnt = fillRimRow(buf, cnt, spd, wA + dWid * (f0 + 0.5 * f1), dWid * f1, hlA + dhl * (f0 + f1 * 0.5), dhl * f1, dz * f1, s1, da1);
         }
       } else {
         const aim = Math.atan2(ry, rx);
         if (Math.abs(aim) > 1e-12) {
-          buf[cnt][2].speed = spd;
-          buf[cnt][2].width = wA; buf[cnt][2].dw = 0; buf[cnt][2].hl = hlA; buf[cnt][2].dhl = 0; buf[cnt][2].dz = 0;
-          buf[cnt][0] = 0; buf[cnt][1] = aim; 
-          cnt++;
+          cnt = fillRimRow(buf, cnt, spd, wA, 0, hlA, 0, 0, 0, aim);
         }
-        buf[cnt][2].speed = spd;
-          buf[cnt][2].width = wMid; buf[cnt][2].dw = dWid; buf[cnt][2].hl = 0.5 * (hlA + hlB); buf[cnt][2].dhl = dhl; buf[cnt][2].dz = dz;
-        buf[cnt][0] = chord; buf[cnt][1] = 0; 
-        cnt++;
+        cnt = fillRimRow(buf, cnt, spd, wMid, dWid, 0.5 * (hlA + hlB), dhl, dz, chord, 0);
         const tail = wrapPiLocal(dh - aim);
         if (Math.abs(tail) > 1e-12) {
-          buf[cnt][2].speed = spd;
-          buf[cnt][2].width = wB; buf[cnt][2].dw = 0; buf[cnt][2].hl = hlB; buf[cnt][2].dhl = 0; buf[cnt][2].dz = 0;
-          buf[cnt][0] = 0; buf[cnt][1] = tail; 
-          cnt++;
+          cnt = fillRimRow(buf, cnt, spd, wB, 0, hlB, 0, 0, 0, tail);
         }
       }
       return cnt;
@@ -1368,4 +1538,31 @@ export class ProfiledHelix extends Block {
 /** v114: profiledHelix(opts) — single-wall continuous rising helix driven by polar r(phi, z). */
 export function profiledHelix(opts = {}) {
   return new ProfiledHelix(opts);
+}
+
+// Fill one spoke segment without creating another streaming generator.
+function fillSpokeSegment(result, extra, kid, acc, total, wMid, dw, hlMid, dhl, dz) {
+  const len = kid.s, da = kid.dtheta;
+  if (len === 0 && da === 0) return false; // unused (zeroed) arc
+  const f0 = total > 0 ? acc / total : 0;
+  const f1 = total > 0 ? (acc + Math.abs(len)) / total : 1;
+  extra.width = wMid + (0.5 * (f0 + f1) - 0.5) * dw;
+  extra.dw = dw * (f1 - f0);
+  extra.hl = hlMid + (0.5 * (f0 + f1) - 0.5) * dhl;
+  extra.dhl = dhl * (f1 - f0);
+  extra.dz = dz * (f1 - f0);
+  result[0] = len;
+  result[1] = da;
+  result[2] = extra;
+  return true;
+}
+
+function fillRimRow(buf, cnt, spd, width, dw, hl, dhl, dz, len, da) {
+  const row = buf[cnt], e = row[2];
+  e.speed = spd;
+  e.width = width; e.dw = dw;
+  e.hl = hl; e.dhl = dhl;
+  e.dz = dz;
+  row[0] = len; row[1] = da;
+  return cnt + 1;
 }

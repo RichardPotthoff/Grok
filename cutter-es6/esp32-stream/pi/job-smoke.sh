@@ -2,6 +2,7 @@
 # v92/v94 smoke test against a real board (from the Pi or any machine with curl + python3 on the same Wi-Fi):
 # the /scripts store and POST /job, with the memory numbers the ESP32 reports for each compile.
 #   sh pi/job-smoke.sh 10.0.0.39            store + compile only (start:false; nothing goes to the printer)
+#   sh pi/job-smoke.sh 10.0.0.39 --tripod   only the default Tripod, compile only (v118g)
 #   sh pi/job-smoke.sh 10.0.0.39 --print    also streams the duck job (paced):
 #   sh pi/job-smoke.sh 10.0.0.39 --print duck   same as --print
 #   sh pi/job-smoke.sh 10.0.0.39 --print cap    streams the compact 4-part scriberCap job (paced) instead of the duck
@@ -36,6 +37,10 @@ job() { # job <label> <request: json file for POST /job, or a /run?... path> <fi
 }
 curl -s -m 5 -o /dev/null $U/status || { echo "cannot reach $U/status (board address? same Wi-Fi?)"; rm -rf $T; exit 1; }
 echo "status:";        curl -s -o $T/r $U/status; show status state,memdiag,heap
+if [ "$PRINT" = --tripod ]; then
+  echo "tripod (compile only):"; job tripod $T/job-tripod.json job
+  rm -rf $T; exit 0
+fi
 echo "PUT duck.js:";   curl -s -o $T/r -X PUT --data-binary @$T/duck.js $U/scripts/duck.js; show put ok,name,size,total,used,error
 echo "GET /scripts:";  curl -s -o $T/r $U/scripts; show list scripts,total,used
 echo "syntax error:";  job syntax $T/job-syntax.json job ok,error
@@ -57,6 +62,7 @@ PY
 echo "spiralDisk + conical annulus, Math.pow / Math.cbrt (compile only):"; job spiral $T/job-spiral.json job
 echo "scriberCap 4-part (compile only):"; job cap $T/job-cap-nostart.json job
 echo "scriberHandle (compile only):"; job handle $T/job-handle.json job
+echo "tripod (compile only):"; job tripod $T/job-tripod.json job
 WHAT=${3:-duck}
 if [ "$PRINT" = --print ]; then
   case "$WHAT" in

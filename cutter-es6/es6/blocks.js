@@ -285,55 +285,91 @@ export function placeCircle(circle, pose) {
 }
 
 /**
- * Minimum circle of a point set (Welzl). The circle of a path of minor arcs
+ * Minimum circle of a point set (Welzl, iterative). The circle of a path of minor arcs
  * is the circle of its endpoints and crowns, so it touches the path.
+ *
+ * M8: randomized-incremental Welzl as three nested loops (no recursion, so Tripod/Capstan-sized
+ * meshes with >100k points cannot overflow the JS stack). Points are copied into one per-call
+ * interleaved Float64Array and shuffled in place with a fixed-seed LCG local to the call, so the
+ * result is deterministic. The circle is carried in locals (cx, cy, cr); the hot loops allocate nothing.
  */
 export function mec(points) {
-  const P = points.filter((p) => p && Number.isFinite(p.x) && Number.isFinite(p.y));
-  if (!P.length) return { cx: 0, cy: 0, r: 0 };
-  for (let i = P.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const t = P[i];
-    P[i] = P[j];
-    P[j] = t;
+  const len = points.length;
+  let n = 0;
+  for (let i = 0; i < len; i++) {
+    const p = points[i];
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) n++;
   }
-  return welzl(P, [], P.length);
-}
-
-function welzl(P, R, n) {
-  if (n === 0 || R.length === 3) return circleOf(R);
-  const p = P[n - 1];
-  const c = welzl(P, R, n - 1);
-  if (Math.hypot(p.x - c.cx, p.y - c.cy) <= c.r + 1e-8) return c;
-  return welzl(P, R.concat(p), n - 1);
-}
-
-function circleOf(R) {
-  if (!R.length) return { cx: 0, cy: 0, r: 0 };
-  if (R.length === 1) return { cx: R[0].x, cy: R[0].y, r: 0 };
-  if (R.length === 2) {
-    return {
-      cx: (R[0].x + R[1].x) / 2,
-      cy: (R[0].y + R[1].y) / 2,
-      r: Math.hypot(R[1].x - R[0].x, R[1].y - R[0].y) / 2,
-    };
+  if (n === 0) return { cx: 0, cy: 0, r: 0 };
+  const P = new Float64Array(2 * n);
+  let m = 0;
+  for (let i = 0; i < len; i++) {
+    const p = points[i];
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+      P[2 * m] = p.x;
+      P[2 * m + 1] = p.y;
+      m++;
+    }
   }
-  const a = R[0];
-  const b = R[1];
-  const c = R[2];
-  const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
-  if (Math.abs(d) < 1e-12) return circleOf([a, b]);
-  const ux =
-    ((a.x * a.x + a.y * a.y) * (b.y - c.y) +
-      (b.x * b.x + b.y * b.y) * (c.y - a.y) +
-      (c.x * c.x + c.y * c.y) * (a.y - b.y)) /
-    d;
-  const uy =
-    ((a.x * a.x + a.y * a.y) * (c.x - b.x) +
-      (b.x * b.x + b.y * b.y) * (a.x - c.x) +
-      (c.x * c.x + c.y * c.y) * (b.x - a.x)) /
-    d;
-  return { cx: ux, cy: uy, r: Math.hypot(a.x - ux, a.y - uy) };
+  // Deterministic Fisher-Yates shuffle (Numerical Recipes LCG, fixed seed).
+  let seed = 0x2545f491;
+  for (let i = n - 1; i > 0; i--) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const j = Math.floor((seed / 4294967296) * (i + 1));
+    const a = 2 * i;
+    const b = 2 * j;
+    let t = P[a];
+    P[a] = P[b];
+    P[b] = t;
+    t = P[a + 1];
+    P[a + 1] = P[b + 1];
+    P[b + 1] = t;
+  }
+
+  let cx = P[0];
+  let cy = P[1];
+  let cr = 0;
+  for (let i = 1; i < n; i++) {
+    const ix = 2 * i;
+    const px = P[ix];
+    const py = P[ix + 1];
+    if (Math.hypot(px - cx, py - cy) <= cr + 1e-8) continue;
+    // Smallest circle of points 0..i-1 with point i on its boundary.
+    cx = px;
+    cy = py;
+    cr = 0;
+    for (let j = 0; j < i; j++) {
+      const jx = 2 * j;
+      const qx = P[jx];
+      const qy = P[jx + 1];
+      if (Math.hypot(qx - cx, qy - cy) <= cr + 1e-8) continue;
+      // Smallest circle of points 0..j-1 with points i and j on its boundary: start from their diameter.
+      cx = (px + qx) / 2;
+      cy = (py + qy) / 2;
+      cr = Math.hypot(qx - px, qy - py) / 2;
+      for (let k = 0; k < j; k++) {
+        const kx = 2 * k;
+        const sx = P[kx];
+        const sy = P[kx + 1];
+        if (Math.hypot(sx - cx, sy - cy) <= cr + 1e-8) continue;
+        // Circle through i, j, k (same formulas as the former recursive circleOf).
+        const d = 2 * (px * (qy - sy) + qx * (sy - py) + sx * (py - qy));
+        if (Math.abs(d) < 1e-12) {
+          cx = (px + qx) / 2;
+          cy = (py + qy) / 2;
+          cr = Math.hypot(qx - px, qy - py) / 2;
+        } else {
+          const p2 = px * px + py * py;
+          const q2 = qx * qx + qy * qy;
+          const s2 = sx * sx + sy * sy;
+          cx = (p2 * (qy - sy) + q2 * (sy - py) + s2 * (py - qy)) / d;
+          cy = (p2 * (sx - qx) + q2 * (px - sx) + s2 * (qx - px)) / d;
+          cr = Math.hypot(px - cx, py - cy);
+        }
+      }
+    }
+  }
+  return { cx, cy, r: cr };
 }
 
 /** Endpoints, and the crown of a curved arc. A minor arc lies inside these. */
@@ -619,8 +655,10 @@ export class Block {
     let remaining = b - a;
     let pos = a % L;
     if (pos < 0) pos += L;
+    let wrapped = false;
     while (remaining > 1e-12) {
       const end = pos + remaining;
+      const before = remaining;
       let acc = 0;
       for (const src of this.arcs(ctx, out)) {
         const s = src[0];
@@ -645,7 +683,9 @@ export class Block {
         acc = next;
         if (acc >= end) break;
       }
+      if (wrapped && !(remaining < before)) return;
       pos = 0;
+      wrapped = true;
     }
   }
 
@@ -661,6 +701,14 @@ export class Block {
 
   computeBound(ctx) {
     return mec(this.extremes(ctx));
+  }
+
+  /**
+   * Streaming bounds with O(1) accumulator memory: exact axis-aligned box and an approximate
+   * enclosing circle. See streamBound(). Use bound() for the minimum circle (Welzl).
+   */
+  boundStream(ctx = {}) {
+    return streamBound(this, ctx);
   }
 
   /** Points that can lie on the minimum circle: junctions and arc crowns. */
@@ -859,6 +907,22 @@ export class Arc extends Block {
     out[2] = extra;
     yield out;
   }
+}
+
+function nearestPlaced(best, hit, pose) {
+  const placed = fromLocal(hit, pose, 0);
+  placed.s = hit.s;
+  return !best || placed.dist < best.dist ? placed : best;
+}
+
+function seqExtremes(seq, ctx) {
+  const pts = [];
+  let pose = { ...IFACE0 };
+  for (const child of seq._kids(ctx)) {
+    for (const p of child.extremes(ctx)) pts.push(placePoint(p, pose));
+    pose = composeIface(pose, child.interface(ctx));
+  }
+  return pts;
 }
 
 /** Concatenate children as one relative walk (tape `cat`). */
@@ -1065,23 +1129,11 @@ export class Seq extends Block {
       }
       return acc || { cx: 0, cy: 0, r: 0 };
     }
-    const pts = [];
-    let pose = { ...IFACE0 };
-    for (const child of this._kids(ctx)) {
-      for (const p of child.extremes(ctx)) pts.push(placePoint(p, pose));
-      pose = composeIface(pose, child.interface(ctx));
-    }
-    return mec(pts);
+    return mec(seqExtremes(this, ctx));
   }
 
   extremes(ctx = {}) {
-    const pts = [];
-    let pose = { ...IFACE0 };
-    for (const child of this._kids(ctx)) {
-      for (const p of child.extremes(ctx)) pts.push(placePoint(p, pose));
-      pose = composeIface(pose, child.interface(ctx));
-    }
-    return pts;
+    return seqExtremes(this, ctx);
   }
 
   _nearest(x, y, ctx, s0) {
@@ -1094,11 +1146,7 @@ export class Seq extends Block {
       if (Math.hypot(x - b.cx, y - b.cy) - b.r < bestDist) {
         const local = toLocal(x, y, pose);
         const hit = child._nearest(local.x, local.y, walkCtx(ctx), acc);
-        if (hit) {
-          const placed = fromLocal(hit, pose, 0);
-          placed.s = hit.s;
-          if (!best || placed.dist < best.dist) best = placed;
-        }
+        if (hit) best = nearestPlaced(best, hit, pose);
       }
       pose = composeIface(pose, child.interface(ctx));
       acc += child.length(ctx);
@@ -1141,7 +1189,19 @@ export class Ata extends Seq {
  * ata(running pose, to, r0, r1, rt, extra) while it plans or walks (Seq._ataKids). Walked on its own it
  * connects [0, 0, 0] to `to`. Saves an interface() call to find where the path is now.
  */
-export class AtaTo extends Block {
+// N22: shared delegation for blocks resolved to one child.
+class SoloBlock extends Block {
+  computeInterface(ctx, out) { return this._solo().ifaceInto(ctx, out); }
+  computeLength(ctx) { return this._solo().length(ctx); }
+  computeArea(ctx) { return this._solo().area(ctx); }
+  computeArcCount(ctx) { return this._solo().arcCount(ctx); }
+  computeBound(ctx) { return this._solo().bound(ctx); }
+  extremes(ctx = {}) { return this._solo().extremes(ctx); }
+  _nearest(x, y, ctx, s0) { return this._solo()._nearest(x, y, ctx, s0); }
+  *arcs(ctx = {}, row) { yield* this._solo().arcs(ctx, row); }
+}
+
+export class AtaTo extends SoloBlock {
   constructor(to, r0, r1, rt, extra) {
     super("atato");
     this.to = to == null ? [0, 0, 0] : to;
@@ -1157,14 +1217,6 @@ export class AtaTo extends Block {
     return this._s || (this._s = this.resolve([0, 0, 0, 0]));
   }
 
-  computeInterface(ctx, out) { return this._solo().ifaceInto(ctx, out); }
-  computeLength(ctx) { return this._solo().length(ctx); }
-  computeArea(ctx) { return this._solo().area(ctx); }
-  computeArcCount(ctx) { return this._solo().arcCount(ctx); }
-  computeBound(ctx) { return this._solo().bound(ctx); }
-  extremes(ctx = {}) { return this._solo().extremes(ctx); }
-  _nearest(x, y, ctx, s0) { return this._solo()._nearest(x, y, ctx, s0); }
-  *arcs(ctx = {}, row) { yield* this._solo().arcs(ctx, row); }
 }
 
 export function atato(to, r0, r1, rt, extra) {
@@ -1179,7 +1231,7 @@ export function atato(to, r0, r1, rt, extra) {
  * walks the block (see Seq._walkPlaced). Replaces v106's goto (removed: it looked like a turtle move).
  * Walked on its own (not inside a seq) it behaves like seq(placeat(...)): the travel starts at [0, 0, 0].
  */
-export class PlaceAt extends Block {
+export class PlaceAt extends SoloBlock {
   constructor(at, of, fields = {}) {
     super("placeat", fields);
     const a = at == null ? [0, 0, 0] : at;
@@ -1200,15 +1252,6 @@ export class PlaceAt extends Block {
   _solo() {
     return this._s || (this._s = new Seq([this]));
   }
-
-  computeInterface(ctx, out) { return this._solo().ifaceInto(ctx, out); }
-  computeLength(ctx) { return this._solo().length(ctx); }
-  computeArea(ctx) { return this._solo().area(ctx); }
-  computeArcCount(ctx) { return this._solo().arcCount(ctx); }
-  computeBound(ctx) { return this._solo().bound(ctx); }
-  extremes(ctx = {}) { return this._solo().extremes(ctx); }
-  _nearest(x, y, ctx, s0) { return this._solo()._nearest(x, y, ctx, s0); }
-  *arcs(ctx = {}, row) { yield* this._solo().arcs(ctx, row); }
 }
 
 /** v108: one pose? A Pose, [x, y, θ, z?], or {x|dx, y|dy, …}. */
@@ -1493,11 +1536,7 @@ export class Repeat extends Block {
       if (Math.hypot(x - b.cx, y - b.cy) - b.r < bestDist) {
         const local = toLocal(x, y, pose);
         const hit = this.of._nearest(local.x, local.y, { ...walkCtx(ctx), k }, s0 + k * childLen);
-        if (hit) {
-          const placed = fromLocal(hit, pose, 0);
-          placed.s = hit.s;
-          if (!best || placed.dist < best.dist) best = placed;
-        }
+        if (hit) best = nearestPlaced(best, hit, pose);
       }
       pose = composeIface(pose, one);
     }
@@ -1506,7 +1545,15 @@ export class Repeat extends Block {
 }
 
 /** Multiply lengths. The child sees scale and offset already multiplied. */
-export class Scale extends Block {
+class TransformBlock extends Block {
+  computeLength(ctx) { try { return this.of.computeLength(this._context(ctx)); } finally { ctxDepth--; } }
+  computeArea(ctx) { try { return this.of.computeArea(this._context(ctx)); } finally { ctxDepth--; } }
+  computeArcCount(ctx) { try { return this.of.computeArcCount(this._context(ctx)); } finally { ctxDepth--; } }
+  *arcs(ctx = {}) { try { yield* this.of.arcs(this._context(ctx)); } finally { ctxDepth--; } }
+  computeBound(ctx) { try { return this.of.computeBound(this._context(ctx)); } finally { ctxDepth--; } }
+}
+
+export class Scale extends TransformBlock {
   /**
    * @param {Block} of
    * @param {number} k
@@ -1525,27 +1572,11 @@ export class Scale extends Block {
     try { return this.of.ifaceInto(ctx, out); } finally { ctx.scale = s0; ctx.offset = f0; }
   }
 
-  _scaled(ctx) {
+  _context(ctx) {
     const c = borrowCtx(ctx);
     c.scale *= this.k;
     c.offset *= this.k;
     return c;
-  }
-
-  computeLength(ctx) {
-    try { return this.of.computeLength(this._scaled(ctx)); } finally { ctxDepth--; }
-  }
-
-  computeArea(ctx) {
-    try { return this.of.computeArea(this._scaled(ctx)); } finally { ctxDepth--; }
-  }
-
-  computeArcCount(ctx) {
-    try { return this.of.computeArcCount(this._scaled(ctx)); } finally { ctxDepth--; }
-  }
-
-  *arcs(ctx = {}) {
-    try { yield* this.of.arcs(this._scaled(ctx)); } finally { ctxDepth--; }
   }
 
   computeBound(ctx) {
@@ -1554,7 +1585,7 @@ export class Scale extends Block {
       const b = this.of.bound(ctx), k = this.k;
       return { cx: k * b.cx, cy: k * b.cy, r: Math.abs(k) * b.r };
     }
-    try { return this.of.computeBound(this._scaled(ctx)); } finally { ctxDepth--; }
+    return super.computeBound(ctx);
   }
 }
 
@@ -1563,7 +1594,7 @@ export class Scale extends Block {
  * offset side. axisDeg is a local rotation of that axis, emitted as hinges
  * so the child walk stays a stream.
  */
-export class Mirror extends Block {
+export class Mirror extends TransformBlock {
   /**
    * @param {Block} of
    * @param {number} [axisDeg]
@@ -1584,28 +1615,16 @@ export class Mirror extends Block {
     return new Seq([new Arc(0, this.axisDeg), new Mirror(this.of, 0), new Arc(0, -this.axisDeg)]).ifaceInto(ctx, out);
   }
 
-  _mirrored(ctx) {
+  _context(ctx) {
     const c = borrowCtx(ctx);
     c.mirror = !c.mirror;
     c.offset = -c.offset;
     return c;
   }
 
-  computeLength(ctx) {
-    try { return this.of.computeLength(this._mirrored(ctx)); } finally { ctxDepth--; }
-  }
-
-  computeArea(ctx) {
-    try { return this.of.computeArea(this._mirrored(ctx)); } finally { ctxDepth--; }
-  }
-
-  computeArcCount(ctx) {
-    try { return this.of.computeArcCount(this._mirrored(ctx)); } finally { ctxDepth--; }
-  }
-
   *arcs(ctx = {}) {
     if (Math.abs(this.axisDeg) < 1e-12) {
-      try { yield* this.of.arcs(this._mirrored(ctx)); } finally { ctxDepth--; }
+      try { yield* this.of.arcs(this._context(ctx)); } finally { ctxDepth--; }
       return;
     }
     yield* new Seq([new Arc(0, this.axisDeg), new Mirror(this.of, 0), new Arc(0, -this.axisDeg)]).arcs(ctx);
@@ -1618,9 +1637,7 @@ export class Mirror extends Block {
         const b = this.of.bound();
         return { cx: b.cx, cy: ctx.mirror ? b.cy : -b.cy, r: b.r };
       }
-      let b;
-      try { b = this.of.computeBound(this._mirrored(ctx)); } finally { ctxDepth--; }
-      return b; // v109b fix: b is already in the mirrored frame (cy was flipped a second time before)
+      return super.computeBound(ctx); // v109b fix: b is already in the mirrored frame (cy was flipped a second time before)
     }
     return new Seq([new Arc(0, this.axisDeg), new Mirror(this.of, 0), new Arc(0, -this.axisDeg)]).bound(ctx);
   }
@@ -1630,7 +1647,7 @@ export class Mirror extends Block {
  * Play children last-to-first. The child walk receives the XOR-ed reverse
  * flag. Leaf arcs are unchanged. Does not build the leaf array.
  */
-export class Reverse extends Block {
+export class Reverse extends TransformBlock {
   /** @param {Block} of */
   constructor(of, fields = {}) {
     super("reverse", fields);
@@ -1644,31 +1661,12 @@ export class Reverse extends Block {
     try { return this.of.ifaceInto(ctx, out); } finally { ctx.reverse = r0; }
   }
 
-  _reversed(ctx) {
+  _context(ctx) {
     const c = borrowCtx(ctx);
     c.reverse = !c.reverse;
     return c;
   }
 
-  computeLength(ctx) {
-    try { return this.of.computeLength(this._reversed(ctx)); } finally { ctxDepth--; }
-  }
-
-  computeArea(ctx) {
-    try { return this.of.computeArea(this._reversed(ctx)); } finally { ctxDepth--; }
-  }
-
-  computeArcCount(ctx) {
-    try { return this.of.computeArcCount(this._reversed(ctx)); } finally { ctxDepth--; }
-  }
-
-  *arcs(ctx = {}) {
-    try { yield* this.of.arcs(this._reversed(ctx)); } finally { ctxDepth--; }
-  }
-
-  computeBound(ctx) {
-    try { return this.of.computeBound(this._reversed(ctx)); } finally { ctxDepth--; }
-  }
 }
 
 /** Parametric arrowhead — same geometry as `turtle-cmd` / Python AH. */
@@ -1780,7 +1778,7 @@ export class Orbit extends Block {
  * Parallel curve. Positive d is to the right of the walked heading.
  * A hinge becomes the corner fillet. A negative offset length grows a loop.
  */
-export class Offset extends Block {
+export class Offset extends TransformBlock {
   /**
    * @param {Block} of
    * @param {number} d
@@ -1798,31 +1796,12 @@ export class Offset extends Block {
     try { return this.of.ifaceInto(ctx, out); } finally { ctx.offset = f0; }
   }
 
-  _offset(ctx) {
+  _context(ctx) {
     const c = borrowCtx(ctx);
     c.offset += this.d * c.scale;
     return c;
   }
 
-  computeLength(ctx) {
-    try { return this.of.computeLength(this._offset(ctx)); } finally { ctxDepth--; }
-  }
-
-  computeArea(ctx) {
-    try { return this.of.computeArea(this._offset(ctx)); } finally { ctxDepth--; }
-  }
-
-  computeArcCount(ctx) {
-    try { return this.of.computeArcCount(this._offset(ctx)); } finally { ctxDepth--; }
-  }
-
-  *arcs(ctx = {}) {
-    try { yield* this.of.arcs(this._offset(ctx)); } finally { ctxDepth--; }
-  }
-
-  computeBound(ctx) {
-    try { return this.of.computeBound(this._offset(ctx)); } finally { ctxDepth--; }
-  }
 }
 
 /**
@@ -2016,6 +1995,21 @@ export class Paint extends Block {
     return this.of.bound(ctx);
   }
 }
+// Shared non-streaming clipping for Slice and SpokeOutlineSlice windows.
+function clipWindow(out, s, da, acc, a, b) {
+  const len = Math.abs(s);
+  const next = acc + len;
+  if (len < 1e-12) {
+    if (acc >= a && acc <= b) out.addArc(0, da);
+  } else if (next > a && acc < b) {
+    const u = Math.max(0, a - acc);
+    const v = Math.min(len, b - acc);
+    const f = (v - u) / len;
+    if (f > 1e-12) out.addArc(s * f, da * f);
+  }
+  return next;
+}
+
 
 /**
  * Sub-path of `of` from arc length `from` to `to`.
@@ -2100,17 +2094,7 @@ export class Slice extends Block {
     const t = tmpPose2();
     let sAcc = 0;
     for (const [s, da] of this.of.arcs(ctx)) {
-      const len = Math.abs(s);
-      const next = sAcc + len;
-      if (len < 1e-12) {
-        if (sAcc >= a && sAcc <= b) out.addArc(0, da);
-      } else if (next > a && sAcc < b) {
-        const u = Math.max(0, a - sAcc);
-        const v = Math.min(len, b - sAcc);
-        const f = (v - u) / len;
-        if (f > 1e-12) out.addArc(s * f, da * f);
-      }
-      sAcc = next;
+      sAcc = clipWindow(out, s, da, sAcc, a, b);
       if (sAcc >= b) break;
     }
     return out;
@@ -2133,10 +2117,16 @@ export class Slice extends Block {
     let remaining = b - a;
     let pos = a % L;
     if (pos < 0) pos += L;
+    let wrapped = false;
     while (remaining > 1e-12) {
       const emitted = yield* this._once(ctx, pos, pos + remaining);
-      remaining -= emitted;
+      const next = remaining - emitted;
+      // _once drops pieces <= 1e-12 of an arc. A wrapped pass that cannot reduce
+      // the remainder would repeat forever; stop there (the remainder is absorbed).
+      if (wrapped && !(next < remaining)) return;
+      remaining = next;
       pos = 0;
+      wrapped = true;
     }
   }
 
@@ -2147,17 +2137,384 @@ export class Slice extends Block {
   *_once(ctx, from, to) {
     let acc = 0;
     let emitted = 0;
-    for (const [s, da, extra] of this.of.arcs(ctx)) {
+    const reuse = this._reuse || null;
+    for (const arc of this.of.arcs(ctx)) {
+      const s = arc[0], da = arc[1], extra = arc[2];
       const len = Math.abs(s);
       const next = acc + len;
       if (len < 1e-12) {
-        if (acc >= from && acc <= to) yield [0, da, extra || undefined];
+        if (acc >= from && acc <= to) {
+          if (reuse) { reuse[0] = 0; reuse[1] = da; reuse[2] = extra || undefined; yield reuse; }
+          else yield [0, da, extra || undefined];
+        }
       } else if (next > from && acc < to) {
         const u = Math.max(0, from - acc);
         const v = Math.min(len, to - acc);
         const f = (v - u) / len;
         if (f > 1e-12) {
-          yield [s * f, da * f, extra || undefined];
+          if (reuse) { reuse[0] = s * f; reuse[1] = da * f; reuse[2] = extra || undefined; yield reuse; }
+          else yield [s * f, da * f, extra || undefined];
+          emitted += v - u;
+        }
+      }
+      acc = next;
+      if (acc >= to) break;
+    }
+    return emitted;
+  }
+}
+
+
+/**
+ * Fixed-size accumulator for a stream of points. The circle grows incrementally to enclose
+ * every added point; it may be larger than the minimum circle from mec() / Block.bound().
+ */
+export class BoundStream {
+  constructor() {
+    this.count = 0;
+    this.xmin = 0; this.xmax = 0;
+    this.ymin = 0; this.ymax = 0;
+    this.zmin = 0; this.zmax = 0;
+    this.cx = 0; this.cy = 0; this.r = 0;
+    this.zCount = 0;
+    // Eight directional support points: [cos, sin, projection, x, y] for each direction.
+    this.support = new Float64Array(40);
+    for (let k = 0; k < 8; k++) {
+      const a = k * (Math.PI / 4);
+      this.support[5 * k] = Math.cos(a);
+      this.support[5 * k + 1] = Math.sin(a);
+      this.support[5 * k + 2] = -Infinity;
+    }
+  }
+
+  /** Add one XY point. Non-finite points are skipped, as in mec(). */
+  add(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return this;
+    if (this.count === 0) {
+      this.xmin = this.xmax = this.cx = x;
+      this.ymin = this.ymax = this.cy = y;
+      this.r = 0;
+      this.count = 1;
+      trackSupport(this.support, x, y);
+      return this;
+    }
+    this.count++;
+    trackSupport(this.support, x, y);
+    if (x < this.xmin) this.xmin = x;
+    if (x > this.xmax) this.xmax = x;
+    if (y < this.ymin) this.ymin = y;
+    if (y > this.ymax) this.ymax = y;
+    const dx = x - this.cx, dy = y - this.cy;
+    const d = Math.hypot(dx, dy);
+    if (d > this.r) {
+      // Smallest enlargement of the current circle that reaches the new point.
+      const r = (this.r + d) * 0.5;
+      const t = (r - this.r) / d;
+      this.cx += dx * t;
+      this.cy += dy * t;
+      this.r = r;
+    }
+    return this;
+  }
+
+  addZ(z) {
+    if (!Number.isFinite(z)) return this;
+    if (this.zCount === 0) {
+      this.zmin = this.zmax = z;
+      this.zCount = 1;
+    } else {
+      if (z < this.zmin) this.zmin = z;
+      if (z > this.zmax) this.zmax = z;
+    }
+    return this;
+  }
+
+  result() {
+    let cx = this.cx, cy = this.cy, r = this.r;
+    if (this.count > 0) {
+      const bx = this.xmin + (this.xmax - this.xmin) * 0.5;
+      const by = this.ymin + (this.ymax - this.ymin) * 0.5;
+      const br = Math.hypot(this.xmax - this.xmin, this.ymax - this.ymin) * 0.5;
+      if (br < r) { cx = bx; cy = by; r = br; }
+    }
+    return {
+      cx, cy, r,
+      xmin: this.xmin, xmax: this.xmax,
+      ymin: this.ymin, ymax: this.ymax,
+      zmin: this.zmin, zmax: this.zmax,
+      approximate: true,
+    };
+  }
+}
+
+function trackSupport(S, x, y) {
+  for (let k = 0; k < 40; k += 5) {
+    const p = S[k] * x + S[k + 1] * y;
+    if (p > S[k + 2]) {
+      S[k + 2] = p;
+      S[k + 3] = x;
+      S[k + 4] = y;
+    }
+  }
+}
+
+/** Visit arc endpoints and the points where a curved arc is tangent to the X or Y axis. */
+function streamBoundPoint(acc, x, y, c, sn, s, da, f) {
+  const half = da * f * 0.5;
+  const chord = s * f * sinc(half);
+  const lx = chord * Math.cos(half), ly = chord * Math.sin(half);
+  acc.add(x + c * lx - sn * ly, y + sn * lx + c * ly);
+}
+
+function walkBoundStream(block, ctx, acc) {
+  let x = 0, y = 0, th = 0, z = 0;
+  const row = [0, 0, undefined];
+  for (const arc of block.arcs(ctx, row)) {
+    const s = Number(arc[0]) || 0;
+    const da = Number(arc[1]) || 0;
+    const c = Math.cos(th), sn = Math.sin(th);
+    acc.add(x, y);
+    const ex = arc[2];
+    let z1 = z;
+    if (ex) {
+      if (ex.z != null) z1 = Number(ex.z);
+      else if (ex.dz != null) z1 = z + Number(ex.dz);
+    }
+    acc.addZ(z);
+    acc.addZ(z1);
+    if (da !== 0 && s !== 0 && Number.isFinite(da)) {
+      streamBoundPoint(acc, x, y, c, sn, s, da, 0.5);
+      for (let k = 0; k < 4; k++) {
+        const target = k * (Math.PI * 0.5);
+        let delta = (da > 0 ? target - th : th - target) % TAU;
+        if (delta < 0) delta += TAU;
+        const f = delta / Math.abs(da);
+        if (f > 0 && f < 1) streamBoundPoint(acc, x, y, c, sn, s, da, f);
+      }
+    }
+    const half = da * 0.5;
+    const chord = s * sinc(half);
+    const lx = chord * Math.cos(half), ly = chord * Math.sin(half);
+    x += c * lx - sn * ly;
+    y += sn * lx + c * ly;
+    th += da;
+    z = z1;
+    acc.add(x, y);
+  }
+}
+
+/** Farthest distance from a fixed center to an entire arc (endpoints and analytic interior maximum). */
+function boundArcDistance(qx, qy, x, y, th, c, sn, s, da) {
+  const half = da * 0.5;
+  const chord = s * sinc(half);
+  const lx = chord * Math.cos(half), ly = chord * Math.sin(half);
+  const d0 = Math.hypot(x - qx, y - qy);
+  const d1 = Math.hypot(x + c * lx - sn * ly - qx, y + sn * lx + c * ly - qy);
+  let d = d0 > d1 ? d0 : d1;
+  if (s === 0 || da === 0 || !Number.isFinite(da)) return d;
+  if (Math.abs(da) < 1e-3) {
+    // The arc deviates from its chord by at most its sagitta.
+    const q = sinc(da * 0.25);
+    return d + Math.abs(s) * Math.abs(da) * 0.125 * q * q;
+  }
+  const R = s / da;
+  const vx = x - R * sn - qx;
+  const vy = y + R * c - qy;
+  const v = Math.hypot(vx, vy);
+  if (v === 0) return Math.abs(R);
+  const far = v + Math.abs(R);
+  if (Math.abs(da) >= TAU) return far;
+  const sign = R < 0 ? -1 : 1;
+  const phi = Math.atan2(sign * vx / v, -sign * vy / v);
+  let delta = (da > 0 ? phi - th : th - phi) % TAU;
+  if (delta < 0) delta += TAU;
+  return delta <= Math.abs(da) ? far : d;
+}
+
+/**
+ * Bounds of the actual streamed path, with O(1) accumulator memory and no whole-mesh array.
+ * Returns { cx, cy, r, xmin, xmax, ymin, ymax, zmin, zmax, approximate: true } in the block's
+ * own frame (origin, heading 0). The axis-aligned box is exact up to floating-point error:
+ * it includes arc endpoints and analytic arc extrema. Z follows extra.z / extra.dz.
+ * The XY circle encloses the whole path but is approximate and order-dependent; it can be
+ * larger than the minimum circle computed by Block.bound() (Welzl), which stores all points.
+ * Pass 1: incremental Ritter-style circle and directional support points.
+ * Pass 2: exact radius around three candidate centers, checking whole arcs analytically.
+ * Empty blocks return all zeros. Does not change bound() caches.
+ */
+export function streamBound(block, ctx = {}) {
+  const b = asBlock(block);
+  const acc = new BoundStream();
+  walkBoundStream(b, walkCtx(ctx), acc);
+  const out = acc.result();
+  if (acc.count <= 1) return out;
+
+  const seed = [];
+  for (let k = 0; k < 8; k++) seed.push({ x: acc.support[5 * k + 3], y: acc.support[5 * k + 4] });
+  const initial = mec(seed);
+  const ax = out.cx, ay = out.cy;
+  const bx = initial.cx, by = initial.cy;
+  const ex = acc.xmin + (acc.xmax - acc.xmin) * 0.5;
+  const ey = acc.ymin + (acc.ymax - acc.ymin) * 0.5;
+  let ar = 0, br = 0, er = 0;
+  let x = 0, y = 0, th = 0;
+  const row = [0, 0, undefined];
+  for (const arc of b.arcs(walkCtx(ctx), row)) {
+    const s = Number(arc[0]) || 0;
+    const da = Number(arc[1]) || 0;
+    const c = Math.cos(th), sn = Math.sin(th);
+    const da0 = boundArcDistance(ax, ay, x, y, th, c, sn, s, da);
+    const db0 = boundArcDistance(bx, by, x, y, th, c, sn, s, da);
+    const de0 = boundArcDistance(ex, ey, x, y, th, c, sn, s, da);
+    if (da0 > ar) ar = da0;
+    if (db0 > br) br = db0;
+    if (de0 > er) er = de0;
+    const half = da * 0.5;
+    const chord = s * sinc(half);
+    const lx = chord * Math.cos(half), ly = chord * Math.sin(half);
+    x += c * lx - sn * ly;
+    y += sn * lx + c * ly;
+    th += da;
+  }
+  out.cx = ax; out.cy = ay; out.r = ar;
+  if (br < out.r) { out.cx = bx; out.cy = by; out.r = br; }
+  if (er < out.r) { out.cx = ex; out.cy = ey; out.r = er; }
+  return out;
+}
+
+/** M12: one recorded outline period for a single SpokeMesh.arcs() run. */
+class OutlineTape {
+  constructor(ctx) {
+    this.ctx = ctx;
+    this.reverse = ctx.reverse;
+    this.mirror = ctx.mirror;
+    this.scale = ctx.scale;
+    this.offset = ctx.offset;
+    this.k = ctx.k;
+    this.paint = ctx.paint;
+    this.z0 = ctx.z0;
+    this.s = new Float64Array(32);
+    this.da = new Float64Array(32);
+    this.start = new Float64Array(32);
+    this.n = 0;
+    this.ok = true;
+  }
+  matches(ctx) {
+    return this.ctx === ctx && this.reverse === ctx.reverse && this.mirror === ctx.mirror &&
+      this.scale === ctx.scale && this.offset === ctx.offset && this.k === ctx.k &&
+      this.paint === ctx.paint && this.z0 === ctx.z0;
+  }
+  record(outline, ctx) {
+    let acc = 0;
+    for (const arc of outline.arcs(ctx)) {
+      const n = this.n;
+      if (n >= 4096) { this.ok = false; this.s = null; this.da = null; this.start = null; return this; }
+      if (n === this.s.length) {
+        const s = new Float64Array(n * 2), da = new Float64Array(n * 2), st = new Float64Array(n * 2);
+        s.set(this.s); da.set(this.da); st.set(this.start);
+        this.s = s; this.da = da; this.start = st;
+      }
+      this.s[n] = arc[0];
+      this.da[n] = arc[1];
+      this.start[n] = acc;
+      acc += Math.abs(arc[0]);
+      this.n = n + 1;
+    }
+    return this;
+  }
+  /** First index that can contribute at or after the given position. */
+  seek(from) {
+    let lo = 0, hi = this.n;
+    const st = this.start, S = this.s;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (st[mid] + Math.abs(S[mid]) < from) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+}
+
+/**
+ * M12: Slice used only by SpokeMesh outline walkers. Records the outline once per run
+ * and reuses output rows; SpokeMesh copies every row before yielding it onward.
+ */
+export class SpokeOutlineSlice extends Slice {
+  constructor(of) {
+    super(of, 0, 0);
+    this._reuse = [0, 0, undefined];
+    this._arcTape = null;
+    this._ifaceTape = null;
+    this._ifaceOut = [0, 0, 0, 0];
+  }
+
+  _tape(ctx, forInterface) {
+    let tape = forInterface ? this._ifaceTape : this._arcTape;
+    if (tape === null) {
+      tape = new OutlineTape(ctx).record(this.of, ctx);
+      if (forInterface) this._ifaceTape = tape; else this._arcTape = tape;
+      return tape.ok ? tape : null;
+    }
+    return tape.ok && tape.matches(ctx) ? tape : null;
+  }
+
+  interface(ctx = {}) {
+    ctxDepth++;
+    poseDepth++;
+    try {
+      const c = ownCtx(ctx);
+      if (posePool === null) posePool = [];
+      const o = poolGet(posePool, poseDepth - 1);
+      this.ifaceInto(c, o);
+      const out = this._ifaceOut;
+      out[0] = o.x; out[1] = o.y; out[2] = o.th; out[3] = o.z;
+      return out;
+    } finally {
+      poseDepth--;
+      ctxDepth--;
+    }
+  }
+
+  _window(ctx, a, b, out) {
+    if (b <= a + 1e-12) { out.init(); return out; }
+    const tape = this._tape(ctx, true);
+    if (tape === null) return super._window(ctx, a, b, out);
+    out.init();
+    const S = tape.s, D = tape.da, n = tape.n;
+    let i = tape.seek(a);
+    let sAcc = i < n ? tape.start[i] : 0;
+    for (; i < n; i++) {
+      const s = S[i], da = D[i];
+      sAcc = clipWindow(out, s, da, sAcc, a, b);
+      if (sAcc >= b) break;
+    }
+    return out;
+  }
+
+  *_once(ctx, from, to) {
+    const tape = this._tape(ctx, false);
+    if (tape === null) return yield* super._once(ctx, from, to);
+    const S = tape.s, D = tape.da, n = tape.n;
+    const reuse = this._reuse;
+    let i = tape.seek(from);
+    let acc = i < n ? tape.start[i] : 0;
+    let emitted = 0;
+    for (; i < n; i++) {
+      const s = S[i], da = D[i];
+      const len = Math.abs(s);
+      const next = acc + len;
+      if (len < 1e-12) {
+        if (acc >= from && acc <= to) {
+          reuse[0] = 0; reuse[1] = da; reuse[2] = undefined;
+          yield reuse;
+        }
+      } else if (next > from && acc < to) {
+        const u = Math.max(0, from - acc);
+        const v = Math.min(len, to - acc);
+        const f = (v - u) / len;
+        if (f > 1e-12) {
+          reuse[0] = s * f; reuse[1] = da * f; reuse[2] = undefined;
+          yield reuse;
           emitted += v - u;
         }
       }
@@ -2605,34 +2962,20 @@ export class BulgePolyline extends Block {
     const m = this.segments;
     if (!m) return;
     const corners = this.closed ? m : m - 1; // hinge k lies between segment k and segment k + 1
-    if (!ctx.reverse) {
-      for (let i = 0; i < m; i++) {
-        const g = this.segment(i);
-        const e = emitArc(g.s, g.turn, ctx, emit);
-        out[0] = e.s; out[1] = e.dtheta; out[2] = extra;
-        yield out;
-        if (i < corners) {
-          const h = this._hinge(i + 1);
-          if (Math.abs(h) > 1e-12) {
-            const f = emitArc(0, h, ctx, emit);
-            out[0] = f.s; out[1] = f.dtheta; out[2] = extra;
-            yield out;
-          }
-        }
-      }
-    } else {
+    const reverse = !!ctx.reverse;
+    for (let i = reverse ? m - 1 : 0; reverse ? i >= 0 : i < m; i += reverse ? -1 : 1) {
       // like Seq: rows last to first, each row unchanged (reverse does not negate turns)
-      for (let i = m - 1; i >= 0; i--) {
-        if (i < corners) {
+      for (let k = 0; k < 2; k++) {
+        let e;
+        if ((k === 0) === reverse) {
+          if (!(i < corners)) continue;
           const h = this._hinge(i + 1);
-          if (Math.abs(h) > 1e-12) {
-            const f = emitArc(0, h, ctx, emit);
-            out[0] = f.s; out[1] = f.dtheta; out[2] = extra;
-            yield out;
-          }
+          if (!(Math.abs(h) > 1e-12)) continue;
+          e = emitArc(0, h, ctx, emit);
+        } else {
+          const g = this.segment(i);
+          e = emitArc(g.s, g.turn, ctx, emit);
         }
-        const g = this.segment(i);
-        const e = emitArc(g.s, g.turn, ctx, emit);
         out[0] = e.s; out[1] = e.dtheta; out[2] = extra;
         yield out;
       }

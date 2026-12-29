@@ -3,7 +3,7 @@
  *
  * The script is the document. v107l: a script's globals are only load and print; its return value is its
  * default export, which load(path) returns (like an ES6 import). The library functions come from load of site
- * paths ("blocks", "spoke", "gcode", "geom", "brickwork"); the app's drawing functions are the ui object passed to
+ * paths ("blocks", "spoke", "path-weight", "gcode", "geom", "brickwork"); the app's drawing functions are the ui object passed to
  * render2D(ui) / render3D(ui, p) (and the body's third parameter). Flatten happens at show / paint only.
  */
 
@@ -1392,6 +1392,115 @@ function build(values = {}) {
 return build(DEFAULTS);
 `;
 
+export const CAPSTAN_SCRIPT = `// Hingebot parametric Capstan (ported from hingebot.ipynb CELL 20, 28, 30).
+// D / O / DD motor shaft, helical cable groove on the outer wall, helical mesh twist,
+// spoke midpoints pushed out to the cable return tunnels, shaft countersinks.
+// Options: shaft_type "D" | "O" | "DD", left_handed, n_cable_tunnels 1 | 2, l_tot, ...
+const { capstan, CAPSTAN_DEFAULTS } = await load("capstan");
+const { placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+
+const DEFAULTS = {
+  shaft_type: CAPSTAN_DEFAULTS.shaft_type,
+  d_shaft: CAPSTAN_DEFAULTS.d_shaft,
+  D_key: CAPSTAN_DEFAULTS.D_key,
+  l_turn: CAPSTAN_DEFAULTS.l_turn,
+  l_tot: CAPSTAN_DEFAULTS.l_tot,
+  d_cable: CAPSTAN_DEFAULTS.d_cable,
+  groove_pitch: CAPSTAN_DEFAULTS.groove_pitch,
+  n_cable_tunnels: CAPSTAN_DEFAULTS.n_cable_tunnels,
+  left_handed: CAPSTAN_DEFAULTS.left_handed,
+  hl: CAPSTAN_DEFAULTS.hl,
+};
+
+function build(o) {
+  const mesh = capstan(o);
+  const part = placeat([100, 100, 0], mesh);
+  return {
+    name: "capstan",
+    mesh,
+    part,
+    block: part,
+    print3D: () => part,
+    render3D: (ui, p) => ui.show3D(part, p),
+    render2D: (ui) => ui.show(part, { name: "capstan", stroke: "ink", width: 0.8 }),
+    info: (p) => printInfo(part, p),
+  };
+}
+
+return build(DEFAULTS);
+`;
+
+export const LINEAR_MESH_SCRIPT = `// Hingebot linear mesh (ported from hingebot.ipynb CELL 16).
+// Staggered strands zig-zag between two parallel lines.
+// l1, r1, l2, r2 are fractions of the distance between the lines; scale is that distance in mm.
+const { linearMesh, LINEAR_MESH_DEFAULTS } = await load("linear-mesh");
+const { placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+
+const DEFAULTS = { ...LINEAR_MESH_DEFAULTS };
+
+function build(o) {
+  const mesh = linearMesh(o);
+  const part = placeat([100, 100, 0], mesh);
+  return {
+    name: "linear-mesh",
+    mesh,
+    part,
+    block: part,
+    print3D: () => part,
+    render3D: (ui, p) => ui.show3D(part, p),
+    render2D: (ui) => ui.show(part, { name: "linear-mesh", stroke: "ink", width: 0.8 }),
+    info: (p) => printInfo(part, p),
+  };
+}
+
+return build(DEFAULTS);
+`;
+
+export const TRIPOD_SCRIPT = `// Hingebot parametric Tripod (ported from hingebot.ipynb CELL 23).
+// Stretched SpokeMesh + helical spoke phase rotation + top/bottom outer chamfers
+// + 3x M8 ISO threaded/countersunk R2 holes + thickened/chamfered R1 center hub.
+const { tripod, TRIPOD_DEFAULTS } = await load("tripod");
+const { placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+
+const DEFAULTS = {
+  H: TRIPOD_DEFAULTS.H,
+  hl: TRIPOD_DEFAULTS.hl,
+  n_spokes: TRIPOD_DEFAULTS.n_spokes,
+  n_strands: TRIPOD_DEFAULTS.n_strands,
+  L: TRIPOD_DEFAULTS.L,
+  R1: TRIPOD_DEFAULTS.R1,
+  R2: TRIPOD_DEFAULTS.R2,
+  R3: TRIPOD_DEFAULTS.R3,
+  R4: TRIPOD_DEFAULTS.R4,
+  R5: TRIPOD_DEFAULTS.R5,
+  w_chamfer: TRIPOD_DEFAULTS.w_chamfer,
+  w_chamfer1: TRIPOD_DEFAULTS.w_chamfer1,
+  R1_tolerance: TRIPOD_DEFAULTS.R1_tolerance,
+  R2_tolerance: TRIPOD_DEFAULTS.R2_tolerance,
+  R2_thread_pitch: TRIPOD_DEFAULTS.R2_thread_pitch,
+};
+
+function build(o) {
+  const mesh = tripod(o);
+  const part = placeat([100, 100, 0], mesh);
+  return {
+    name: "tripod",
+    mesh,
+    part,
+    block: part,
+    print3D: () => part,
+    render3D: (ui, p) => ui.show3D(part, p),
+    render2D: (ui) => ui.show(part, { name: "tripod", stroke: "ink", width: 0.8 }),
+    info: (p) => printInfo(part, p),
+  };
+}
+
+return build(DEFAULTS);
+`;
+
 export const EXAMPLES = {
   // v108i: modular CookieCutters (Outlines, CrossSections, ready-to-print plates with gallery: true)
   "Examples/CookieCutters/Outlines/circle": OUTLINE_CIRCLE_SCRIPT,
@@ -1420,6 +1529,9 @@ export const EXAMPLES = {
   "Examples/NutsAndBolts/threadShell": THREAD_SHELL_SCRIPT, // v110: parametric thread shell (Params pane)
   "Examples/Mechanical/scriberHandle": SCRIBER_HANDLE_SCRIPT, // v115: flush hex scriber handle + conical top collar
   "Examples/Mechanical/scriberCap": SCRIBER_CAP_SCRIPT,       // v115: bulged hex cap + plain cookie-cutter blade
+  "Examples/Mechanical/tripod": TRIPOD_SCRIPT,                // hingebot-v118 M3: parametric Tripod
+  "Examples/Mechanical/capstan": CAPSTAN_SCRIPT,              // hingebot-v118 M4: parametric Capstan
+  "Examples/Mechanical/linearMesh": LINEAR_MESH_SCRIPT,        // hingebot-v118 M18: linear mesh
   "Examples/cxfBrickwork": CXF_BRICKWORK_SCRIPT,
 };
 
@@ -1467,7 +1579,27 @@ export const API_HELP = [
   "  centerOn(part, outline)  part.start = −centroid: placeat puts the centroid on the target",
   "  plateCenter(block, plate?)  pose that centers the bound on the plate",
   "  deg = π/180, asPose(p), asBlock(x)",
-  "load('spoke')        spokeMesh(...), SpokeMesh, profiledSpokeMesh({rOuter, rInner, H, hl, z0, n, m, rfo, rfi, gfo, gfi, sa, wo, wi}), ProfiledSpokeMesh, smoothstep, lerp, rPoly, rD, rDoubleD, rFlute",
+  "load('spoke')        spokeMesh({..., ostretch, istretch}), SpokeMesh, profiledSpokeMesh({rOuter, rInner, H, hl, z0, n, m, rfo, rfi, gfo, gfi, sa, wo, wi}), ProfiledSpokeMesh, smoothstep, lerp, rPoly, rD, rDoubleD, rFlute",
+  "  streamBound(block) / block.boundStream()  {cx, cy, r, xmin, xmax, ymin, ymax, zmin, zmax}: exact streamed box, approximate enclosing circle; O(1) memory (bound() = minimum circle)",
+  "load('path-weight')  PathWeight, fromSegments(lengths, weights), fromStretch(block, stretchFactors), fromBlockVolume(block, opts)",
+  "  volume: v = fromBlockVolume(block, printer?) → v.totalVolume mm³, v.volumeAt(s), v.sAt(volume) (position where volume is reached)",
+  "  dual dw+dhl ramps are integrated exactly; streamBlockVolume(block, opts) streams per-arc cumulative volume + z; volumeByZ(block, {layerHeight}) per-layer volume",
+  "  low memory: use streamBlockVolume(block) or volumeByZ(block) instead of a whole-mesh fromBlockVolume; streamVolumeChunks(block, chunkSize) and streamStretchChunks(block, factors, chunkSize) yield PathWeight chunks (default 128 arcs, max 1024)",
+  "  layer timing: layerTiming(block, printer?) per-layer volume mm³, time s, timePerMm3, flowRate mm³/s; streamLayerTiming(block, {minLayerTime}) yields one record per layer with coolingScale/coolingOk; streamArcTiming(block) per-arc dt, feed, layer",
+  "load('tripod')       tripod(opts?), Tripod, TRIPOD_DEFAULTS, tripodOutlines(opts?), isoThread(pitch, external?), Calibrator, calibrator(opts)",
+  "load('capstan')      capstan(opts?), Capstan, CAPSTAN_DEFAULTS, capstanGeometry(opts?), GroovePattern",
+  "  tripod/capstan opts: cooling?: true or {speed?, minSpeed?, kCool?, topWeight?, zBed?, bedWeight?, bedRamp?} emits per-layer extra.speed (mm/min) via computeCoolingSpeed; default off; block.coolingTable() → per-layer volume, length, perimeter, area, speed",
+  "load('linear-mesh')  linearMesh(opts?), LinearMesh, LINEAR_MESH_DEFAULTS, linearMeshArcs(opts?), calcTangent(...), segmentsLength(segs), segmentsArea(segs), polygonArea(pts), trapezoidBlend(x, y?, X?, Y?)",
+  "  linear-mesh: l1, r1, l2, r2 are normalized to the distance between the two lines; scale (mm, default 10), strands, repeats, layers, hl, ew",
+  "load('hinge-kinematics')  hingeKinematics(), anchorKinematics(anchorX?, anchorY?, lTurn?, lTurnY?), HingeKinematics, CableCapstan, HINGE_KINEMATICS_DEFAULTS, evolvent(t, t0?, r?, out?), intersectCircles(...), triangleCosine(c, a, b), streamInverse(kin, points, samplesPerSegment?)",
+  "  hinge-kinematics: inverse(x, y, out?) → [cableA, cableB] in mm; forward(cableA, cableB, guessX?, guessY?, out?, maxIterations?, eps?) → [x, y]; angles in radians",
+  "load('klipper-host')  KlipperHost, TrapezoidPlanner, StepCompressor, stepDistance(rotationDistance, microsteps?, fullSteps?, gearRatio?), klipperGcode(lines, options?)",
+  "  klipper-host: new KlipperHost({configure: true, maxVelocity?, maxAccel?, squareCornerVelocity?, maxError?}); gcode(lines), moves(stream), arcs(block.arcs()) → encoded MCU blocks; copy a block to retain it",
+  "load('klipper-mcu-sim')  KlipperMcuSim — receive(bytes), advance(ticks), advanceTo(clock), position(oid), twin",
+  "load('klipper-proto')  DataDictionary, BlockParser, HostSequence, IdentifyReader — Klipper MCU binary protocol",
+  "load('klipper-thermal')  KlipperThermal, Heater — extruder and bed temperature simulation",
+  "load('klipper-twin')  KlipperTwin — new KlipperTwin(options).gcode(lines); endstop homing and SET_KINEMATIC_POSITION",
+  "load('klipper-driver')  KlipperDriver — new KlipperDriver(sim, options); run(host, stream), gcode(host, lines)",
   "load('gcode')        printer({nominalWidth=0.75, nominalSpeed=20, maxSpeed=30, speed, travel, tol, seg, flow, …}),",
   "                     gcode(block, p) → lines, gcodeStats(block, p) → {length, filament, minutes}",
   "  bead speed v = min(maxSpeed, nominalSpeed*nominalWidth/width) mm/s; nominalSpeed 0 uses speed (mm/min)",

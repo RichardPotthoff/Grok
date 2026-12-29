@@ -1783,3 +1783,11 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 - The XS glue is untested and requires an ESP32 reflash. Check firmware size (2.25 MB factory partition) and run `pi/job-smoke.sh` after flashing.
 - `SpiralDisk.arcs()` and `Annulus.arcs()` are single generators with bit-identical output and less live memory: Annulus arcs 12.3 → 8.6 ms, peak live memory for arcs 9.7 → 6.0 KB and for G-code 12.9 → 9.2 KB. The host RSS rise is a GC-timing artifact.
 - Tests: `node esp32-stream/host/test-v108.js --only v118f`. SW cache `cutter-offline-v118f-20261229`.
+
+### v118g (2026-12-29) — Hingebot designs and Klipper modules
+
+- Merged New Bot's Hingebot work (Tripod, Capstan, path weights, layer cooling, linear mesh, hinge kinematics, Slice loop guard and streaming bounds; examples under Examples/Mechanical) and Klipper protocol/planner/digital-twin modules from klipper-sim 9cde8ca, which already contains hingebot-v118d a8a39ac. No conflicts. The native ESP32 G-code helper and flattened SpiralDisk/Annulus are unchanged; the PWA keeps G-code downloads and sending to printer IPs.
+- All these modules are in the ESP32 manifest. Added host bytecode is 199,974 B in total: 68,621 B new Hingebot modules, 106,062 B Klipper modules, and +25,291 B in existing modules. Check the firmware size against the 2.25 MB factory partition when building; reflash required.
+- Host xst_instr peak live RAM (slots + chunks) above the loaded-module baseline while iterating default G-code: Tripod **+68.7 KiB** (182,946 lines, 3.79 s on xst64), Capstan +29.9 KiB (34,875 lines, 1.24 s), scriberCap +40.8 KiB, scriberHandle +39.6 KiB. Capstan should fit on the ESP32; Tripod uses about 29 KiB more host memory than the handle, so it is tight and may approach the 32 KB jobMinFree limit. Not yet tested on the board.
+- Board test, after flashing: from `/Grok/cutter-es6/esp32-stream run `sh pi/job-smoke.sh 10.0.0.39 --tripod` (or the default `sh pi/job-smoke.sh 10.0.0.39`, which includes the same Tripod job). This compiles and builds the default Tripod with start:false; it does not stream the full G-code.
+- Tests: test-frozen.js (Node and xst64), test-tripod.js, test-klipper-smoke.js, test-job.js, test-v108.js `--only v118f --only v118e`. SW cache `cutter-offline-v118g-20261229`.

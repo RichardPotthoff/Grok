@@ -137,3 +137,12 @@ spiral = """if (Math.pow(2, 3) !== 8 || Math.cbrt(27) !== 3) throw new Error("Ma
 w("job-spiral.json", json.dumps({"name": "spiralDisk + conical annulus", "script": spiral, "start": False}))
 w("job-cap.json", json.dumps({"name": "scriberCap", "script": cap, "printer": {"filamentDiameter": 1.75}, "mode": "paced"}))
 w("job-handle.json", json.dumps({"name": "scriberHandle", "script": handle, "start": False}))
+
+# v118g: default Tripod, compile only
+tripod = """// v118g smoke: default Hingebot Tripod (compile only)
+const { tripod } = await load("tripod");
+const { placeat } = await load("blocks");
+const part = tripod();
+return { print3D: () => placeat([100, 100, 0], part) };
+"""
+w("job-tripod.json", json.dumps({"name": "tripod", "script": tripod, "start": False}))

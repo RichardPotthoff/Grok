@@ -5,7 +5,9 @@
 // job-cursor.js (the generator cursor) and http-body.js (CORS, body route).
 //   node host/test-job.js
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DrawingRepl } from "../../es6/drawing-repl.js";
@@ -41,7 +43,9 @@ import { corsAllowed, cors, bodyRoute } from "../http-body.js";
 ArrayBuffer.fromString ??= (s) => { const b = new TextEncoder().encode(s); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
 String.fromArrayBuffer ??= (b) => new TextDecoder().decode(b);
 let n = 0;
-const t = async (name, f) => { await f(); n++; console.log("ok  ", name); };
+const only = process.argv.indexOf("--only");
+const selected = only >= 0 ? process.argv[only + 1] : null;
+const t = async (name, f) => { if (selected && !name.includes(selected)) return; await f(); n++; console.log("ok  ", name); };
 
 function memFs(total = 65536) {
   const files = new Map();
@@ -245,5 +249,36 @@ await t("v94 memory: compileNeed, 'invalid script' is out of memory, pre-check r
   assert.deepEqual(seen, ["job:" + job.length, "device script duck:" + lib.length]);
   r = await makeJobRunner({ DrawingRepl, printerDefaults, store: st, memCheck: check(/^$/) }).run({ script: job });
   assert.equal(r.ok, true);
+});
+await t("job: Tripod compile-only fixture builds and streams G-code (v118g)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "job-tripod-"));
+  let j;
+  try {
+    execFileSync("python3", [join(dirname(fileURLToPath(import.meta.url)), "job-fixtures.py"), dir]);
+    j = JSON.parse(readFileSync(join(dir, "job-tripod.json"), "utf8"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.equal(j.start, false);
+  assert.ok(j.script.length <= 24576);
+  const r = await runner(null).run(j);
+  assert.equal(r.ok, true, JSON.stringify(r.error));
+  assert.equal(r.via, "print3D");
+  const jc = jobCursor(r.block);
+  jc.reset();
+  const g = gcodeRing(r.printer, jc.cursor, { next: jc.next, now: Date.now });
+  let text = "";
+  while (g.lines < 100) {
+    const st = g.produce(Date.now() + 1000);
+    let k = g.ready();
+    while (k > 0) {
+      const pos = g.pos(), m = Math.min(k, g.R - pos);
+      text += Buffer.from(g.buf.subarray(pos, pos + m)).toString("latin1");
+      g.consume(m); k -= m;
+    }
+    if (st === DONE) break;
+  }
+  assert.ok(g.lines >= 100);
+  assert.match(text, /G1 .*E/);
 });
 console.log(`job: all ${n} tests passed`);
