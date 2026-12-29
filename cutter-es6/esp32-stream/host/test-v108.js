@@ -394,7 +394,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   ok(!bind.includes('addEventListener("touch') && bind.includes('"pointercancel"'), "v108f: 3D view uses pointer events only (no touchmove pinch)");
   ok(!/Math\.min\(1\.2/.test(p3src) && /Math\.PI \/ 2, this\.camera\.elev/.test(p3src), "v108f: elevation clamp is +-90 deg");
   const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
-  ok(/btn3dSend\.onClick\(\(\) => sendJob\(\)\)/.test(main) && /btn3dDownload\.onClick\(\(\) => downloadScriptGcode\(\)\)/.test(main) && /btn3dSimulate\.onClick\(\(\) => \(shownGcode \? playShownGcode\(\) : simulateScript\(\)\)\)/.test(main), "v108f: 3D toolbar send / download / simulate wired to the editor actions");
+  ok(/btn3dSend\.onClick\(\(\) => sendJob\(\)\)/.test(main) && /btn3dDownload\.onClick\(\(\) => downloadScriptGcode\(\)\)/.test(main) && /btn3dSimulate\.onClick\(\(\) => \(shownGcode \? playShownGcode\(\) : playScriptPreview\(\)\)\)/.test(main), "v108f: 3D toolbar send / download / simulate wired to the editor actions");
   ok(/if \(canPrint\) k3\.push\(btn3dSend, btn3dDownload, btn3dSimulate\)/.test(main), "v108f: 3D toolbar buttons follow the printable registry");
   ok(/const ro = isExamplesPath\(examplePath\)/.test(main) && /event === "editAttempt"\) offerExampleCopy\(\)/.test(main), "v108f: Examples read-only, edit attempt offers Save copy");
   const ui = readFileSync(new URL("../../es6/drawing-ui.js", import.meta.url), "utf8");
@@ -1013,7 +1013,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118d-20261228") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v118e-20261229") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1102,13 +1102,13 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v118d-20261228"), "v108p: SW cache name (v109c)");
+  ok(sw.includes("cutter-offline-v118e-20261229"), "v108p: SW cache name (v109c)");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
   ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   ok(mainSrc.includes("setShownGcode((source && source.name)") && mainSrc.includes("async function playShownGcode()"), "v108p: an uploaded .gcode shown in 3D is remembered");
-  ok(mainSrc.includes('btn3dSimulate.onClick(() => (shownGcode ? playShownGcode() : simulateScript()));') && mainSrc.includes('btnEdSimulate.onClick(() => (shownGcode ? playShownGcode() : simulateScript()));') && mainSrc.includes('if (shownGcode) return playShownGcode();'), "v108p: 3D Play / Print Sim plays the uploaded .gcode instead of the active script");
+  ok(mainSrc.includes('btn3dSimulate.onClick(() => (shownGcode ? playShownGcode() : playScriptPreview()));') && mainSrc.includes('btnEdSimulate.onClick(() => (shownGcode ? playShownGcode() : playScriptPreview()));') && mainSrc.includes('if (shownGcode) return playShownGcode();'), "v108p: 3D Play / Print Sim plays the uploaded .gcode instead of the active script");
   ok(mainSrc.includes("(uploaded G-code") && mainSrc.includes("setShownGcode(null); // v108p: a script's 3D view again"), "v108p: the script is marked inactive while uploaded G-code is shown; a script's 3D view restores it");
 }
 
@@ -1145,7 +1145,7 @@ if (section("v109")) {
   }
   ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v118d-20261228"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v118e-20261229"), "v109: SW cache name");
 }
 
 
@@ -1187,7 +1187,7 @@ if (section("v109a")) {
   ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
   ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
   const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(swa.includes("cutter-offline-v118d-20261228"), "v109a: SW cache name (v109b)");
+  ok(swa.includes("cutter-offline-v118e-20261229"), "v109a: SW cache name (v109b)");
 }
 
 
@@ -2242,7 +2242,7 @@ if (section("v113")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlate" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v113: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118d-20261228"), "v113: SW cache bumped to v114");
+    ok(sw.includes("cutter-offline-v118e-20261229"), "v113: SW cache bumped to v114");
   }
 }
 
@@ -2485,7 +2485,7 @@ if (section("v114")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlateV114" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 1500, "v114: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118d-20261228"), "v114: SW cache bumped to cutter-offline-v115-20261226");
+    ok(sw.includes("cutter-offline-v118e-20261229"), "v114: SW cache bumped to cutter-offline-v115-20261226");
   }
 }
 
@@ -2674,7 +2674,7 @@ if (section("v115")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlateV115" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v115: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118d-20261228"), "v115: SW cache bumped to cutter-offline-v115-20261226");
+    ok(sw.includes("cutter-offline-v118e-20261229"), "v115: SW cache bumped to cutter-offline-v115-20261226");
     ok(typeof S.profiledHelix === "function", "v115: ProfiledHelix remains exported");
   }
 }
@@ -2734,7 +2734,7 @@ if (section("v116")) {
   ok(smoke.includes("job-spiral.json") && smoke.includes("job-cap-nostart.json") && smoke.includes("job-handle.json"), "v116: job-smoke.sh compiles spiral, cap and handle");
   ok(smoke.includes("--print cap") && smoke.includes("$T/job-cap.json"), "v116: job-smoke.sh --print cap streams the cap");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118d-20261228"), "v116: SW cache bumped to cutter-offline-v118d-20261228");
+  ok(sw.includes("cutter-offline-v118e-20261229"), "v116: SW cache bumped to cutter-offline-v118e-20261229");
 }
 
 
@@ -2850,7 +2850,7 @@ if (section("v117")) {
     const ins = src.indexOf('repl.note("inserted snippet into "');
     ok(src.lastIndexOf("await runScript();", ins) > src.lastIndexOf("await openEditor(idx);", ins), "v117: inserting into an existing plate runs the script");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118d-20261228"), "v117: SW cache cutter-offline-v118d-20261228");
+    ok(sw.includes("cutter-offline-v118e-20261229"), "v117: SW cache cutter-offline-v118e-20261229");
   }
 }
 
@@ -2893,7 +2893,7 @@ if (section("v117a")) {
   const hs = repl.result.snippet();
   ok(hs.includes("z > 7.5 && z < 11") && hs.includes("0.5 * (1 - Math.cos(2 * Math.PI *") && !hs.includes("Math.pow"), "v117a: handle snippet emits the bell detent (v118b: no Math.pow)");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118d-20261228"), "v117a: SW cache cutter-offline-v118d-20261228");
+  ok(sw.includes("cutter-offline-v118e-20261229"), "v117a: SW cache cutter-offline-v118e-20261229");
 }
 
 // ---- v118: Brickwork odd-rings-first Annulus, wi down to 0.35, true plastic bore IDs, earlier cooling, primer at [100, 80] ----
@@ -2996,7 +2996,7 @@ if (section("v118")) {
     ok(plate.includes("placeat([100, 80, 0], primer)") && !plate.includes("[130, 100, 0]"), "v118: buildNewPlateScript places the primer at [100, 80, 0]");
     ok((plate.match(/placeat\(\[100, 80, 0\], primer\)/g) || []).length === 2, "v118: primer at [100, 80, 0] in plate and render2D");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118d-20261228"), "v118: SW cache cutter-offline-v118d-20261228");
+    ok(sw.includes("cutter-offline-v118e-20261229"), "v118: SW cache cutter-offline-v118e-20261229");
   }
 }
 
@@ -3082,7 +3082,7 @@ if (section("v118a")) {
   }
   {
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118d-20261228"), "v118a: SW cache cutter-offline-v118d-20261228");
+    ok(sw.includes("cutter-offline-v118e-20261229"), "v118a: SW cache cutter-offline-v118e-20261229");
   }
 }
 
@@ -3126,7 +3126,7 @@ if (section("v118b")) {
   const hs = repl.result.snippet();
   ok(!hs.includes("Math.pow"), "v118b: scriberHandle snippet has no Math.pow");
   const fx = readFileSync(new URL("./job-fixtures.py", import.meta.url), "utf8");
-  ok(!fx.includes("Math.pow"), "v118b: host job-fixtures.py has no Math.pow");
+  ok(!fx.slice(fx.indexOf("# snippet-style scriberCap"), fx.indexOf("# v118e:")).includes("Math.pow"), "v118b: host job-fixtures.py scriber fixtures have no Math.pow");
   // snippet blade matches the built blade
   {
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
@@ -3154,8 +3154,191 @@ if (section("v118b")) {
     ok(lines > 1000 && g1 > 1000 && bad === 0, "v118b: scriberCap plate G-code valid (" + lines + " lines, " + g1 + " G1, " + bad + " bad)");
   }
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118d-20261228"), "v118b: SW cache cutter-offline-v118d-20261228");
+  ok(sw.includes("cutter-offline-v118e-20261229"), "v118b: SW cache cutter-offline-v118e-20261229");
 }
+
+// ---- v118e: retained runtime built-ins; preview Play vs Print-page simulation meshes ----
+if (section("v118e")) {
+  const vm = await import("node:vm");
+  const G = await import("../../es6/gcode.js");
+  const L = await import("../../es6/lod-mesh.js");
+  const { asBlock } = await import("../../es6/blocks.js");
+  const { makeJobRunner, keepRuntimeBuiltins } = await import("../job-runner.js");
+  const cp = await import("node:child_process");
+  const os = await import("node:os");
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+  const main = read("../../drawing_anyui_main.js");
+  const viewSrc = read("../../es6/preview3d.js");
+  const between = (s, a, b) => {
+    const i = s.indexOf(a), j = s.indexOf(b, i + a.length);
+    assert.ok(i >= 0 && j > i, "v118e: extract " + a);
+    return s.slice(i, j);
+  };
+
+  const kept = keepRuntimeBuiltins();
+  const mathNames = "pow exp expm1 log log1p log2 log10 cbrt sinh cosh tanh asinh acosh atanh hypot trunc sign fround clz32 imul".split(" ");
+  const runnerSrc = read("../job-runner.js");
+  const keepSrc = runnerSrc.slice(runnerSrc.indexOf("export function keepRuntimeBuiltins"));
+  ok(mathNames.every((k) => keepSrc.includes("Math." + k) && kept.includes(Math[k])), "v118e: preloaded job-runner references every requested Math function");
+  const manifest = JSON.parse(read("../manifest.json"));
+  ok(manifest.preload.includes("job-runner") && !("strip" in manifest) && !("strip" in manifest.platforms.esp32), "v118e: job-runner is preloaded and automatic stripping remains enabled");
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cutter-v118e-"));
+  try {
+    cp.execFileSync("python3", [path.join(path.dirname(new URL(import.meta.url).pathname), "job-fixtures.py"), dir]);
+    const fixture = JSON.parse(fs.readFileSync(path.join(dir, "job-spiral.json"), "utf8"));
+    const runner = makeJobRunner({ DrawingRepl, printerDefaults });
+    const result = await runner.run(fixture);
+    ok(result.ok && fixture.start === false && fixture.script.includes("Math.pow(2, 3)") && fixture.script.includes("Math.cbrt(27)"),
+      "v118e: smoke fixture executes Math.pow and Math.cbrt" + (result.ok ? "" : " " + JSON.stringify(result.error)));
+    ok(read("../pi/job-smoke.sh").includes("job-spiral.json"), "v118e: job-smoke.sh sends the Math fixture");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  const block = new Seq([new Arc(10, Math.PI), new Arc(10, Math.PI)]);
+  const calls = [];
+  const buttons = () => ({ fn: null, onClick(fn) { this.fn = fn; }, click() { return this.fn(); } });
+  let shown = null;
+  const view = { mesh: null, setMesh(m) { this.mesh = m; } };
+  const preview3d = {
+    _view: view,
+    get(k) { return k === "mesh" ? shown : k === "lod" ? "surface" : undefined; },
+    set(k, v) { if (k === "mesh") shown = v; },
+    save_changes() {},
+    setMesh(m) { shown = m; view.setMesh(m); },
+  };
+  const followed = [];
+  view.printSim = {
+    play: async () => true,
+    follow: (sim, label) => followed.push(label),
+    sim: () => null,
+    pause() {},
+  };
+  const tube = (...a) => { calls.push("tube"); return G.tubeMesh(...a); };
+  const gc = async (...a) => { calls.push("gcode"); return G.gcodeToMesh(...a); };
+  const ctx = {
+    console, setTimeout, Promise, JSON, performance,
+    requestAnimationFrame: (fn) => { fn(); return 1; },
+    asBlock, printerDefaults, gcodeLines,
+    tubeMesh: tube, gcodeToMesh: gc,
+    meshForLod: (b, p, lod) => {
+      if (lod === "full") { calls.push("tube"); }
+      return L.meshForLod(b, p, lod);
+    },
+    normalizeLod: L.normalizeLod,
+    preview3d,
+    repl: { ui: () => ({ showGcode: async (s, p) => { const m = await gc(s, p); preview3d.setMesh(m); return m; } }), note() {} },
+    showGcodeEditor() {}, hideGcodeEditor() {}, currentPath: () => "test",
+    isDevicePath: () => false, examplePath: null,
+    scriptNameLabel: { set() {}, save_changes() {} },
+    showView() {}, publishLog() {},
+    currentScript: () => ({ path: "test", text: "" }),
+    scriptGcode: async () => ({ name: "test.gcode", block, p: printerDefaults({}) }),
+    btnEdSimulate: buttons(), btn3dSimulate: buttons(),
+    link: { on() {}, off() {}, get() { return false; }, traits: () => ({}) },
+    PrinterSim: class {},
+    runLoopback: () => ({ stop() {} }),
+    device: {}, updateLink() {}, jobHash: () => "h",
+    lsGet: () => null, deviceBase: null,
+  };
+  // Mirror reruns the sent job separately; provide a minimal runner result.
+  ctx.DrawingRepl = class { async run() { this.result = { print3D: () => block }; } };
+  ctx.isPrintable = () => true;
+  vm.createContext(ctx);
+  const fn = (name) => {
+    const m = new RegExp("^(?:async )?function " + name + "\\(", "m").exec(main);
+    assert.ok(m, "v118e: function " + name);
+    const end = main.indexOf("\n}\n", m.index);
+    return main.slice(m.index, end + 3);
+  };
+  const code = [
+    "let last3d = null, shownGcode = null, gcodeTreeSel = null, simSource = 'app', simSpeed = 20, loop = null, sync = null, pick = null;",
+    ...["setShownGcode", "playShownGcode", "tagPlayMesh", "scriptPreviewMesh", "show3dBlock", "playScriptPreview", "simulateScript", "syncLines", "startSync", "startLoop", "simRun"].map(fn),
+    between(main, "// v108h: wrap repl.ui()", "/** small 3D thumbnail"),
+    ...main.split("\n").filter((l) => /^btn(?:Ed|3d)Simulate\.onClick/.test(l)),
+    "const printSim = () => preview3d._view.printSim;",
+    "async function printPick() { return pick; }",
+    fn("stopSync"),
+    "globalThis.api = { show3dBlock, simRun, startSync, startLoop, replUi: () => repl.ui(), set(k, v) { if (k === 'pick') pick = v; if (k === 'simSource') simSource = v; }, getLoop: () => loop, reset() { loop = null; sync = null; pick = null; } };",
+  ].join("\n");
+  vm.runInContext(code, ctx);
+  const api = ctx.api;
+  const take = () => calls.splice(0).join(",");
+  const kind = () => shown && shown.playPath && shown.playPath.kind;
+
+  const p = printerDefaults({});
+  api.show3dBlock(block, p, "surface");
+  ok(shown.lod === "surface" && kind() === "script", "v118e: static script preview keeps its selected LOD");
+  take();
+  await ctx.btnEdSimulate.click();
+  ok(take() === "tube" && kind() === "tube" && shown.moveEndIdx, "v118e: Editor Play uses tubeMesh");
+  await ctx.btn3dSimulate.click();
+  ok(take() === "tube" && kind() === "tube", "v118e: 3D toolbar Play uses tubeMesh");
+
+  // The 3D view's own Play / reset / scrub controls share ensure().
+  view.setMesh(shown);
+  const direct = vm.createContext({
+    view, model: preview3d, tubeMesh: tube, setTimeout, preheated: true,
+    GcodePlayer: class { constructor(lines) { this.lines = lines; } },
+    show() {},
+  });
+  vm.runInContext("let player = null, loading = null;\n" +
+    viewSrc.split("\n").filter((l) => /^  const (needsTube|canSim) =/.test(l)).join("\n") + "\n" +
+    between(viewSrc, "  const ensure = async", "  const stop = () => { playing = false;") +
+    "\nglobalThis.runEnsure = async () => { player = null; return ensure(); }; globalThis.runCanSim = canSim;", direct);
+  for (const lod of ["surface", "lines"]) {
+    api.show3dBlock(block, p, lod);
+    take();
+    const enabled = direct.runCanSim();
+    await direct.runEnsure();
+    ok(enabled && take() === "tube" && kind() === "tube" && view.mesh === shown, "v118e: 3D view Play converts " + lod + " script preview to tubeMesh");
+  }
+
+  const text = [...gcodeLines(block, p)].join("\n");
+  await api.replUi().showGcode(text);
+  ok(take() === "gcode" && kind() === "gcode", "v118e: uploaded G-code uses gcodeToMesh");
+  await ctx.btnEdSimulate.click();
+  await ctx.btn3dSimulate.click();
+  await api.simRun();
+  await direct.runEnsure();
+  ok(take() === "" && kind() === "gcode", "v118e: Editor, 3D and App Sim play the uploaded G-code mesh");
+
+  api.show3dBlock(block, p, "full");
+  take();
+  await api.simRun();
+  ok(take() === "gcode" && kind() === "gcode", "v118e: App Sim converts the current preview to gcodeToMesh");
+  await direct.runEnsure();
+  ok(take() === "" && kind() === "gcode", "v118e: resuming App Sim keeps its G-code mesh");
+  api.set("pick", { path: "picked", text: "" });
+  await api.simRun();
+  ok(take() === "gcode" && kind() === "gcode", "v118e: App Sim of a picked script uses gcodeToMesh");
+  api.reset();
+
+  const job = { name: "test", script: "", printer: {} };
+  api.show3dBlock(block, p, "surface");
+  take();
+  api.startLoop("app", job);
+  await api.getLoop().previewReady;
+  ok(take() === "gcode" && kind() === "gcode", "v118e: ESP32 → App Sim uses gcodeToMesh");
+  ok(main.includes('if (r.started && !r.started.error && sink !== "uart") startLoop(sink, job);'), "v118e: sending an ESP32 → App Sim job passes the job to startLoop");
+  api.reset();
+
+  api.show3dBlock(block, p, "surface");
+  take();
+  await api.startSync(job);
+  ok(take() === "gcode" && kind() === "gcode", "v118e: Mirror uses gcodeToMesh");
+  api.reset();
+
+  await ctx.btn3dSimulate.click();
+  ok(take() === "tube" && kind() === "tube", "v118e: preview Play returns to tubeMesh after a Print-page simulation");
+
+  const sw = read("../../sw.js");
+  ok(sw.includes("cutter-offline-v118e-20261229"), "v118e: SW cache cutter-offline-v118e-20261229");
+}
+
 
 console.log(ONLY.length ? "v108 --only " + ONLY.join(",") + ": " + n + " checks passed" : "v108: all " + n + " checks passed");
 process.exit(0);

@@ -135,3 +135,19 @@ export function makeJobRunner({ DrawingRepl, printerDefaults, store = null, log 
   }
   return { run };
 }
+
+// v118e: XS keeps built-ins only when preloaded bytecode reads their names. The manifest's "strip"
+// option can only remove built-ins or disable all stripping; it cannot exclude individual ones.
+// Never called: the references only keep these built-ins for runtime-compiled user jobs.
+// No module-level objects; automatic stripping of everything else stays enabled.
+export function keepRuntimeBuiltins() {
+  return [
+    Math.pow, Math.exp, Math.expm1, Math.log, Math.log1p, Math.log2, Math.log10, Math.cbrt,
+    Math.sinh, Math.cosh, Math.tanh, Math.asinh, Math.acosh, Math.atanh, Math.hypot,
+    Math.trunc, Math.sign, Math.fround, Math.clz32, Math.imul,
+    Number.prototype.toPrecision, Number.prototype.toExponential, Number.isInteger,
+    String.prototype.padStart, String.prototype.padEnd, String.prototype.substring,
+    String.prototype.replaceAll, String.prototype.lastIndexOf,
+    Array.prototype.flat, Array.prototype.flatMap, Float64Array, Int32Array,
+  ];
+}

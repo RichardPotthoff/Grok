@@ -54,7 +54,7 @@ python3 - "$T/job-cap.json" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p)); d["start"] = False; json.dump(d, open(p.replace(".json", "-nostart.json"), "w"))
 PY
-echo "spiralDisk + conical annulus (compile only):"; job spiral $T/job-spiral.json job
+echo "spiralDisk + conical annulus, Math.pow / Math.cbrt (compile only):"; job spiral $T/job-spiral.json job
 echo "scriberCap 4-part (compile only):"; job cap $T/job-cap-nostart.json job
 echo "scriberHandle (compile only):"; job handle $T/job-handle.json job
 WHAT=${3:-duck}

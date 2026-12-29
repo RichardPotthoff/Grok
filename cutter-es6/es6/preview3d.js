@@ -9,6 +9,7 @@
 
 import * as M4 from "./m4.js";
 import { GcodePlayer } from "./printer-sim.js";
+import { tubeMesh } from "./gcode.js";
 
 const DEG = Math.PI / 180;
 // v102: Z clip on/off; inside (cut) faces fade from top RGBA at the clip plane to bottom RGBA Δz below.
@@ -693,7 +694,7 @@ export function renderPreview3d({ model, el }) {
   syncClip();
   for (const k of ["clipOn", "clipTop", "clipBot", "clipDz"]) model.on("change:" + k, syncClip);
   addClipSlider(el, view);
-  addPrintSim(el, view, keep);
+  addPrintSim(el, view, keep, model);
   requestAnimationFrame(() => view.draw());
 }
 
@@ -708,7 +709,7 @@ export function renderPreview3d({ model, el }) {
  * Printer panel (App Sim source, temperature controls) and the ESP32 loopback / mirror (follow(sim): draw the
  * mesh up to a live PrinterSim's moveIndex, without the local player).
  */
-function addPrintSim(el, view, keep = null) {
+function addPrintSim(el, view, keep = null, model = null) {
   const css = (e, s) => { e.style.cssText = s; return e; };
   const box = css(document.createElement("div"), "position:absolute;left:8px;right:60px;bottom:8px;z-index:2;display:flex;"
     + "flex-direction:column;align-items:flex-start;gap:4px;font:12px system-ui,sans-serif;color:#e8e0d0;touch-action:manipulation;user-select:none;-webkit-user-select:none;");
@@ -752,7 +753,8 @@ function addPrintSim(el, view, keep = null) {
 
   const mm = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
     return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(r).padStart(2, "0"); };
-  const canSim = () => !!(view.mesh && typeof view.mesh.getLines === "function" && view.mesh.moveEndIdx);
+  const needsTube = () => !!(view.mesh && view.mesh.playPath && view.mesh.playPath.kind === "script");
+  const canSim = () => needsTube() || !!(view.mesh && typeof view.mesh.getLines === "function" && view.mesh.moveEndIdx);
 
   const show = () => {
     toggle.style.display = open ? "none" : "";
@@ -790,6 +792,15 @@ function addPrintSim(el, view, keep = null) {
   const ensure = async () => {
     if (player) return player;
     if (!canSim()) return null;
+    // v118e: preview Play (also reset / scrub) reveals tubeMesh, which keeps each bead's width and hl
+    if (needsTube()) {
+      const src = view.mesh.playPath;
+      const tube = tubeMesh(src.block, src.printer || {});
+      tube.lod = "full";
+      Object.defineProperty(tube, "playPath", { value: { kind: "tube", block: src.block, printer: src.printer }, configurable: true });
+      if (model) { model.set("mesh", tube); model.save_changes(); }
+      view.setMesh(tube);
+    }
     const mesh = view.mesh;
     loading = (async () => { await new Promise((r) => setTimeout(r, 0)); return mesh.getLines(); })(); // lets "Generating" paint
     show();

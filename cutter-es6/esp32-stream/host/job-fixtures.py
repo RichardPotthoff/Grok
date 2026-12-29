@@ -131,6 +131,9 @@ const part = stack(
 );
 """ + RET
 
+# v118e: execute retained built-ins during the compile-only smoke job (no extra board restart)
+spiral = """if (Math.pow(2, 3) !== 8 || Math.cbrt(27) !== 3) throw new Error("Math.pow / Math.cbrt smoke check failed");
+""" + spiral
 w("job-spiral.json", json.dumps({"name": "spiralDisk + conical annulus", "script": spiral, "start": False}))
 w("job-cap.json", json.dumps({"name": "scriberCap", "script": cap, "printer": {"filamentDiameter": 1.75}, "mode": "paced"}))
 w("job-handle.json", json.dumps({"name": "scriberHandle", "script": handle, "start": False}))

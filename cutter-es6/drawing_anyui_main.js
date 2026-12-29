@@ -224,7 +224,7 @@ const btnSaveCopy = new Button({ description: "Save copy" });
 // v108e: editor bar icons are blocks (seq + placeat) in es6/rail-icons.js, like the rail icons
 const btnEdSend = new Button({ description: "Send job (print on the ESP32)", icon: ED_ICON.send });
 const btnEdDownload = new Button({ description: "Download G-code", icon: ED_ICON.download });
-const btnEdSimulate = new Button({ description: "Simulate G-code (3D Print Sim)", icon: ED_ICON.simulate });
+const btnEdSimulate = new Button({ description: "Play preview (3D)", icon: ED_ICON.simulate });
 const btnToDevice = new Button({ description: "To device" });
 const btnDevAddr = new Button({ description: "Address" });
 const btnDevStop = new Button({ description: "Stop" });
@@ -249,7 +249,7 @@ const lodSelect = new Dropdown({
 });
 const btn3dSend = new Button({ description: "Send job (print on the ESP32)", icon: ED_ICON.send });
 const btn3dDownload = new Button({ description: "Download G-code", icon: ED_ICON.download });
-const btn3dSimulate = new Button({ description: "Simulate G-code (3D Print Sim)", icon: ED_ICON.simulate });
+const btn3dSimulate = new Button({ description: "Play preview (3D)", icon: ED_ICON.simulate });
 const btn3dUpload = new Button({ description: "G-code" });
 const btnGallery = new Button({ description: "Gallery", icon: RAIL.gallery });
 const btnLog = new Button({ description: "Log", icon: RAIL.log });
@@ -608,12 +608,20 @@ function publishGallery() {
 /** v108h: last 3D source block so switching the toolbar LOD selector re-renders immediately */
 let last3d = null;
 let shownGcode = null; // v108p: name of an uploaded .gcode shown in the 3D view (the active script is then inactive)
+// v118e: remember which mesh builder made a view and the script block behind it (browser only)
+function tagPlayMesh(mesh, kind, block = null, printer = null) {
+  if (mesh) Object.defineProperty(mesh, "playPath", { value: { kind, block, printer }, configurable: true });
+  return mesh;
+}
+function scriptPreviewMesh(block, printer, lod = "full") {
+  return tagPlayMesh(meshForLod(block, printer, lod), lod === "full" ? "tube" : "script", block, printer);
+}
 function show3dBlock(block, opts, lodArg) {
   const b = asBlock(block);
   setShownGcode(null); // v108p: a script's 3D view again
   const lod = normalizeLod(lodArg ?? (opts && typeof opts === "object" ? opts.lod : undefined) ?? preview3d.get("lod"));
   last3d = { block: b, printer: opts };
-  const mesh = meshForLod(b, opts, lod);
+  const mesh = scriptPreviewMesh(b, opts, lod);
   preview3d.setMesh(mesh);
   return mesh;
 }
@@ -628,7 +636,7 @@ repl.ui = () => {
     },
     async showGcode(source, printer) {
       last3d = null;
-      const mesh = await ui.showGcode(source, printer);
+      const mesh = tagPlayMesh(await ui.showGcode(source, printer), "gcode");
       let text = "";
       try {
         text = typeof source === "string" ? source : source && typeof source.text === "function" ? await source.text() : "";
@@ -2356,7 +2364,7 @@ lodSelect.on("change:index", () => {
   persist();
   if (last3d) {
     try {
-      preview3d.setMesh(meshForLod(last3d.block, last3d.printer, mode));
+      preview3d.setMesh(scriptPreviewMesh(last3d.block, last3d.printer, mode));
     } catch (err) {
       repl.note("err 3D " + (err && err.message ? err.message : String(err)));
       publishLog();
@@ -3130,12 +3138,20 @@ async function downloadScriptGcode() {
   }
   publishLog();
 }
+/** v118e: Editor / 3D preview Play reveals the script's own tubeMesh (real bead width and hl) */
+function playScriptPreview() {
+  return simulateScript(null, true);
+}
 /** Simulate G-code: the script's real G-code → gcodeToMesh → 3D view → Print Sim plays it (no download / upload) */
-async function simulateScript(script = null) {
+async function simulateScript(script = null, preview = false) {
   const g = await scriptGcode(script || currentScript());
   if (!g) return false;
   const lines = [...gcodeLines(g.block, g.p)];
-  const mesh = await gcodeToMesh(lines.join("\n"), g.p);
+  const mesh = preview
+    ? scriptPreviewMesh(asBlock(g.block), g.p, "full")
+    : tagPlayMesh(await gcodeToMesh(lines.join("\n"), g.p), "gcode", g.block, g.p);
+  last3d = preview ? { block: asBlock(g.block), printer: g.p } : null;
+  setShownGcode(null);
   preview3d.setMesh(mesh);
   showView("3d");
   await new Promise((res) => requestAnimationFrame(res));
@@ -3193,10 +3209,10 @@ function jobSettings() {
 }
 btnEdSend.onClick(() => sendJob());
 btnEdDownload.onClick(() => downloadScriptGcode());
-btnEdSimulate.onClick(() => (shownGcode ? playShownGcode() : simulateScript())); // v108p
+btnEdSimulate.onClick(() => (shownGcode ? playShownGcode() : playScriptPreview())); // v118e
 btn3dSend.onClick(() => sendJob()); // v108f
 btn3dDownload.onClick(() => downloadScriptGcode());
-btn3dSimulate.onClick(() => (shownGcode ? playShownGcode() : simulateScript())); // v108p
+btn3dSimulate.onClick(() => (shownGcode ? playShownGcode() : playScriptPreview())); // v118e
 /** Send job (also the Printer panel's ▶ Run for the ESP32 sources); v104: sink "app" / "both" start the loopback;
  * v105: script = {path, text} (the Printer panel's printable pick), default the Editor's script (live text) */
 async function sendJob(script = null) {
@@ -3234,7 +3250,7 @@ async function sendJob(script = null) {
       }
     } else {
       repl.note("device: job " + r.id + " compiled in " + r.ms + " ms (" + r.cursor + ")" + (r.started ? (r.started.error ? ", not started: " + r.started.error : ", printing " + job.mode + (sink !== "uart" ? " → App Sim (loopback)" : rec ? " → UART + progress sync" : "")) : ", loaded (GET /start to print)"));
-      if (r.started && !r.started.error && sink !== "uart") startLoop(sink);
+      if (r.started && !r.started.error && sink !== "uart") startLoop(sink, job);
       else if (r.started && !r.started.error && rec) { lsSet(PRINT_JOB_KEY, JSON.stringify(rec)); startSync(rec); }
     }
   } catch (err) {
@@ -3312,9 +3328,10 @@ async function startSync(rec) {
   publishLog();
   try {
     const g = await syncLines(rec);
-    const mesh = await gcodeToMesh(g.lines.join("\n"), g.p);
+    const mesh = tagPlayMesh(await gcodeToMesh(g.lines.join("\n"), g.p), "gcode", null, g.p);
     if (sync !== me) return;
     me.lines = g.lines;
+    last3d = null;
     setShownGcode(null); // v108p
     preview3d.setMesh(null); // clear first, then the job's own preview
     preview3d.setMesh(mesh);
@@ -3355,14 +3372,14 @@ async function startSync(rec) {
   updateLink();
   if (me.link.get("state")) tick(); // the link was already open (Printer panel)
 }
-function startLoop(sink) {
+function startLoop(sink, job = null) {
   stopSync();
   if (loop) loop.lb.stop();
   const sim = new PrinterSim({ instantTemp: simSpeed === 0, preheatFirst: true, rxLimit: sink === "both" ? 1e6 : 64 }); // v105 preheatFirst
   const label = sink === "app" ? "ESP32 → App Sim" : "Mirror";
   showView("3d");
   requestAnimationFrame(() => { const v = printSim(); if (v && loop && loop.sim === sim) v.follow(sim, label); }); // after the 3D view rendered
-  if (!preview3d._view || !preview3d._view.mesh) repl.note("tip: run the script in the app first, so the 3D view can show the print growing");
+  if (!job && (!preview3d._view || !preview3d._view.mesh)) repl.note("tip: run the script in the app first, so the 3D view can show the print growing");
   const me = {
     sim,
     sink,
@@ -3389,6 +3406,25 @@ function startLoop(sink) {
     }),
   };
   loop = me;
+  // v118e: ESP32 → App Sim draws the same G-code mesh as App Sim and Mirror.
+  // Build it alongside the stream so the ESP32 can start sending immediately.
+  if (job) {
+    const before = preview3d.get("mesh");
+    me.previewReady = (async () => {
+      try {
+        const g = await syncLines(job);
+        const mesh = tagPlayMesh(await gcodeToMesh(g.lines.join("\n"), g.p), "gcode", null, g.p);
+        // A short stream may finish before its mesh; still show it unless another view or job replaced this one.
+        if (loop !== me && (loop || sync || preview3d.get("mesh") !== before)) return;
+        last3d = null;
+        setShownGcode(null);
+        preview3d.setMesh(mesh);
+      } catch (err) {
+        repl.note("err " + label + " mesh: " + (err && err.message ? err.message : String(err)));
+        publishLog();
+      }
+    })();
+  }
   repl.note(label + ": started (speed " + (simSpeed || "max") + ")");
 }
 async function simRun() {
@@ -3397,6 +3433,22 @@ async function simRun() {
   if (simSource !== "app") return sendJob(pick);
   if (shownGcode) return playShownGcode(); // v108p: the uploaded .gcode in the 3D view
   if (pick) return simulateScript(pick); // v105: the picked printable script
+  // v118e: App Sim of the current 3D view also uses the G-code mesh
+  const current = preview3d.get("mesh");
+  if (current && typeof current.getLines === "function" && !(current.playPath && current.playPath.kind === "gcode")) {
+    try {
+      const src = current.playPath || {};
+      const lines = await current.getLines();
+      const mesh = tagPlayMesh(await gcodeToMesh(lines.join("\n"), src.printer || {}), "gcode", src.block || null, src.printer || null);
+      if (preview3d.get("mesh") !== current) return;
+      last3d = null;
+      preview3d.setMesh(mesh);
+    } catch (err) {
+      repl.note("err App Sim: " + (err && err.message ? err.message : String(err)));
+      publishLog();
+      return;
+    }
+  }
   showView("3d");
   await new Promise((r) => requestAnimationFrame(r)); // the 3D view renders
   const ps = printSim();

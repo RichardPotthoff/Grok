@@ -841,3 +841,10 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - `scriberCap`: `bladeClearance` 0.1 -> 0.05 mm (`rHandleBoreIn` 4.175 mm, `rBladeCenter` 3.675 mm, nominal OD 8.35 -> 7.85 mm). Detent bumps: `detentPos` 9.0 -> 8.0 mm, `detentH` 2.5 -> 2.0 mm (7.0..9.0 mm), `detentAmp` 0.55 -> 0.65 mm.
 - `scriberHandle`: `detentZ` stays 7.5 mm; `detentH` 2.5 -> 3.5 mm, widening the groove to 7.5..11.0 mm so the cap bumps do not hit its far end. Handle fixture updated to match.
 - SW cache `cutter-offline-v118d-20261228`.
+
+### v118e (2026-12-28) — firmware built-ins for runtime jobs; separate preview Play and Print-page simulation
+
+- Firmware keeps common `Math` functions and a few common String / Number / Array built-ins for runtime-compiled jobs through references in the preloaded `job-runner.js`; other unused built-ins are still stripped. Reflash the ESP32 to apply this. `pi/job-smoke.sh` now runs `Math.pow` and `Math.cbrt` in the spiral job.
+- Standard 3D / Editor preview Play uses `tubeMesh` progressive reveal. Uploaded `.gcode`, App Sim, ESP32 → App Sim and Mirror use `gcodeToMesh`.
+- Added a persistent FTDI `latency_timer` udev rule to `esp32-stream/README.md` ("Stable port names on the Pi").
+- SW cache `cutter-offline-v118e-20261229`.
