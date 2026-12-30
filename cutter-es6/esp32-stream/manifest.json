@@ -66,6 +66,7 @@
 			"../es6/path-weight",
 			"../es6/layer-cooling",
 			"../es6/spoke-mesh",
+			"../es6/polar-spoke-mesh",
 			"../es6/tripod",
 			"../es6/capstan",
 			"../es6/linear-mesh",

@@ -904,3 +904,12 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Both examples provide snippets containing only changed values; Add to plate imports the corresponding module for new and existing plates.
 - Default board-path G-code unchanged: Tripod `2b8cafcf`, Capstan `4c88e18d`.
 - SW cache `cutter-offline-v118k-20261230`.
+
+### v118l (2026-12-30) — direct-pose spoke mesh experiment
+
+- New module `es6/polar-spoke-mesh.js` (`load("polar-spoke")`) and new example `Examples/NutsAndBolts/polarThreadMesh`. Existing examples and classes are unchanged.
+- Each rim/hub section between spoke attachments is built from samples of r(phi, z). Methods: `arc` (one three-point arc), `circle` (one eccentric circle per period), `biarc` (three biarcs per section), `profiled` (ProfiledSpokeMesh baseline).
+- Params: kind bolt|nut, method, major dia, pitch, thread angle, starts, left-hand, wall, height, layer height, width, spokes, strands, round corners. Gallery and Add to plate (`polarThreadMesh({...})`) included.
+- At 17 spokes, `arc` matches or beats ProfiledSpokeMesh on radial error for the M20 bolt and M8 nut, with fewer arcs and similar time; suspended memory is about 3–4 KB higher. Details in the v118l report.
+- Existing G-code unchanged: Tripod `2b8cafcf`, Capstan `4c88e18d`, threadShell `47f8e9ed`, scriberHandle `cd76272f`.
+- SW cache `cutter-offline-v118l-20261230`.
