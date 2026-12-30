@@ -2670,7 +2670,7 @@ const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<"
 function paramsDefaults() {
   const d = {};
   for (const [k, p] of Object.entries(paramsState.spec || {})) {
-    if (p && typeof p === "object") d[k] = p.type === "bool" ? !!p.value : Number(p.value);
+    if (p && typeof p === "object") d[k] = p.type === "select" ? p.value : p.type === "bool" ? !!p.value : Number(p.value);
   }
   return d;
 }
@@ -2719,7 +2719,7 @@ function applyCalculator() {
     for (const [k, v] of Object.entries(updates)) {
       if (!(k in st.spec)) continue;
       const p = st.spec[k];
-      const val = p && p.type === "bool" ? !!v : Number(v);
+      const val = p && p.type === "select" ? v : p && p.type === "bool" ? !!v : Number(v);
       st.values[k] = val;
       const w = st.widgets[k];
       if (w) {

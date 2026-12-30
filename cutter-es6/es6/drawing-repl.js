@@ -1400,30 +1400,39 @@ const { capstan, CAPSTAN_DEFAULTS } = await load("capstan");
 const { placeat } = await load("blocks");
 const { printInfo } = await load("brickwork");
 
-const DEFAULTS = {
-  shaft_type: CAPSTAN_DEFAULTS.shaft_type,
-  d_shaft: CAPSTAN_DEFAULTS.d_shaft,
-  D_key: CAPSTAN_DEFAULTS.D_key,
-  l_turn: CAPSTAN_DEFAULTS.l_turn,
-  l_tot: CAPSTAN_DEFAULTS.l_tot,
-  d_cable: CAPSTAN_DEFAULTS.d_cable,
-  groove_pitch: CAPSTAN_DEFAULTS.groove_pitch,
-  n_cable_tunnels: CAPSTAN_DEFAULTS.n_cable_tunnels,
-  left_handed: CAPSTAN_DEFAULTS.left_handed,
-  hl: CAPSTAN_DEFAULTS.hl,
-};
+const DEFAULTS = CAPSTAN_DEFAULTS;
+let params;
+function getParams() {
+  if (params) return params;
+  params = {};
+  const labels = { l_turn: "circumference", l_tot: "cable groove length", n_cable_tunnels: "cable tunnels", d_shaft: "shaft diameter", hl: "layer height" };
+  const table = "n_spokes 8 24 1;n_strands 3 7 1;phi_rim 0.02 0.3 0.01;r_fillet_rim 0.01 0.2 0.01;phi_hub 0.02 0.3 0.01;r_fillet_hub 0.01 0.3 0.01;" +
+    "ew_rim 0.5 1 0.05 mm;ew_fillet_rim 0.35 1 0.05 mm;ew_spokes 0.35 1 0.05 mm;ew_fillet_hub 0.35 1 0.05 mm;ew_hub 0.35 1 0.05 mm;spoke_midpoint 0.1 0.9 0.01;" +
+    "mesh_twist_pitch -120 -20 5 mm;l_turn 50 90 1 mm;l_tot 180 720 30 mm;d_cable 0.6 1.3 0.05 mm;groove_pitch 1 2 0.05 mm;left_handed bool;" +
+    "n_cable_tunnels = 1 2;tunnel_pos 0.1 0.9 0.05;hub_squeezeout_factor 0 4 0.1;shaft_type = O D DD;d_shaft 3 7 0.1 mm;D_key 0.1 1 0.05 mm;" +
+    "shaft_tolerance 0 0.4 0.05 mm;countersink_chamfer 0 1.5 0.05 mm;hl 0.1 0.3 0.01 mm;hl_start 0.01 0.3 0.01 mm";
+  for (const row of table.split(";")) {
+    const [key, min, max, step, unit] = row.split(" ");
+    const value = DEFAULTS[key];
+    const p = { label: labels[key] || key, value };
+    if (min === "bool") p.type = "bool";
+    else if (min === "=") {
+      p.type = "select";
+      p.options = row.split(" ").slice(2).map((v) => typeof value === "number" ? Number(v) : v);
+    } else {
+      p.min = Number(min); p.max = Number(max); p.step = Number(step);
+      if (unit) p.unit = unit;
+      if (key === "n_spokes" || key === "n_strands") p.type = "int";
+    }
+    params[key] = p;
+  }
+  return params;
+}
 
-const params = {
-  l_turn: { label: "Cable length / turn", value: DEFAULTS.l_turn, min: 50, max: 90, step: 1, unit: "mm" },
-  l_tot: { label: "Total cable length", value: DEFAULTS.l_tot, min: 180, max: 720, step: 30, unit: "mm" },
-  d_cable: { label: "Cable diameter", value: DEFAULTS.d_cable, min: 0.6, max: 1.3, step: 0.05, unit: "mm" },
-  groove_pitch: { label: "Groove pitch", value: DEFAULTS.groove_pitch, min: 1, max: 2, step: 0.05, unit: "mm" },
-  d_shaft: { label: "Shaft diameter", value: DEFAULTS.d_shaft, min: 3, max: 7, step: 0.1, unit: "mm" },
-  D_key: { label: "Shaft flat depth", value: DEFAULTS.D_key, min: 0.1, max: 1, step: 0.05, unit: "mm" },
-  n_cable_tunnels: { label: "Cable tunnels", value: DEFAULTS.n_cable_tunnels, min: 1, max: 2, step: 1 },
-  left_handed: { label: "Left-handed", value: DEFAULTS.left_handed, type: "bool" },
-  hl: { label: "Layer height", value: DEFAULTS.hl, min: 0.1, max: 0.3, step: 0.02, unit: "mm" },
-};
+function snippet(values = {}) {
+  const changed = Object.keys(values).filter((k) => DEFAULTS[k] !== values[k]);
+  return "capstan({" + changed.map((k) => k + ": " + JSON.stringify(values[k])).join(", ") + "})";
+}
 
 function build(values = {}) {
   const o = { ...DEFAULTS, ...values };
@@ -1432,8 +1441,9 @@ function build(values = {}) {
   return {
     name: "capstan",
     gallery: true,
-    params,
+    get params() { return getParams(); },
     build,
+    snippet,
     mesh,
     part,
     block: part,
@@ -1482,36 +1492,39 @@ const { tripod, TRIPOD_DEFAULTS } = await load("tripod");
 const { placeat } = await load("blocks");
 const { printInfo } = await load("brickwork");
 
-const DEFAULTS = {
-  H: TRIPOD_DEFAULTS.H,
-  hl: TRIPOD_DEFAULTS.hl,
-  n_spokes: TRIPOD_DEFAULTS.n_spokes,
-  n_strands: TRIPOD_DEFAULTS.n_strands,
-  L: TRIPOD_DEFAULTS.L,
-  R1: TRIPOD_DEFAULTS.R1,
-  R2: TRIPOD_DEFAULTS.R2,
-  R3: TRIPOD_DEFAULTS.R3,
-  R4: TRIPOD_DEFAULTS.R4,
-  R5: TRIPOD_DEFAULTS.R5,
-  w_chamfer: TRIPOD_DEFAULTS.w_chamfer,
-  w_chamfer1: TRIPOD_DEFAULTS.w_chamfer1,
-  R1_tolerance: TRIPOD_DEFAULTS.R1_tolerance,
-  R2_tolerance: TRIPOD_DEFAULTS.R2_tolerance,
-  R2_thread_pitch: TRIPOD_DEFAULTS.R2_thread_pitch,
-  helical: TRIPOD_DEFAULTS.helical,
-};
+const DEFAULTS = TRIPOD_DEFAULTS;
+let params;
+function getParams() {
+  if (params) return params;
+  params = {};
+  const labels = { hl: "layer height" };
+  const table = "R_rim 20 50 1 mm;R_hub 20 45 1 mm;n_spokes 36 81 3;n_strands 3 7 1;r_fillet_rim 0.01 0.2 0.01;r_fillet_hub 0.01 0.3 0.01;" +
+    "ew_rim 0.5 1 0.05 mm;ew_hub 0.35 1 0.05 mm;L 32 42 1 mm;R1 8 13 0.5 mm;R2 3 5 0.1 mm;R3 6 10 0.5 mm;" +
+    "R4 6 10 0.5 mm;R5 22 30 0.5 mm;sL 0.25 3 0.05;sR1 0.25 3 0.05;sR2 0.1 3 0.05;sR3 0.25 3 0.05;" +
+    "sR4 0.25 3 0.05;sR5 0.25 3 0.05;H 3 12 0.2 mm;w_chamfer 0 2 0.1 mm;w_chamfer1 0 8 0.1 mm;w_chamfer1_bottom 0 2 0.1 mm;" +
+    "R1_tolerance -0.5 1 0.05 mm;ew_factor 0 1 0.05;R2_thread_pitch 0.5 2 0.05 mm;R2_tolerance -0.5 1 0.05 mm;hl 0.1 0.3 0.01 mm;hl_start 0.01 0.3 0.01 mm";
+  for (const row of table.split(";")) {
+    const [key, min, max, step, unit] = row.split(" ");
+    const value = DEFAULTS[key];
+    const p = { label: labels[key] || key, value };
+    if (min === "bool") p.type = "bool";
+    else if (min === "=") {
+      p.type = "select";
+      p.options = row.split(" ").slice(2).map((v) => typeof value === "number" ? Number(v) : v);
+    } else {
+      p.min = Number(min); p.max = Number(max); p.step = Number(step);
+      if (unit) p.unit = unit;
+      if (key === "n_spokes" || key === "n_strands") p.type = "int";
+    }
+    params[key] = p;
+  }
+  return params;
+}
 
-const params = {
-  H: { label: "Height", value: DEFAULTS.H, min: 3, max: 12, step: 0.2, unit: "mm" },
-  L: { label: "Arm length", value: DEFAULTS.L, min: 32, max: 42, step: 1, unit: "mm" },
-  R1: { label: "Center hole R", value: DEFAULTS.R1, min: 8, max: 13, step: 0.5, unit: "mm" },
-  R2: { label: "End hole R", value: DEFAULTS.R2, min: 3, max: 5, step: 0.1, unit: "mm" },
-  n_spokes: { label: "Spokes", value: DEFAULTS.n_spokes, min: 36, max: 81, step: 3 },
-  n_strands: { label: "Strands", value: DEFAULTS.n_strands, min: 3, max: 7, step: 1 },
-  w_chamfer: { label: "Outer chamfer", value: DEFAULTS.w_chamfer, min: 0, max: 2, step: 0.1, unit: "mm" },
-  hl: { label: "Layer height", value: DEFAULTS.hl, min: 0.1, max: 0.3, step: 0.02, unit: "mm" },
-  helical: { label: "Helical spokes", value: DEFAULTS.helical, type: "bool" },
-};
+function snippet(values = {}) {
+  const changed = Object.keys(values).filter((k) => DEFAULTS[k] !== values[k]);
+  return "tripod({" + changed.map((k) => k + ": " + JSON.stringify(values[k])).join(", ") + "})";
+}
 
 function build(values = {}) {
   const o = { ...DEFAULTS, ...values };
@@ -1520,8 +1533,9 @@ function build(values = {}) {
   return {
     name: "tripod",
     gallery: true,
-    params,
+    get params() { return getParams(); },
     build,
+    snippet,
     mesh,
     part,
     block: part,

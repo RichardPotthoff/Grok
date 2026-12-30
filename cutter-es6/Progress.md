@@ -896,3 +896,11 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - `Examples/Mechanical/tripod` and `Examples/Mechanical/capstan` now have nine Params pane controls each and `gallery: true`, with unchanged defaults. The Tripod thumbnail lazily renders a 1 mm high copy; printing still uses the full part.
 - Board-path G-code unchanged: Tripod 182,961 lines / 6,684,955 B / `2b8cafcf`; Capstan 34,890 / 1,224,197 / `4c88e18d`.
 - SW cache `cutter-offline-v118j-20261230`.
+
+### v118k (2026-12-30) — Tripod and Capstan notebook parameters, dropdowns and plates
+
+- Params pane preserves select values, including string and numeric dropdowns, and the dropdown display follows reset values.
+- Tripod exposes 30 geometry parameters and Capstan 28, in the notebook's order, from a compact table. The parameter spec is created only when read, so the ESP32 job runner skips building it. Capstan uses dropdowns for shaft type and cable tunnels.
+- Both examples provide snippets containing only changed values; Add to plate imports the corresponding module for new and existing plates.
+- Default board-path G-code unchanged: Tripod `2b8cafcf`, Capstan `4c88e18d`.
+- SW cache `cutter-offline-v118k-20261230`.

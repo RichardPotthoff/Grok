@@ -32,6 +32,17 @@ export function nextPartName(source = "") {
   return `part${n}`;
 }
 
+function hingeImports(snip, src = null) {
+  return ["tripod", "capstan"].filter((k) => {
+    const call = new RegExp("\\b" + k + "\\s*\\(");
+    if (!call.test(snip)) return false;
+    if (src === null) return true;
+    const imported = new RegExp("(?:const|let|var)\\s+\\{[^}]*\\b" + k + "\\b[^}]*\\}\\s*=\\s*await\\s+load\\(\\s*['\"]" + k + "['\"]");
+    const declared = new RegExp("(?:const|let|var|function)\\s+" + k + "\\b");
+    return !imported.test(src) && !declared.test(src);
+  }).map((k) => 'const { ' + k + ' } = await load("' + k + '");');
+}
+
 /** Build a complete minimal printable plate script placing the snippet at [x, y, 0] with a HotendPrimer. */
 export function buildNewPlateScript(snippet, opts = {}) {
   const name = String(opts.name || "plate").trim() || "plate";
@@ -52,6 +63,7 @@ export function buildNewPlateScript(snippet, opts = {}) {
     `const { placeat, seq${/\bstack\b/.test(snip) ? ', stack' : ''}${blockExtra.length ? ", " + blockExtra.join(", ") : ""} } = await load("blocks");`,
     `const { ${bwImports} } = await load("brickwork");`,
     ...(spokeLine ? [spokeLine] : []),
+    ...hingeImports(snip),
     `const { HotendPrimer } = await load("Examples/hotendPrimer");`,
     "",
     `const PRINTER = { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 };`,
@@ -101,6 +113,7 @@ export function insertIntoPlateScript(source, snippet, opts = {}) {
   if (spokeMissing.length) {
     lines.push(`const { ${spokeMissing.join(", ")} } = await load("spoke");`);
   }
+  lines.push(...hingeImports(snip, src));
   const blockMissing = ["helix", "seg"].filter((k) => new RegExp("\\b" + k + "\\s*\\(").test(snip) && !new RegExp("\\b" + k + "\\b").test(src));
   if (!/\bplaceat\b/.test(src)) {
     lines.push(`const { placeat${/\bstack\b/.test(snip) ? ", stack" : ""}${blockMissing.length ? ", " + blockMissing.join(", ") : ""} } = await load("blocks");`);

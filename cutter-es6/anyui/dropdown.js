@@ -21,7 +21,8 @@ function render({ model, el }) {
 
   function applyOptions() {
     const options = model.get("options") || [];
-    const index = model.get("index") ?? 0;
+    const valueIndex = options.indexOf(model.get("value"));
+    const index = valueIndex >= 0 ? valueIndex : (model.get("index") ?? 0);
     select.innerHTML = "";
     options.forEach((opt, idx) => {
       const optionEl = document.createElement("option");
@@ -48,6 +49,7 @@ function render({ model, el }) {
   model.on("change:style", applyLabel);
   model.on("change:options", applyOptions);
   model.on("change:index", applyOptions);
+  model.on("change:value", applyOptions);
 
   el.appendChild(label);
   el.appendChild(select);
@@ -57,6 +59,7 @@ function render({ model, el }) {
     model.off("change:style", applyLabel);
     model.off("change:options", applyOptions);
     model.off("change:index", applyOptions);
+    model.off("change:value", applyOptions);
     el.innerHTML = "";
   };
 }
