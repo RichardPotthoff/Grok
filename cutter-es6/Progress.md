@@ -872,6 +872,14 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - Board test, after flashing: from `/Grok/cutter-es6/esp32-stream run `sh pi/job-smoke.sh 10.0.0.39 --tripod` (or the default `sh pi/job-smoke.sh 10.0.0.39`, which includes the same Tripod job). This compiles and builds the default Tripod with start:false; it does not stream the full G-code.
 - Tests: test-frozen.js (Node and xst64), test-tripod.js, test-klipper-smoke.js, test-job.js, test-v108.js `--only v118f --only v118e`. SW cache `cutter-offline-v118g-20261229`.
 
+### v118i (2026-12-29) — less live memory while streaming spoke meshes
+
+- `SpokeOutlineSlice` records each outline once per run instead of twice: the arc tape and the interface tape are shared when their normalized walk flags match (they were identical for Tripod). It also has a non-generator row cursor (`beginRows` / `nextRow`) that yields the same rows as `arcs()`, and `SpokeMesh.arcs()` uses it for its outline windows, so the suspended `Slice.arcs` + `_once` generator frames are no longer kept alive while streaming.
+- Host XS (64-bit): Tripod streaming peak about +91.0 KB -> +85.4 KB (about -5.6 KB); arcs generator suspended mid-stream +64.8 KB -> +61.4 KB. Capstan unchanged (it does not use SpokeMesh). Host XS stream time unchanged.
+- `job-cursor.js`: `next()` drops the finished arcs generator (`c.it = null`), so XS frees its frame right after the stream (about 33 KB for Tripod, 7.6 KB for Capstan, until the restart).
+- G-code unchanged: Tripod 182,961 lines / 6,684,955 B / `2b8cafcf`; Capstan 34,890 / 1,224,197 / `4c88e18d`; scriber plates unchanged.
+- SW cache `cutter-offline-v118i-20261229`.
+
 ### v118h (2026-12-29) — surface preview placement and Tripod streaming test
 
 - Fixed the PWA "surface" 3D preview for placed stacks with an explicit `start`, such as cookie cutters: it now puts the centroid on the target, like the full preview and G-code. The primers, scriberCap and scriberHandle already matched and remain unchanged. G-code is unchanged.

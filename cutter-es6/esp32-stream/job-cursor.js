@@ -24,7 +24,8 @@ export function jobCursor(block) {
     cursor: g,
     next(c) {
       const r = c.it.next();
-      return r.done ? null : r.value;
+      if (r.done) { c.it = null; return null; }   // v118i: XS keeps a finished generator's frame until the generator is unreachable
+      return r.value;
     },
     reset() { g.it = block.arcs(); },
   };
