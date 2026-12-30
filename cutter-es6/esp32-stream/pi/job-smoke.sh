@@ -3,7 +3,8 @@
 # the /scripts store and POST /job, with the memory numbers the ESP32 reports for each compile.
 #   sh pi/job-smoke.sh 10.0.0.39            store + compile only (start:false; nothing goes to the printer)
 #   sh pi/job-smoke.sh 10.0.0.39 --tripod   only the default Tripod, compile only (v118g)
-#   sh pi/job-smoke.sh 10.0.0.39 --print    also streams the duck job (paced):
+#   v118j: --print [duck|cap|tripod|capstan] skips the compile-only tests and goes straight to the stream.
+#   sh pi/job-smoke.sh 10.0.0.39 --print    streams the duck job (paced; uploads its duck.js library):
 #   sh pi/job-smoke.sh 10.0.0.39 --print duck   same as --print
 #   sh pi/job-smoke.sh 10.0.0.39 --print cap    streams the compact 4-part scriberCap job (paced) instead of the duck
 #   sh pi/job-smoke.sh 10.0.0.39 --print tripod streams the default Tripod (paced) instead of the duck (v118h)
@@ -12,6 +13,9 @@
 #        Tripod in Node: 182961 lines, 6684955 bytes, fnv1a32 2b8cafcf; append --expect 2b8cafcf to verify.
 #        ESP32 libm differences may change the hash (the cap matched before).
 #        start printer_sim.py first, e.g.   python3 pi/printer_sim.py --port /dev/gcode-uart --buffer 4 --speed 20000 --idle 30
+#   sh pi/job-smoke.sh 10.0.0.39 --print capstan streams the default Capstan example (paced) (v118j)
+#        about 5 min on the ESP32 (~313 s). Capstan in Node: 34890 lines, 1224197 bytes, fnv1a32 4c88e18d;
+#        start the simulator with --expect 4c88e18d to verify.
 # v94: a job that does not fit the free heap is answered 503 (phase "memory", with the numbers) or, when a restart
 # would give it enough, 202 + a restart: this script then waits for the new boot and shows job.last.
 # Leaves duck.js on the board (DELETE: curl -X DELETE http://<board>/scripts/duck.js).
@@ -46,6 +50,7 @@ if [ "$PRINT" = --tripod ]; then
   echo "tripod (compile only):"; job tripod $T/job-tripod.json job
   rm -rf $T; exit 0
 fi
+if [ "$PRINT" != --print ]; then
 echo "PUT duck.js:";   curl -s -o $T/r -X PUT --data-binary @$T/duck.js $U/scripts/duck.js; show put ok,name,size,total,used,error
 echo "GET /scripts:";  curl -s -o $T/r $U/scripts; show list scripts,total,used
 echo "syntax error:";  job syntax $T/job-syntax.json job ok,error
@@ -68,20 +73,25 @@ echo "spiralDisk + conical annulus, Math.pow / Math.cbrt (compile only):"; job s
 echo "scriberCap 4-part (compile only):"; job cap $T/job-cap-nostart.json job
 echo "scriberHandle (compile only):"; job handle $T/job-handle.json job
 echo "tripod (compile only):"; job tripod $T/job-tripod.json job
+elif [ "${3:-duck}" = duck ]; then
+  # The duck stream needs its library on the board; skip the compile-only tests.
+  echo "PUT duck.js:"; curl -s -o $T/r -X PUT --data-binary @$T/duck.js $U/scripts/duck.js; show put ok,name,size,total,used,error
+fi
 WHAT=${3:-duck}
 if [ "$PRINT" = --print ]; then
   case "$WHAT" in
     duck) echo "duck via device library (paced stream):"; job duck $T/job-lib.json job ok,started,error ;;
     cap)  echo "scriberCap 4-part (paced stream):"; job cap $T/job-cap.json job ok,started,error ;;
-    tripod)
-      python3 - "$T/job-tripod.json" <<'PY'
+    tripod|capstan)
+      python3 - "$T/job-$WHAT.json" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p)); d.pop("start", None)
 d.update(mode="paced", printer={"filamentDiameter": 1.75})
 json.dump(d, open(p, "w"))
 PY
-      echo "tripod (paced stream, about 183k lines, ~15 min):"; job tripod $T/job-tripod.json job ok,started,error ;;
-    *) echo "unknown --print target '$WHAT' (duck, cap or tripod)"; rm -rf $T; exit 1 ;;
+      if [ "$WHAT" = tripod ]; then echo "tripod (paced stream, about 183k lines, ~15 min):"; else echo "capstan (paced stream, about 35k lines, ~5 min):"; fi
+      job "$WHAT" "$T/job-$WHAT.json" job ok,started,error ;;
+    *) echo "unknown --print target '$WHAT' (duck, cap, tripod or capstan)"; rm -rf $T; exit 1 ;;
   esac
   for i in $(seq 1 3600); do curl -s -o $T/r $U/status; [ "$(python3 -c "import json; print(json.load(open('$T/r'))['state'])")" != running ] && break; sleep 2; done
   show final state,lines,bytes,fnv,memdiag,heap,peak

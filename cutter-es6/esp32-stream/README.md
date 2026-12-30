@@ -1792,6 +1792,14 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 - Board test, after flashing: from `/Grok/cutter-es6/esp32-stream run `sh pi/job-smoke.sh 10.0.0.39 --tripod` (or the default `sh pi/job-smoke.sh 10.0.0.39`, which includes the same Tripod job). This compiles and builds the default Tripod with start:false; it does not stream the full G-code.
 - Tests: test-frozen.js (Node and xst64), test-tripod.js, test-klipper-smoke.js, test-job.js, test-v108.js `--only v118f --only v118e`. SW cache `cutter-offline-v118g-20261229`.
 
+### v118h (2026-12-29) — surface preview placement and Tripod streaming test
+
+- Fixed the PWA "surface" 3D preview for placed stacks with an explicit `start`, such as cookie cutters: it now puts the centroid on the target, like the full preview and G-code. The primers, scriberCap and scriberHandle already matched and remain unchanged. G-code is unchanged.
+- `sh pi/job-smoke.sh 10.0.0.39 --print tripod` streams the default Tripod (paced): about 183k lines, ~15 min at ~200 lines/s with FTDI latency_timer 1. Start the simulator first from `~/Grok/cutter-es6/esp32-stream`:
+  `node pi/printer_sim.mjs --port /dev/gcode-uart --baud 115200 --speed 10000 --instant-temp --stats`
+  Node output: 182,961 lines, 6,684,955 bytes, fnv1a32 `2b8cafcf` (optional `--expect 2b8cafcf`). ESP32 libm differences may change the hash; the cap matched before. `--tripod` is still compile only.
+- SW cache `cutter-offline-v118h-20261229`.
+
 ### v118i (2026-12-29) — less live memory while streaming spoke meshes
 
 - `SpokeOutlineSlice` records each outline once per run instead of twice: the arc tape and the interface tape are shared when their normalized walk flags match (they were identical for Tripod). It also has a non-generator row cursor (`beginRows` / `nextRow`) that yields the same rows as `arcs()`, and `SpokeMesh.arcs()` uses it for its outline windows, so the suspended `Slice.arcs` + `_once` generator frames are no longer kept alive while streaming.
@@ -1800,10 +1808,11 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 - G-code unchanged: Tripod 182,961 lines / 6,684,955 B / `2b8cafcf`; Capstan 34,890 / 1,224,197 / `4c88e18d`; scriber plates unchanged.
 - SW cache `cutter-offline-v118i-20261229`.
 
-### v118h (2026-12-29) — surface preview placement and Tripod streaming test
+### v118j (2026-12-30) — revert v118i streaming changes, direct print tests, Tripod and Capstan parameters
 
-- Fixed the PWA "surface" 3D preview for placed stacks with an explicit `start`, such as cookie cutters: it now puts the centroid on the target, like the full preview and G-code. The primers, scriberCap and scriberHandle already matched and remain unchanged. G-code is unchanged.
-- `sh pi/job-smoke.sh 10.0.0.39 --print tripod` streams the default Tripod (paced): about 183k lines, ~15 min at ~200 lines/s with FTDI latency_timer 1. Start the simulator first from `~/Grok/cutter-es6/esp32-stream`:
-  `node pi/printer_sim.mjs --port /dev/gcode-uart --baud 115200 --speed 10000 --instant-temp --stats`
-  Node output: 182,961 lines, 6,684,955 bytes, fnv1a32 `2b8cafcf` (optional `--expect 2b8cafcf`). ESP32 libm differences may change the hash; the cap matched before. `--tripod` is still compile only.
-- SW cache `cutter-offline-v118h-20261229`.
+- Reverted `es6/blocks.js`, `es6/spoke-mesh.js` and `esp32-stream/job-cursor.js` to v118h: on the ESP32, v118i gave no gain. Tripod minFree was 32,740 B (v118h: 33,968 B), peak slots were 106,400 B in both, and speed was 158.3 lines/s (v118h: 164.0).
+- `pi/job-smoke.sh IP --print [duck|cap|tripod|capstan]` skips the compile-only tests and goes straight to the stream; duck still uploads its required `duck.js` library. Plain and `--tripod` runs are unchanged.
+- `--print capstan` loads the default `Examples/Mechanical/capstan` (paced, filament 1.75 mm): 34,890 lines, 1,224,197 bytes, fnv1a32 `4c88e18d`, about 313 s on the ESP32. Verify with the simulator's `--expect 4c88e18d`.
+- `Examples/Mechanical/tripod` and `Examples/Mechanical/capstan` now have nine Params pane controls each and `gallery: true`, with unchanged defaults. The Tripod thumbnail lazily renders a 1 mm high copy; printing still uses the full part.
+- Board-path G-code unchanged: Tripod 182,961 lines / 6,684,955 B / `2b8cafcf`; Capstan 34,890 / 1,224,197 / `4c88e18d`.
+- SW cache `cutter-offline-v118j-20261230`.

@@ -268,12 +268,7 @@ export class SpokeMesh extends Block {
           let s = li;
           const sl = wI.slice;
           sl.from = li; sl.to = li1;
-          const useCur = sl.beginRows(ctx);
-          const src = useCur ? null : sl.arcs(ctx);
-          for (;;) {
-            let arc;
-            if (useCur) { arc = sl.nextRow(); if (arc === undefined) break; }
-            else { const q = src.next(); if (q.done) break; arc = q.value; }
+          for (const arc of sl.arcs(ctx)) {
             const len = arc[0];
             s += len;
             const b1 = bead2(zOfI(s));
@@ -355,12 +350,7 @@ export class SpokeMesh extends Block {
           const sl = wO.slice;
           sl.from = chA;
           sl.to = chB;
-          const useCur = sl.beginRows(ctx);
-          const src = useCur ? null : sl.arcs(ctx);
-          for (;;) {
-            let arc;
-            if (useCur) { arc = sl.nextRow(); if (arc === undefined) break; }
-            else { const q = src.next(); if (q.done) break; arc = q.value; }
+          for (const arc of sl.arcs(ctx)) {
             const len = arc[0];
             const da = arc[1];
             if (Math.abs(len) < 1e-12 && Math.abs(da) < 1e-12) continue;
@@ -417,12 +407,7 @@ export class SpokeMesh extends Block {
         let s = lo;
         const sl = wO.slice;
         sl.from = lo; sl.to = lo2;
-        const useCur = sl.beginRows(ctx);
-        const src = useCur ? null : sl.arcs(ctx);
-        for (;;) {
-          let arc;
-          if (useCur) { arc = sl.nextRow(); if (arc === undefined) break; }
-          else { const q = src.next(); if (q.done) break; arc = q.value; }
+        for (const arc of sl.arcs(ctx)) {
           const len = arc[0];
           s += len;
           const b1 = bead2(zOfO(s));

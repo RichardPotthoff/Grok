@@ -2386,14 +2386,13 @@ export function streamBound(block, ctx = {}) {
 class OutlineTape {
   constructor(ctx) {
     this.ctx = ctx;
-    const scale = Number(ctx.scale), offset = Number(ctx.offset);
-    this.reverse = !!ctx.reverse;
-    this.mirror = !!ctx.mirror;
-    this.scale = Number.isFinite(scale) ? scale : 1;
-    this.offset = Number.isFinite(offset) ? offset : 0;
-    this.k = ctx.k ?? 0;
-    this.paint = ctx.paint || null;
-    this.z0 = Number(ctx.z0) || 0;
+    this.reverse = ctx.reverse;
+    this.mirror = ctx.mirror;
+    this.scale = ctx.scale;
+    this.offset = ctx.offset;
+    this.k = ctx.k;
+    this.paint = ctx.paint;
+    this.z0 = ctx.z0;
     this.s = new Float64Array(32);
     this.da = new Float64Array(32);
     this.start = new Float64Array(32);
@@ -2401,11 +2400,9 @@ class OutlineTape {
     this.ok = true;
   }
   matches(ctx) {
-    // v118i: same normalized walk flags (arcs records the raw ctx, interface the normalized one)
-    const scale = Number(ctx.scale), offset = Number(ctx.offset);
-    return this.reverse === !!ctx.reverse && this.mirror === !!ctx.mirror &&
-      this.scale === (Number.isFinite(scale) ? scale : 1) && this.offset === (Number.isFinite(offset) ? offset : 0) &&
-      this.k === (ctx.k ?? 0) && this.paint === (ctx.paint || null) && this.z0 === (Number(ctx.z0) || 0);
+    return this.ctx === ctx && this.reverse === ctx.reverse && this.mirror === ctx.mirror &&
+      this.scale === ctx.scale && this.offset === ctx.offset && this.k === ctx.k &&
+      this.paint === ctx.paint && this.z0 === ctx.z0;
   }
   record(outline, ctx) {
     let acc = 0;
@@ -2448,114 +2445,17 @@ export class SpokeOutlineSlice extends Slice {
     this._reuse = [0, 0, undefined];
     this._arcTape = null;
     this._ifaceTape = null;
-    this._cTape = null;
-    this._cMode = 0;
-    this._cI = 0; this._cAcc = 0; this._cFrom = 0; this._cTo = 0; this._cEmitted = 0;
-    this._cRem = 0; this._cPos = 0; this._cWrapped = false; this._cInf = false;
     this._ifaceOut = [0, 0, 0, 0];
   }
 
   _tape(ctx, forInterface) {
     let tape = forInterface ? this._ifaceTape : this._arcTape;
     if (tape === null) {
-      const other = forInterface ? this._arcTape : this._ifaceTape;
-      if (other !== null && other.ok && other.matches(ctx)) tape = other;
-      else tape = new OutlineTape(ctx).record(this.of, ctx);
+      tape = new OutlineTape(ctx).record(this.of, ctx);
       if (forInterface) this._ifaceTape = tape; else this._arcTape = tape;
       return tape.ok ? tape : null;
     }
     return tape.ok && tape.matches(ctx) ? tape : null;
-  }
-
-  // v118i: non-generator cursor over the same rows as arcs(), so SpokeMesh.arcs() does not keep
-  // the suspended Slice.arcs + _once generator frames alive while streaming. Tape path only.
-  beginRows(ctx) {
-    const tape = this._tape(ctx, false);
-    if (tape === null) { this._cMode = 0; return false; }
-    const a = this.from, b = this.to;
-    this._cTape = tape;
-    this._cI = 0; this._cAcc = 0; this._cFrom = 0; this._cTo = 0; this._cEmitted = 0;
-    if (b <= a) { this._cMode = 3; return true; }
-    const L = this.of.length(ctx);
-    if (!(L > 0)) { this._cMode = 3; return true; }
-    if (!Number.isFinite(b)) {
-      this._cMode = 2; this._cInf = true;
-      this._onceStart(Math.max(0, a), Infinity);
-      return true;
-    }
-    this._cMode = 1; this._cInf = false;
-    this._cRem = b - a;
-    let pos = a % L;
-    if (pos < 0) pos += L;
-    this._cPos = pos;
-    this._cWrapped = false;
-    this._segStart();
-    return true;
-  }
-
-  _segStart() {
-    if (this._cRem > 1e-12) this._onceStart(this._cPos, this._cPos + this._cRem);
-    else this._cMode = 3;
-  }
-
-  _onceStart(from, to) {
-    const tape = this._cTape;
-    this._cFrom = from; this._cTo = to;
-    this._cI = tape.seek(from);
-    this._cAcc = this._cI < tape.n ? tape.start[this._cI] : 0;
-    this._cEmitted = 0;
-  }
-
-  // Next row (the reused row) or undefined when done.
-  nextRow() {
-    const mode = this._cMode;
-    if (mode === 3 || mode === 0) return undefined;
-    const tape = this._cTape;
-    const S = tape.s, D = tape.da, n = tape.n;
-    const reuse = this._reuse;
-    for (;;) {
-      let i = this._cI;
-      if (i < n) {
-        const to = this._cTo, from = this._cFrom;
-        const s = S[i], da = D[i];
-        const len = Math.abs(s);
-        const acc = this._cAcc;
-        const next = acc + len;
-        this._cI = i + 1;
-        this._cAcc = next;
-        let stop = next >= to;
-        if (len < 1e-12) {
-          if (acc >= from && acc <= to) {
-            reuse[0] = 0; reuse[1] = da; reuse[2] = undefined;
-            if (stop) this._cI = n;
-            return reuse;
-          }
-        } else if (next > from && acc < to) {
-          const u = Math.max(0, from - acc);
-          const v = Math.min(len, to - acc);
-          const f = (v - u) / len;
-          if (f > 1e-12) {
-            reuse[0] = s * f; reuse[1] = da * f; reuse[2] = undefined;
-            this._cEmitted += v - u;
-            if (stop) this._cI = n;
-            return reuse;
-          }
-        }
-        if (stop) this._cI = n;
-        continue;
-      }
-      // _once finished
-      if (this._cMode === 2) { this._cMode = 3; return undefined; }
-      const emitted = this._cEmitted;
-      const remaining = this._cRem;
-      const nx = remaining - emitted;
-      if (this._cWrapped && !(nx < remaining)) { this._cMode = 3; return undefined; }
-      this._cRem = nx;
-      this._cPos = 0;
-      this._cWrapped = true;
-      this._segStart();
-      if (this._cMode === 3) return undefined;
-    }
   }
 
   interface(ctx = {}) {

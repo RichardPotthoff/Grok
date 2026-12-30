@@ -1413,17 +1413,34 @@ const DEFAULTS = {
   hl: CAPSTAN_DEFAULTS.hl,
 };
 
-function build(o) {
+const params = {
+  l_turn: { label: "Cable length / turn", value: DEFAULTS.l_turn, min: 50, max: 90, step: 1, unit: "mm" },
+  l_tot: { label: "Total cable length", value: DEFAULTS.l_tot, min: 180, max: 720, step: 30, unit: "mm" },
+  d_cable: { label: "Cable diameter", value: DEFAULTS.d_cable, min: 0.6, max: 1.3, step: 0.05, unit: "mm" },
+  groove_pitch: { label: "Groove pitch", value: DEFAULTS.groove_pitch, min: 1, max: 2, step: 0.05, unit: "mm" },
+  d_shaft: { label: "Shaft diameter", value: DEFAULTS.d_shaft, min: 3, max: 7, step: 0.1, unit: "mm" },
+  D_key: { label: "Shaft flat depth", value: DEFAULTS.D_key, min: 0.1, max: 1, step: 0.05, unit: "mm" },
+  n_cable_tunnels: { label: "Cable tunnels", value: DEFAULTS.n_cable_tunnels, min: 1, max: 2, step: 1 },
+  left_handed: { label: "Left-handed", value: DEFAULTS.left_handed, type: "bool" },
+  hl: { label: "Layer height", value: DEFAULTS.hl, min: 0.1, max: 0.3, step: 0.02, unit: "mm" },
+};
+
+function build(values = {}) {
+  const o = { ...DEFAULTS, ...values };
   const mesh = capstan(o);
   const part = placeat([100, 100, 0], mesh);
   return {
     name: "capstan",
+    gallery: true,
+    params,
+    build,
     mesh,
     part,
     block: part,
     print3D: () => part,
     render3D: (ui, p) => ui.show3D(part, p),
     render2D: (ui) => ui.show(part, { name: "capstan", stroke: "ink", width: 0.8 }),
+    renderGalleryPreview: (ui) => ui.show3D(mesh, { lod: "surface" }),
     info: (p) => printInfo(part, p),
   };
 }
@@ -1481,19 +1498,37 @@ const DEFAULTS = {
   R1_tolerance: TRIPOD_DEFAULTS.R1_tolerance,
   R2_tolerance: TRIPOD_DEFAULTS.R2_tolerance,
   R2_thread_pitch: TRIPOD_DEFAULTS.R2_thread_pitch,
+  helical: TRIPOD_DEFAULTS.helical,
 };
 
-function build(o) {
+const params = {
+  H: { label: "Height", value: DEFAULTS.H, min: 3, max: 12, step: 0.2, unit: "mm" },
+  L: { label: "Arm length", value: DEFAULTS.L, min: 32, max: 42, step: 1, unit: "mm" },
+  R1: { label: "Center hole R", value: DEFAULTS.R1, min: 8, max: 13, step: 0.5, unit: "mm" },
+  R2: { label: "End hole R", value: DEFAULTS.R2, min: 3, max: 5, step: 0.1, unit: "mm" },
+  n_spokes: { label: "Spokes", value: DEFAULTS.n_spokes, min: 36, max: 81, step: 3 },
+  n_strands: { label: "Strands", value: DEFAULTS.n_strands, min: 3, max: 7, step: 1 },
+  w_chamfer: { label: "Outer chamfer", value: DEFAULTS.w_chamfer, min: 0, max: 2, step: 0.1, unit: "mm" },
+  hl: { label: "Layer height", value: DEFAULTS.hl, min: 0.1, max: 0.3, step: 0.02, unit: "mm" },
+  helical: { label: "Helical spokes", value: DEFAULTS.helical, type: "bool" },
+};
+
+function build(values = {}) {
+  const o = { ...DEFAULTS, ...values };
   const mesh = tripod(o);
   const part = placeat([100, 100, 0], mesh);
   return {
     name: "tripod",
+    gallery: true,
+    params,
+    build,
     mesh,
     part,
     block: part,
     print3D: () => part,
     render3D: (ui, p) => ui.show3D(part, p),
     render2D: (ui) => ui.show(part, { name: "tripod", stroke: "ink", width: 0.8 }),
+    renderGalleryPreview: (ui) => ui.show3D(o.H > 1 ? tripod({ ...o, H: 1 }) : mesh, { lod: "surface" }),
     info: (p) => printInfo(part, p),
   };
 }
