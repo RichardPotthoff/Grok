@@ -1287,6 +1287,12 @@ export function surfaceMesh(block, printer = {}) {
       return;
     }
 
+    if (t === "spokemesh" && blk.threadSurface) {
+      counts.profiledSpoke = (counts.profiledSpoke || 0) + 1;
+      addProfiledSpokeMeshSurface(tri, blk.threadSurface, composePose2D(pose, blk.ostart), tol);
+      return;
+    }
+
     if (t === "spokemesh" && blk.oline && blk.iline) {
       if (addSpokeMeshSurface(tri, blk, pose, tol)) {
         counts.spoke++;

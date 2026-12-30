@@ -37,7 +37,7 @@ import { PathWeight, fromSegments, fromStretch, fromBlockVolume, streamBlockVolu
 import { Tripod, tripod, TRIPOD_DEFAULTS, tripodOutlines, isoThread, Calibrator, calibrator } from "./tripod.js";
 import { Capstan, capstan, CAPSTAN_DEFAULTS, capstanGeometry, GroovePattern, ArcChainInterp } from "./capstan.js";
 
-import { PolarSpokeMesh, polarSpokeMesh, polarThreadMesh, polarThreadSpec, POLAR_THREAD_DEFAULTS } from "./polar-spoke-mesh.js";
+import { PolarSpokeMesh, polarSpokeMesh, polarThreadMesh, polarThreadSpec, POLAR_THREAD_DEFAULTS, slicedThreadMesh } from "./polar-spoke-mesh.js";
 import { LinearMesh, linearMesh, LINEAR_MESH_DEFAULTS, linearMeshArcs, calcTangent, segmentsLength, segmentsArea, polygonArea, trapezoidBlend } from "./linear-mesh.js";
 import { HingeKinematics, CableCapstan, hingeKinematics, anchorKinematics, HINGE_KINEMATICS_DEFAULTS, evolvent, triangleCosine, intersectCircles, streamInverse } from "./hinge-kinematics.js";
 import * as KlipperProto from "./klipper-proto.js";
@@ -239,6 +239,7 @@ add("tripod/calibrator", calibrator,
 
 /** load("polar-spoke") — v118l experimental direct-pose spoke mesh */
 site.set("polar-spoke", {
+  slicedThreadMesh,
   PolarSpokeMesh,
   polarSpokeMesh,
   polarThreadMesh,

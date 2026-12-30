@@ -134,6 +134,10 @@ export class SpokeMesh extends Block {
     this.pitchO = opts.pitchO;
     this.pitchI = opts.pitchI;
     this.ostretch = opts.ostretch || null;
+    // v118m: optional arc length of one full 2*pi turn when the repeated outline is not one closed turn
+    this.lturnO = Number(opts.lturnO) > 0 ? Number(opts.lturnO) : 0;
+    this.lturnI = Number(opts.lturnI) > 0 ? Number(opts.lturnI) : 0;
+    this.threadSurface = null;
     this.istretch = opts.istretch || null;
     // M7: opt-in (Tripod). Snap inner spoke ends that land on the curved side of a
     // -90° inner corner (within innerCornerSnapDist mm) onto the slit side of the
@@ -174,8 +178,9 @@ export class SpokeMesh extends Block {
     // pattern and rise by hl, so z = (turn_phase) * (hl / m).
     // With stretch, turn_phase = W(s) / totalWeight so outer & inner stay in z-sync.
     const zPerTurn = this.hl / this.m;
-    const zOfO = curO ? (s) => (curO.weightAt(s) / Wo) * zPerTurn : (s) => (s / Lo) * zPerTurn;
-    const zOfI = curI ? (s) => (curI.weightAt(s) / Wi) * zPerTurn : (s) => (s / Li) * zPerTurn;
+    const To = this.lturnO || Lo, Ti = this.lturnI || Li;
+    const zOfO = curO ? (s) => (curO.weightAt(s) / Wo) * zPerTurn : (s) => (s / To) * zPerTurn;
+    const zOfI = curI ? (s) => (curI.weightAt(s) / Wi) * zPerTurn : (s) => (s / Ti) * zPerTurn;
     // Uncorrected z may run past H. Nozzle holds at H; bead height
     // ramps 0→hl on the first layer and hl→0 on the extra m turns.
     const beadA = new BeadScratch();
@@ -186,8 +191,8 @@ export class SpokeMesh extends Block {
     const gi = this.rfi * this.gfi;
     const tansa = Math.tan(this.sa);
     const driftTurns = (this.hl * tansa) / Lo;
-    const dwo = curO ? (Wo * (this.m + driftTurns)) / (this.n * this.m) : (Lo * this.m + this.hl * tansa) / (this.n * this.m);
-    const dwi = curI ? (Wi * (this.m + driftTurns)) / (this.n * this.m) : (Li * this.m + this.hl * tansa * Li / Lo) / (this.n * this.m);
+    const dwo = curO ? (Wo * (this.m + driftTurns)) / (this.n * this.m) : (To * this.m + this.hl * tansa) / (this.n * this.m);
+    const dwi = curI ? (Wi * (this.m + driftTurns)) / (this.n * this.m) : (Ti * this.m + this.hl * tansa * Ti / To) / (this.n * this.m);
     // +1 pattern (n iterations) so the last m turns taper at z = H
     const nl = Math.max(1, Math.round(this.H / this.hl));
     const extra = {};

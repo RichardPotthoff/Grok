@@ -1460,6 +1460,59 @@ function build(values = {}) {
 return build(DEFAULTS);
 `;
 
+export const SLICED_THREAD_MESH_SCRIPT = `// Examples/NutsAndBolts/slicedThreadMesh — v118m: slice-based threaded spoke mesh.
+// The threaded wall repeats ThreadShell's wave; the other wall is a circle. Spokes are spaced by arc length.
+const { slicedThreadMesh, POLAR_THREAD_DEFAULTS } = await load("polar-spoke");
+const { placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+
+const DEFAULTS = { ...POLAR_THREAD_DEFAULTS, round: false };
+delete DEFAULTS.method;
+delete DEFAULTS.sub;
+const params = {
+  kind:      { label: "Kind",            type: "select", options: ["bolt", "nut"], value: DEFAULTS.kind },
+  majorDia:  { label: "Major dia",       value: DEFAULTS.majorDia, min: 4, max: 60, step: 0.05, unit: "mm" },
+  pitch:     { label: "Pitch",           value: DEFAULTS.pitch, min: 0.5, max: 10, step: 0.05, unit: "mm" },
+  threadAngle: { label: "Thread angle",  value: DEFAULTS.threadAngle, min: 15, max: 120, step: 1, unit: "°" },
+  starts:    { label: "Starts",          value: DEFAULTS.starts, min: 1, max: 6, step: 1, type: "int" },
+  leftHand:  { label: "Left-hand",       value: DEFAULTS.leftHand, type: "bool" },
+  wall:      { label: "Wall",            value: DEFAULTS.wall, min: 1, max: 10, step: 0.1, unit: "mm" },
+  height:    { label: "Height",          value: DEFAULTS.height, min: 2, max: 40, step: 0.5, unit: "mm" },
+  hl:        { label: "Layer height",    value: DEFAULTS.hl, min: 0.08, max: 0.4, step: 0.01, unit: "mm" },
+  width:     { label: "Extrusion width", value: DEFAULTS.width, min: 0.3, max: 1.2, step: 0.01, unit: "mm" },
+  n:         { label: "Spokes",          value: DEFAULTS.n, min: 5, max: 48, step: 1, type: "int" },
+  m:         { label: "Strands",         value: DEFAULTS.m, min: 3, max: 12, step: 1, type: "int" },
+};
+
+function snippet(values = {}) {
+  const changed = Object.keys(values).filter((k) => k in DEFAULTS && DEFAULTS[k] !== values[k]);
+  return "slicedThreadMesh({" + changed.map((k) => k + ": " + JSON.stringify(values[k])).join(", ") + "})";
+}
+
+function build(values = {}) {
+  const o = { ...DEFAULTS, ...values };
+  const mesh = slicedThreadMesh({ ...o, round: false });
+  const part = placeat([100, 100, 0], mesh);
+  return {
+    name: "slicedThreadMesh",
+    gallery: true,
+    params,
+    build,
+    snippet,
+    mesh,
+    block: part,
+    print3D: () => part,
+    printer: { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 },
+    render3D: (ui, p) => ui.show3D(part, p),
+    render2D: (ui) => ui.show(part, { name: "slicedThreadMesh", stroke: "ink", width: 0.8 }),
+    renderGalleryPreview: (ui) => ui.show3D(mesh, { lod: "surface" }),
+    info: (p) => printInfo(part, p),
+  };
+}
+
+return build(DEFAULTS);
+`;
+
 export const CAPSTAN_SCRIPT = `// Hingebot parametric Capstan (ported from hingebot.ipynb CELL 20, 28, 30).
 // D / O / DD motor shaft, helical cable groove on the outer wall, helical mesh twist,
 // spoke midpoints pushed out to the cable return tunnels, shaft countersinks.
@@ -1644,6 +1697,7 @@ export const EXAMPLES = {
   "Examples/spokeCamPlate": SPOKE_CAM_PLATE_SCRIPT, // v108j
   "Examples/flangedRing": FLANGED_SCRIPT, // v109b: 3 stacked parts, not a cookie cutter
   "Examples/NutsAndBolts/polarThreadMesh": POLAR_THREAD_MESH_SCRIPT, // v118l: direct-pose spoke mesh experiment
+  "Examples/NutsAndBolts/slicedThreadMesh": SLICED_THREAD_MESH_SCRIPT, // v118m: slice-based threaded spoke mesh
   "Examples/NutsAndBolts/threadShell": THREAD_SHELL_SCRIPT, // v110: parametric thread shell (Params pane)
   "Examples/Mechanical/scriberHandle": SCRIBER_HANDLE_SCRIPT, // v115: flush hex scriber handle + conical top collar
   "Examples/Mechanical/scriberCap": SCRIBER_CAP_SCRIPT,       // v115: bulged hex cap + plain cookie-cutter blade

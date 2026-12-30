@@ -33,14 +33,14 @@ export function nextPartName(source = "") {
 }
 
 function hingeImports(snip, src = null) {
-  return ["tripod", "capstan", "polarThreadMesh"].filter((k) => {
+  return ["tripod", "capstan", "polarThreadMesh", "slicedThreadMesh"].filter((k) => {
     const call = new RegExp("\\b" + k + "\\s*\\(");
     if (!call.test(snip)) return false;
     if (src === null) return true;
-    const imported = new RegExp("(?:const|let|var)\\s+\\{[^}]*\\b" + k + "\\b[^}]*\\}\\s*=\\s*await\\s+load\\(\\s*['\"]" + (k === "polarThreadMesh" ? "polar-spoke" : k) + "['\"]");
+    const imported = new RegExp("(?:const|let|var)\\s+\\{[^}]*\\b" + k + "\\b[^}]*\\}\\s*=\\s*await\\s+load\\(\\s*['\"]" + (k === "polarThreadMesh" || k === "slicedThreadMesh" ? "polar-spoke" : k) + "['\"]");
     const declared = new RegExp("(?:const|let|var|function)\\s+" + k + "\\b");
     return !imported.test(src) && !declared.test(src);
-  }).map((k) => 'const { ' + k + ' } = await load("' + (k === "polarThreadMesh" ? "polar-spoke" : k) + '");');
+  }).map((k) => 'const { ' + k + ' } = await load("' + (k === "polarThreadMesh" || k === "slicedThreadMesh" ? "polar-spoke" : k) + '");');
 }
 
 /** Build a complete minimal printable plate script placing the snippet at [x, y, 0] with a HotendPrimer. */

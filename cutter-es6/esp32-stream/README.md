@@ -1833,3 +1833,11 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 - At 17 spokes, `arc` matches or beats ProfiledSpokeMesh on radial error for the M20 bolt and M8 nut, with fewer arcs and similar time; suspended memory is about 3–4 KB higher. Details in the v118l report.
 - Existing G-code unchanged: Tripod `2b8cafcf`, Capstan `4c88e18d`, threadShell `47f8e9ed`, scriberHandle `cd76272f`.
 - SW cache `cutter-offline-v118l-20261230`.
+
+### v118m (2026-12-30) — sliced thread mesh example
+
+- New example `Examples/NutsAndBolts/slicedThreadMesh`, with the same parameters and defaults as `polarThreadMesh` and the original ISO thread fillets. It is in the Gallery and supports Add to plate.
+- `slicedThreadMesh()` in `load("polar-spoke")` repeats ThreadShell's wave through SpokeMesh, with arc-length spacing and no PathWeight. Optional `lturnO` / `lturnI` give SpokeMesh the arc length of one full turn.
+- The surface preview of this mesh uses the full helical thread profile.
+- Node job runner: bolt 18,926 lines, `7dfd06f4`; nut 19,566 lines, `a2eca50a`. Tripod remains `2b8cafcf`.
+- SW cache `cutter-offline-v118m-20261230`.

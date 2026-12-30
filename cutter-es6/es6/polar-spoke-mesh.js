@@ -18,7 +18,8 @@
  */
 
 import { biarcArcsInto } from "./biarc.js";
-import { Ata, Block } from "./blocks.js";
+import { Arc, Ata, Block } from "./blocks.js";
+import { SpokeMesh } from "./spoke-mesh.js";
 import { ThreadShell } from "./brickwork.js";
 
 const TAU = Math.PI * 2;
@@ -432,4 +433,50 @@ export function polarThreadMesh(opts = {}) {
     sub: o.sub,
     rfo: Math.max(0.5, 0.5 * o.width + 0.2), rfi: Math.max(0.4, 0.5 * o.width),
   });
+}
+
+/** v118m: one symmetric thread wave; SpokeMesh's outline walker repeats it. */
+class ThreadWave extends Block {
+  constructor(half) {
+    super("threadWave");
+    this.half = half;
+  }
+  *arcs() {
+    const h = this.half, n = h.length;
+    for (let i = 0; i < n; i++) yield h[i];
+    for (let i = n - 1; i >= 0; i--) yield h[i];
+  }
+}
+
+/** v118m: slicedThreadMesh(opts) — bolt or nut traced by slicing repeated ThreadShell waves.
+ * Spokes are spaced by arc length. The symmetric wave is the same for either hand; the hand changes dPhi. */
+export function slicedThreadMesh(opts = {}) {
+  const s = polarThreadSpec({ ...opts, round: false });
+  const o = s.o, shell = s.shell;
+  const m = Math.max(3, Math.round(Number(o.m) || 5));
+  const n = Math.max(3, Math.round(Number(o.n) || 17));
+  let denom = Math.abs(shell.hand * shell.starts - o.hl / (m * shell.pitch));
+  if (denom < 1e-6) denom = 1e-6;
+  const dPhi = TAU / denom;
+  const half = shell._halfWave(dPhi);
+  shell.half = half;
+  let L = 0;
+  for (let i = 0; i < half.length; i++) L += 2 * Math.abs(half[i][0]);
+  const wave = new ThreadWave(half);
+  const waveStart = [shell.rValley, 0, Math.PI / 2];
+  const other = s.nut ? s.rOuter(0, 0) : s.rInner(0, 0);
+  const circle = new Arc(TAU * other, TAU);
+  const circStart = [other, 0, Math.PI / 2];
+  const Lturn = L * TAU / dPhi;
+  const mesh = new SpokeMesh({
+    ostart: s.nut ? circStart : waveStart, oline: s.nut ? circle : wave,
+    istart: s.nut ? waveStart : circStart, iline: s.nut ? wave : circle,
+    lturnO: s.nut ? 0 : Lturn, lturnI: s.nut ? Lturn : 0,
+    H: o.height, hl: o.hl, n, m,
+    wo: o.width, wi: Math.max(0.35, 0.75 * o.width),
+    rfo: Math.max(0.5, 0.5 * o.width + 0.2), rfi: Math.max(0.4, 0.5 * o.width),
+  });
+  mesh.threadSurface = { H: mesh.H, rOuter: s.rOuter, rInner: s.rInner, wo: mesh.wo, wi: mesh.wi,
+    startPose: () => mesh.ostart };
+  return mesh;
 }
