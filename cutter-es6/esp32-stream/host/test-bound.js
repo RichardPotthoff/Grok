@@ -337,14 +337,14 @@ function outside(pts, c) {
   }
 }
 
-// ---------- 5. Examples/spokeCam G-code byte-identical (Node only: drawing-repl exceeds xst parser) ----------
+// ---------- 5. Examples/PowerTransmission/spokeCam G-code byte-identical (Node only: drawing-repl exceeds xst parser) ----------
 if (typeof process !== "undefined") {
   const { DrawingRepl, EXAMPLES } = await import("../../es6/drawing-repl.js");
   const { gcodeLines, printerDefaults } = await import("../../es6/gcode.js");
   const r = new DrawingRepl();
   r.source = async (k) => EXAMPLES[k];
   r.consumeResult = false;
-  await r.run(EXAMPLES["Examples/spokeCam"], { scriptName: "Examples/spokeCam" });
+  await r.run(EXAMPLES["Examples/PowerTransmission/spokeCam"], { scriptName: "Examples/PowerTransmission/spokeCam" });
   let gh = 0x811c9dc5, glines = 0;
   for (const line of gcodeLines(r.result.mesh, printerDefaults())) {
     glines++;
@@ -354,11 +354,11 @@ if (typeof process !== "undefined") {
     }
   }
   const ghash = (gh >>> 0).toString(16).padStart(8, "0");
-  ok(glines === 17359, "Examples/spokeCam G-code line count unchanged (" + glines + ")");
-  ok(ghash === "2a30fce1", "Examples/spokeCam G-code checksum byte-identical (" + ghash + ")");
+  ok(glines === 17359, "Examples/PowerTransmission/spokeCam G-code line count unchanged (" + glines + ")");
+  ok(ghash === "2a30fce1", "Examples/PowerTransmission/spokeCam G-code checksum byte-identical (" + ghash + ")");
   const sb = (r.result.block || r.result.mesh).bound();
   log("spokeCam bound " + JSON.stringify(sb));
-  ok(Number.isFinite(sb.r) && sb.r > 0, "Examples/spokeCam bound() succeeds");
+  ok(Number.isFinite(sb.r) && sb.r > 0, "Examples/PowerTransmission/spokeCam bound() succeeds");
 }
 
 log((fails === 0 ? "PASS " : "FAIL ") + n + " checks" + (fails ? " (" + fails + " failed)" : ""));

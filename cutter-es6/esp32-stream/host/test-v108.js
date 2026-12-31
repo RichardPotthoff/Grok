@@ -146,14 +146,14 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   near(star.interface()[0], 0, "star6 chained closes x", 1e-9); near(star.interface()[1], 0, "star6 chained closes y", 1e-9);
 }
 
-// Examples/CookieCutters/roundedRectPlate + Outlines/roundedRect
+// Examples/Plates/roundedRectPlate + Outlines/roundedRect
 {
-  ok(typeof EXAMPLES["Examples/CookieCutters/roundedRectPlate"] === "string", "Examples/CookieCutters/roundedRectPlate registered");
+  ok(typeof EXAMPLES["Examples/Plates/roundedRectPlate"] === "string", "Examples/Plates/roundedRectPlate registered");
   const r = new DrawingRepl();
   r.consumeResult = false;
   await r.run(EXAMPLES["Examples/CookieCutters/Outlines/roundedRect"], { scriptName: "Examples/CookieCutters/Outlines/roundedRect" });
   const o = r.result.roundedRectOutline();
-  await r.run(EXAMPLES["Examples/CookieCutters/roundedRectPlate"], { scriptName: "Examples/CookieCutters/roundedRectPlate" });
+  await r.run(EXAMPLES["Examples/Plates/roundedRectPlate"], { scriptName: "Examples/Plates/roundedRectPlate" });
   const res = r.result;
   near(o.interface()[0], 0, "rounded rect outline closed x", 1e-9); near(o.interface()[1], 0, "rounded rect outline closed y", 1e-9);
   near(o.area(), 60 * 40 - (4 - Math.PI) * 64, "rounded rect area = w·h − (4 − π)·r²", 1e-6);
@@ -292,11 +292,11 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   near(cxfGlyph("AR 0,0,2,0,90").of.interface()[2], -3 * Math.PI / 2, "AR is CW (from 0 to 90 clockwise = 270 deg)", 1e-12);
   const r = new DrawingRepl();
   r.consumeResult = false;
-  await r.run(EXAMPLES["Examples/cxfBrickwork"], { scriptName: "Examples/cxfBrickwork" });
-  ok(r.result && typeof r.result.render2D === "function" && Math.abs(r.result.b.area() + 29.98027475247334) < 1e-9, "Examples/cxfBrickwork runs");
+  await r.run(EXAMPLES["Examples/CookieCutters/CrossSections/cxfBrickwork"], { scriptName: "Examples/CookieCutters/CrossSections/cxfBrickwork" });
+  ok(r.result && typeof r.result.render2D === "function" && Math.abs(r.result.b.area() + 29.98027475247334) < 1e-9, "Examples/CookieCutters/CrossSections/cxfBrickwork runs");
   const shown = [];
   await r.result.render2D({ show: (blk, o) => shown.push(o) });
-  ok(shown.length === 2 && shown[0].fill === "accent", "Examples/cxfBrickwork render2D shows the filled b and its brickwork");
+  ok(shown.length === 2 && shown[0].fill === "accent", "Examples/CookieCutters/CrossSections/cxfBrickwork render2D shows the filled b and its brickwork");
 }
 // v108d: nonzero winding in spansAt, implicit closing of open subpaths
 {
@@ -433,13 +433,13 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   const rt = JSON.parse(JSON.stringify({ a: { thumb: "data:x", updatedAt: 1 } }));
   ok(rt.a.thumb === "data:x", "v108g: entries survive JSON persistence");
   // mixedPlate opts in; running it registers it, loaded non-opted-in scripts stay out
-  ok(/gallery: true/.test(EXAMPLES["Examples/CookieCutters/mixedPlate"]), "v108g: Examples/CookieCutters/mixedPlate has gallery: true");
+  ok(/gallery: true/.test(EXAMPLES["Examples/Plates/mixedPlate"]), "v108g: Examples/Plates/mixedPlate has gallery: true");
   const rp = new DrawingRepl();
   rp.source = async () => undefined;
   const seen = [];
   rp.onResult = () => { for (const [k, e] of rp.modules) if (G.galleryOptIn(e.value)) seen.push(k); };
-  await rp.run(EXAMPLES["Examples/CookieCutters/mixedPlate"], { scriptName: "Examples/CookieCutters/mixedPlate" });
-  ok(seen.includes("Examples/CookieCutters/mixedPlate") && seen.includes("Examples/hotendPrimer") === false, "v108g: running mixedPlate registers it (hotendPrimer loaded, not opted in)");
+  await rp.run(EXAMPLES["Examples/Plates/mixedPlate"], { scriptName: "Examples/Plates/mixedPlate" });
+  ok(seen.includes("Examples/Plates/mixedPlate") && seen.includes("Examples/PrinterTests/hotendPrimer") === false, "v108g: running mixedPlate registers it (hotendPrimer loaded, not opted in)");
   const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
   ok(!/objectsPanel|ObjectsWidget|btnObjects/.test(main) && /gallery: galleryPanel/.test(main), "v108g: Objects panel removed, Gallery panel in its rail slot");
   const pick = main.slice(main.indexOf("async function openFromGallery"), main.indexOf("function publishObjects"));
@@ -493,7 +493,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   const rp2 = new DrawingRepl();
   rp2.source = async () => undefined;
   rp2.consumeResult = false;
-  await rp2.run(EXAMPLES["Examples/CookieCutters/mixedPlate"], { scriptName: "Examples/CookieCutters/mixedPlate" });
+  await rp2.run(EXAMPLES["Examples/Plates/mixedPlate"], { scriptName: "Examples/Plates/mixedPlate" });
   const plateBlock = rp2.result.print3D(rp2.result.printer);
   const tFull0 = performance.now();
   const plateFull = tubeMesh(plateBlock, rp2.result.printer);
@@ -508,8 +508,8 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   ok(plateSurf.indices.length < plateFull.indices.length * 0.25, "v108h: buildPlate surface has < 25% of full triangles");
   ok(plateLines.stats.travel > 0 && plateLines.stats.wipe > 0 && plateLines.stats.extrude > 0, "v108h: buildPlate lines has travels, wipes, extrusions");
 
-  // SpokeMesh (Examples/spokeCam)
-  await rp2.run(EXAMPLES["Examples/spokeCam"], { scriptName: "Examples/spokeCam" });
+  // SpokeMesh (Examples/PowerTransmission/spokeCam)
+  await rp2.run(EXAMPLES["Examples/PowerTransmission/spokeCam"], { scriptName: "Examples/PowerTransmission/spokeCam" });
   const camBlock = typeof rp2.result.print3D === "function" ? rp2.result.print3D(rp2.result.printer) : rp2.result.block;
   const tCamFull0 = performance.now();
   const camFull = tubeMesh(camBlock, rp2.result.printer);
@@ -552,7 +552,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   // 2. All 7 CookieCutters/*Plate scripts return gallery: true, print3D, render3D, render2D and valid G-code
   const plateNames = ["duckPlate", "starPlate", "heartPlate", "treePlate", "scallopedPlate", "roundedRectPlate", "mixedPlate"];
   for (const name of plateNames) {
-    const key = "Examples/CookieCutters/" + name;
+    const key = "Examples/Plates/" + name;
     ok(typeof EXAMPLES[key] === "string", "v108i: " + key + " exists");
     const r = new DrawingRepl();
     r.consumeResult = false;
@@ -578,7 +578,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   // 4. SpokeMesh surface normals: caps have (0,0,+-1), walls have unit horizontal normals with nz === 0
   const rc = new DrawingRepl();
   rc.consumeResult = false;
-  await rc.run(EXAMPLES["Examples/spokeCam"], { scriptName: "Examples/spokeCam" });
+  await rc.run(EXAMPLES["Examples/PowerTransmission/spokeCam"], { scriptName: "Examples/PowerTransmission/spokeCam" });
   const camSurf = L.surfaceMesh(rc.result.block, rc.result.printer);
   let capVerts = 0, wallVerts = 0, badNormals = 0;
   for (let i = 0; i < camSurf.vertices.length; i += 6) {
@@ -613,20 +613,20 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   ok(k0 === G.examplesSeedKey({ ...EXAMPLES }), "v108j: examplesSeedKey is stable");
   const rev = {}; for (const p of Object.keys(EXAMPLES).reverse()) rev[p] = EXAMPLES[p];
   ok(k0 === G.examplesSeedKey(rev), "v108j: examplesSeedKey does not depend on key order");
-  ok(k0 !== G.examplesSeedKey({ ...EXAMPLES, "Examples/spokeCam": EXAMPLES["Examples/spokeCam"] + "\n" }), "v108j: examplesSeedKey changes when an Example changes");
+  ok(k0 !== G.examplesSeedKey({ ...EXAMPLES, "Examples/PowerTransmission/spokeCam": EXAMPLES["Examples/PowerTransmission/spokeCam"] + "\n" }), "v108j: examplesSeedKey changes when an Example changes");
   ok(G.gallerySeedNeeded(null, k0) && G.gallerySeedNeeded("old", k0) && !G.gallerySeedNeeded(k0, k0), "v108j: seed on first visit / changed Examples, not on unchanged reload");
   const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
   ok(main.includes("if (!gallerySeedNeeded(lsGet(GALLERY_SEED_KEY), key)) return false;"), "v108j: app seeds only when needed");
-  ok(main.includes("if (freshVisit && !session.layout)") && main.includes('await openFromGallery("Examples/CookieCutters/mixedPlate");'), "v108j: first visit opens Gallery + 3D mixedPlate");
+  ok(main.includes("if (freshVisit && !session.layout)") && main.includes('await openFromGallery("Examples/Plates/mixedPlate");'), "v108j: first visit opens Gallery + 3D mixedPlate");
 
   // seeding run (same as the app: every Example in a headless REPL) registers the plates + spokeCamPlate only
   const seed = new DrawingRepl(); seed.hasUi = false; seed.consumeResult = false;
   for (const p of Object.keys(EXAMPLES)) { try { await seed.run(EXAMPLES[p], { scriptName: p }); } catch {} }
   const opted = [...seed.modules].filter(([p, e]) => p.startsWith("Examples/") && G.galleryOptIn(e.value)).map(([p]) => p).sort();
-  const want = ["Examples/CookieCutters/brickworkCutter", "Examples/CookieCutters/duckPlate", "Examples/CookieCutters/footballPlate", "Examples/CookieCutters/heartPlate", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRectPlate", "Examples/CookieCutters/scallopedPlate", "Examples/CookieCutters/starPlate", "Examples/CookieCutters/treePlate", "Examples/Mechanical/scriberCap", "Examples/Mechanical/scriberHandle", "Examples/NutsAndBolts/threadShell", "Examples/flangedRing", "Examples/spokeCamPlate"].sort();
+  const want = ["Examples/CookieCutters/brickworkCutter", "Examples/Plates/duckPlate", "Examples/Plates/footballPlate", "Examples/Plates/heartPlate", "Examples/Plates/mixedPlate", "Examples/Plates/roundedRectPlate", "Examples/Plates/scallopedPlate", "Examples/Plates/starPlate", "Examples/Plates/treePlate", "Examples/ToolsAndFixtures/scriberCap", "Examples/ToolsAndFixtures/scriberHandle", "Examples/ThreadsAndFasteners/threadShell", "Examples/ToolsAndFixtures/flangedRing", "Examples/Plates/spokeCamPlate"].sort();
   ok(JSON.stringify(opted) === JSON.stringify(want), "v108j: seeding registers the 7 cookie-cutter plates + spokeCamPlate (" + opted.join(", ") + ")");
-  const pruned = G.pruneGallery({ "Examples/buildPlate": { thumb: null }, "Examples/spokeCamPlate": { thumb: null } }, (p) => EXAMPLES[p] != null);
-  ok(!pruned["Examples/buildPlate"] && pruned["Examples/spokeCamPlate"], "v108j: stale Examples entries are pruned");
+  const pruned = G.pruneGallery({ "Examples/buildPlate": { thumb: null }, "Examples/Plates/spokeCamPlate": { thumb: null } }, (p) => EXAMPLES[p] != null);
+  ok(!pruned["Examples/buildPlate"] && pruned["Examples/Plates/spokeCamPlate"], "v108j: stale Examples entries are pruned");
 
   // 2. Tree & Heart upright (and the others unchanged): sample points, compare widths of top vs bottom bands
   const pts = (o) => {
@@ -688,7 +688,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
     }
     return { bad, topPos, topNeg, botPos, botNeg };
   };
-  for (const key of ["Examples/CookieCutters/duckPlate", "Examples/spokeCamPlate"]) {
+  for (const key of ["Examples/Plates/duckPlate", "Examples/Plates/spokeCamPlate"]) {
     const r = new DrawingRepl(); r.consumeResult = false;
     await r.run(EXAMPLES[key], { scriptName: key });
     const blk = r.result.print3D({});
@@ -702,15 +702,15 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
 
   // 4. spokeCamPlate
   {
-    const key = "Examples/spokeCamPlate";
-    ok(typeof EXAMPLES[key] === "string", "v108j: Examples/spokeCamPlate exists");
-    ok(typeof EXAMPLES["Examples/spokeCam"] === "string", "v108j: Examples/spokeCam kept");
+    const key = "Examples/Plates/spokeCamPlate";
+    ok(typeof EXAMPLES[key] === "string", "v108j: Examples/Plates/spokeCamPlate exists");
+    ok(typeof EXAMPLES["Examples/PowerTransmission/spokeCam"] === "string", "v108j: Examples/PowerTransmission/spokeCam kept");
     const r = new DrawingRepl(); r.consumeResult = false;
     await r.run(EXAMPLES[key], { scriptName: key });
     const res = r.result;
     ok(res.gallery === true && typeof res.renderGalleryPreview === "function", "v108j: spokeCamPlate gallery: true + renderGalleryPreview");
     ok(G.galleryPreviewKind(res) === "gallery", "v108j: spokeCamPlate thumbnail uses renderGalleryPreview");
-    ok(/hotendPrimer/.test(EXAMPLES[key]) && /load\("Examples\/spokeCam"\)/.test(EXAMPLES[key]), "v108j: spokeCamPlate loads spokeCam and hotendPrimer");
+    ok(/hotendPrimer/.test(EXAMPLES[key]) && /load\("Examples\/PowerTransmission\/spokeCam"\)/.test(EXAMPLES[key]), "v108j: spokeCamPlate loads spokeCam and hotendPrimer");
     let mesh = null;
     await res.renderGalleryPreview({ show3D: (b, o, l) => (mesh = L.meshForLod(b, o, l)) });
     ok(mesh && mesh.lod === "surface" && mesh.indices.length > 0, "v108j: spokeCamPlate renderGalleryPreview renders the cam in surface LOD");
@@ -760,9 +760,9 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   }
 
   // spokeCamPlate: cam at (95, 100), primer 20 mm to the side at (115, 100), no overlap
-  ok(EXAMPLES["Examples/spokeCamPlate"].includes("placeat([115, 100, 0], primer)") && !EXAMPLES["Examples/spokeCamPlate"].includes("[150, 100, 0]"), "v108k: spokeCamPlate places the primer at (115, 100)");
+  ok(EXAMPLES["Examples/Plates/spokeCamPlate"].includes("placeat([115, 100, 0], primer)") && !EXAMPLES["Examples/Plates/spokeCamPlate"].includes("[150, 100, 0]"), "v108k: spokeCamPlate places the primer at (115, 100)");
   const r = new DrawingRepl(); r.consumeResult = false;
-  await r.run(EXAMPLES["Examples/spokeCamPlate"], { scriptName: "Examples/spokeCamPlate" });
+  await r.run(EXAMPLES["Examples/Plates/spokeCamPlate"], { scriptName: "Examples/Plates/spokeCamPlate" });
   const pts = [];
   let x = 0, y = 0, e = null;
   for (const l of gcodeLines(r.result.print3D({}), r.result.printer || {})) {
@@ -828,13 +828,13 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
       ok(upright(name, pts(shown[0])), "v108l: Outlines/" + name + " render2D shows it upright");
     }
   }
-  ok(!EXAMPLES["Examples/CookieCutters/mixedPlate"].includes("heart") && !EXAMPLES["Examples/CookieCutters/mixedPlate"].includes("tree"), "v108l: mixedPlate has no heart / tree (duck + star only)");
+  ok(!EXAMPLES["Examples/Plates/mixedPlate"].includes("heart") && !EXAMPLES["Examples/Plates/mixedPlate"].includes("tree"), "v108l: mixedPlate has no heart / tree (duck + star only)");
 
   // 2. plates: single upright cutter in G-code, 2D preview and Full / Surface meshes
   const L = await import("../../es6/lod-mesh.js");
   for (const [name, lo, hi] of [["heart", 55, 75], ["tree", 65, 85]]) {
     const r = new DrawingRepl(); r.consumeResult = false;
-    const key = "Examples/CookieCutters/" + name + "Plate";
+    const key = "Examples/Plates/" + name + "Plate";
     await r.run(EXAMPLES[key], { scriptName: key });
     let x = 0, y = 0, e = null; const P = [];
     for (const c of gcodeLines(r.result.print3D({}), r.result.printer || {})) for (const l of c.split("\n")) {
@@ -1013,7 +1013,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   ok(["ñ", "Ω", "αβγ", "∑", "Ø25±0.1", "dim("].every((s) => src.includes(s)) && !/gallery/.test(src), "v108n: Examples/isoText shows accents, Greek, math symbols and dim(), no Gallery opt-in");
   ok(!G.galleryOptIn(r.result), "v108m: Examples/isoText does not opt in to the Gallery");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118n-20261230") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
+  ok(sw.includes("cutter-offline-v118o-20261231") && sw.includes("./es6/shp-font.js"), "v108n: SW cache name and shp-font.js precached");
 }
 
 // ---- v108o: atato / .ataTo(), football outline + plate, ctx.arc traceArc, Gallery thumbnail labels ----
@@ -1056,7 +1056,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   ok(Math.abs(fo[0]) < 1e-9 && Math.abs(fo[1]) < 1e-9 && Math.abs(fo[2] - 2 * Math.PI) < 1e-9, "v108o: Examples footballOutline closes exactly at (0, 0, 360 deg) " + JSON.stringify(fo));
   ok(ro.result.outline.area() > 1000, "v108o: footballOutline area " + ro.result.outline.area().toFixed(1));
   const rp = new DrawingRepl(); rp.consumeResult = false;
-  await rp.run(EXAMPLES["Examples/CookieCutters/footballPlate"], { scriptName: "Examples/CookieCutters/footballPlate" });
+  await rp.run(EXAMPLES["Examples/Plates/footballPlate"], { scriptName: "Examples/Plates/footballPlate" });
   ok(G.galleryOptIn(rp.result) && rp.result.name === "footballPlate", "v108o: footballPlate runs and opts in to the Gallery");
   const gl = [...gcodeLines(rp.result.plate, printerDefaults(rp.result.printer || {}))].join("\n").split("\n");
   ok(gl.length > 100, "v108o: footballPlate prints (" + gl.length + " G-code lines)");
@@ -1102,11 +1102,11 @@ if (section("v108p")) {
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
   const fh = sw.slice(sw.indexOf('addEventListener("fetch"'));
   ok(fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') > 0 && fh.indexOf('endsWith("/index_drawing_anyui.html")) return;') < fh.indexOf("respondWith"), "v108p: sw.js lets index_drawing_anyui.html bypass the cache");
-  ok(sw.includes("cutter-offline-v118n-20261230"), "v108p: SW cache name (v109c)");
+  ok(sw.includes("cutter-offline-v118o-20261231"), "v108p: SW cache name (v109c)");
   const plates = Object.entries(EXAMPLES).filter(([k]) => /Plate$/.test(k));
   const primerFirst = ([, src]) => { const m = src.match(/const plate = seq\(([^;]*)\);/); return !!m && /^\s*placeat\(\[[^\]]*\],\s*(primer|duckWithPrimer)\)/.test(m[1]); };
   ok(plates.length === 9 && plates.every(primerFirst), "v108p: the primer is the first item of seq(...) on all " + plates.length + " plate examples");
-  ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
+  ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/ToolsAndFixtures/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   ok(mainSrc.includes("setShownGcode((source && source.name)") && mainSrc.includes("async function playShownGcode()"), "v108p: an uploaded .gcode shown in 3D is remembered");
   ok(mainSrc.includes('btn3dSimulate.onClick(() => (shownGcode ? playShownGcode() : playScriptPreview()));') && mainSrc.includes('btnEdSimulate.onClick(() => (shownGcode ? playShownGcode() : playScriptPreview()));') && mainSrc.includes('if (shownGcode) return playShownGcode();'), "v108p: 3D Play / Print Sim plays the uploaded .gcode instead of the active script");
   ok(mainSrc.includes("(uploaded G-code") && mainSrc.includes("setShownGcode(null); // v108p: a script's 3D view again"), "v108p: the script is marked inactive while uploaded G-code is shown; a script's 3D view restores it");
@@ -1137,15 +1137,15 @@ if (section("v109")) {
   const ms = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
   ok(ms.includes('fileTree.set("selected", "");') && ms.includes('name + " (uploaded G-code)"') && !ms.includes("uploaded G-code; script inactive"), "v109: uploaded .gcode deselects the script and labels the editor with the file name");
   ok(ms.includes("const gcodeEditor = new ScriptWidget({") && ms.includes("GCODE_VIEW_LINES = 80") && ms.includes("scriptContainer.set(\"children\", [gcodeEditor]);"), "v109: editor shows the start of the uploaded G-code read-only");
-  for (const p of ["Examples/CookieCutters/CrossSections/onePiece", "Examples/CookieCutters/brickworkCutter", "Examples/flangedRing"]) {
+  for (const p of ["Examples/CookieCutters/CrossSections/onePiece", "Examples/CookieCutters/brickworkCutter", "Examples/ToolsAndFixtures/flangedRing"]) {
     const rr = new DrawingRepl();
     let err = null;
     try { await rr.run(EXAMPLES[p], { scriptName: p }); } catch (e) { err = e; }
     ok(!err && rr.result && rr.result.name, "v109: " + p + " runs" + (err ? " (" + err.message + ")" : ""));
   }
-  ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
+  ok(EXAMPLES["Examples/CookieCutters/autoHelixCutter"] === undefined && /const plate = seq\(placeat\(\[128, 100, 0\], primer\)/.test(EXAMPLES["Examples/ToolsAndFixtures/flangedRing"]), "v109: autoHelixCutter removed (v109b); primer first on flangedRing");
   const sw9 = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw9.includes("cutter-offline-v118n-20261230"), "v109: SW cache name");
+  ok(sw9.includes("cutter-offline-v118o-20261231"), "v109: SW cache name");
 }
 
 
@@ -1175,11 +1175,11 @@ if (section("v109a")) {
       "v109a: " + nm + " 2D preview centroid " + c2.map((v) => v.toFixed(3)) + " matches 3D " + c3.map((v) => v.toFixed(3)) + " at (100, 100)");
   }
   ok(bw.gallery === true && /placeat\(\[100, 100, 0\], primer\), placeat/.test(EXAMPLES["Examples/CookieCutters/brickworkCutter"]), "v109a: brickworkCutter is a Gallery example, all brickwork, primer first");
-  const fr = await runEx("Examples/flangedRing");
+  const fr = await runEx("Examples/ToolsAndFixtures/flangedRing");
   const ring = placedPts(fr.plate, [0, 0, 0]).filter((p) => p[3] !== 0 && p[0] < 118);
-  const hp = await runEx("Examples/hotendPrimer");
+  const hp = await runEx("Examples/PrinterTests/hotendPrimer");
   const Primer = hp.HotendPrimer;
-  const src = EXAMPLES["Examples/flangedRing"];
+  const src = EXAMPLES["Examples/ToolsAndFixtures/flangedRing"];
   const m = /placeat\(\[([\d.]+), ([\d.]+), 0\], primer\)/.exec(src);
   const prim = placedPts(new Primer(7, 1, 4), [Number(m[1]), Number(m[2]), 0]);
   let clear = Infinity; for (const a of ring) for (const b of prim) clear = Math.min(clear, Math.hypot(a[0] - b[0], a[1] - b[1]) - a[3] / 2 - b[3] / 2);
@@ -1187,7 +1187,7 @@ if (section("v109a")) {
   ok(clear > 5 && Math.hypot(rc[0] - 100, rc[1] - 100) < 0.05, "v109a: flangedRing centred at (100, 100), primer beside it, clearance " + clear.toFixed(2) + " mm");
   ok(typeof fr.renderGalleryPreview === "function" && /ringPreview/.test(src) && !/ui\.show\(placeat\(\[100, 100, 0\], ringPart\)/.test(src), "v109a: flangedRing has a 3D renderGalleryPreview and a 2D ringPreview");
   const swa = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(swa.includes("cutter-offline-v118n-20261230"), "v109a: SW cache name (v109b)");
+  ok(swa.includes("cutter-offline-v118o-20261231"), "v109a: SW cache name (v109b)");
 }
 
 
@@ -1229,8 +1229,8 @@ if (section("v109b")) {
 
   // 3-part flangedRing
   const runEx = async (p) => { const rr = new DrawingRepl(); rr.source = async (k) => EXAMPLES[k]; rr.consumeResult = false; await rr.run(EXAMPLES[p], { scriptName: p }); return rr.result; };
-  const fr = await runEx("Examples/flangedRing");
-  ok(EXAMPLES["Examples/flangedRing"] && EXAMPLES["Examples/CookieCutters/flangedRing"] === undefined && fr.gallery === true, "v109b: Examples/flangedRing moved out of CookieCutters, Gallery example");
+  const fr = await runEx("Examples/ToolsAndFixtures/flangedRing");
+  ok(EXAMPLES["Examples/ToolsAndFixtures/flangedRing"] && EXAMPLES["Examples/CookieCutters/flangedRing"] === undefined && fr.gallery === true, "v109b: Examples/ToolsAndFixtures/flangedRing moved out of CookieCutters, Gallery example");
   ok(fr.bottom.type === "spine" && fr.sleeve.type === "revolvedHelix" && fr.top.type === "spine" && fr.top.opts.z0 === 10 && fr.sleeve.z0 === 2,
     "v109b: flangedRing = brickwork bottom flange + revolvedHelix sleeve + brickwork top flange (z0 10)");
   const zr = (b) => { const t = [0, 0, 0, 0]; let lo = Infinity, hi = -Infinity, n = 0; for (const a of b.arcs()) { t[3] = 0; trackRow(t, a); lo = Math.min(lo, t[3]); hi = Math.max(hi, t[3]); n++; } return [lo, hi, n]; };
@@ -1284,7 +1284,7 @@ if (section("v109c")) {
   const L = await import("../../es6/lod-mesh.js");
   const runEx = async (p) => { const rr = new DrawingRepl(); rr.source = async (k) => EXAMPLES[k]; rr.consumeResult = false; await rr.run(EXAMPLES[p], { scriptName: p }); return rr.result; };
   // (a) spokeCam / spokeCamPlate: no arcs turning more than 180 deg (Slice / Ata are reused and mutated, so not cached)
-  for (const key of ["Examples/spokeCam", "Examples/spokeCamPlate"]) {
+  for (const key of ["Examples/PowerTransmission/spokeCam", "Examples/Plates/spokeCamPlate"]) {
     const r = await runEx(key);
     const blk = r.block || r.print3D(r.printer);
     let big = 0, n = 0;
@@ -1294,7 +1294,7 @@ if (section("v109c")) {
   ok(new B.Slice(new B.Arc(5, 0), 0, 1)._cacheable({}) === false && new B.Ata()._cacheable({}) === false, "v109c: Slice and Ata are not cached");
 
   // (b) RevolvedHelix surface mesh
-  const fr = await runEx("Examples/flangedRing");
+  const fr = await runEx("Examples/ToolsAndFixtures/flangedRing");
   const R = 50 / (2 * Math.PI);
   const tris = (m) => { const out = []; for (let t = 0; t < m.indices.length; t += 3) out.push([0, 1, 2].map((k) => { const o = m.indices[t + k] * 6; return [...m.vertices.slice(o, o + 6)]; })); return out; };
   const ext = (m, C, lo, hi) => { const v = m.vertices; let a = [Infinity, -Infinity, Infinity, -Infinity]; for (let i = 0; i < v.length; i += 6) { const z = v[i + 2]; if (z >= lo - 1e-4 && z <= hi + 1e-4) { const rho = Math.hypot(v[i] - C[0], v[i + 1] - C[1]); a = [Math.min(a[0], rho), Math.max(a[1], rho), Math.min(a[2], z), Math.max(a[3], z)]; } } return a; };
@@ -1349,7 +1349,7 @@ if (section("v109c")) {
 }
 
 
-// ---- v110: ThreadShell, surface mesh, Examples/NutsAndBolts/threadShell, Params pane ----
+// ---- v110: ThreadShell, surface mesh, Examples/ThreadsAndFasteners/threadShell, Params pane ----
 if (section("v110")) {
   const B = await import("../../es6/blocks.js");
   const { trackRow } = B;
@@ -1433,10 +1433,10 @@ if (section("v110")) {
       "v110: thread surface aligned with the bead: r " + rmin.toFixed(3) + ".." + rmax.toFixed(3) + " about the axis (0, rValley), z " + zmin + ".." + zmax);
   }
 
-  // (e) Examples/NutsAndBolts/threadShell
+  // (e) Examples/ThreadsAndFasteners/threadShell
   {
-    ok(typeof EXAMPLES["Examples/NutsAndBolts/threadShell"] === "string", "v110: Examples/NutsAndBolts/threadShell exists");
-    const r = await runEx("Examples/NutsAndBolts/threadShell");
+    ok(typeof EXAMPLES["Examples/ThreadsAndFasteners/threadShell"] === "string", "v110: Examples/ThreadsAndFasteners/threadShell exists");
+    const r = await runEx("Examples/ThreadsAndFasteners/threadShell");
     ok(r && r.gallery === true && typeof r.renderGalleryPreview === "function" && typeof r.render2D === "function" && typeof r.render3D === "function", "v110: threadShell example is a gallery example with 2D / 3D previews");
     ok(r.params && typeof r.build === "function" && ["majorDia", "pitch", "threadAngle", "majorFlat", "majorFillet", "minorFlat", "minorFillet", "starts", "leftHand", "height", "hl", "width"].every((k) => r.params[k] && "value" in r.params[k]), "v110: example returns params + build(values) for the Params pane");
     const ext = (blk) => { const tr = [0, 0, 0, 0]; let rmax = 0, n = 0, zmax = -Infinity; for (const row of copyRows(blk)) { trackRow(tr, row); n++; rmax = Math.max(rmax, Math.hypot(tr[0], tr[1] - blk.rValley)); zmax = Math.max(zmax, tr[3]); } return { rmax, n, zmax }; };
@@ -1574,10 +1574,10 @@ if (section("v110a")) {
       "v110a: Reset via trait set + save_changes syncs all three widget types");
   }
 
-  // (c) Primer-free Examples/NutsAndBolts/threadShell + snippet(values) + unclamped defaults
+  // (c) Primer-free Examples/ThreadsAndFasteners/threadShell + snippet(values) + unclamped defaults
   {
     const runCode = async (src, name) => { const rr = new DrawingRepl(); rr.source = async (k) => EXAMPLES[k]; rr.consumeResult = false; await rr.run(src, { scriptName: name }); return rr.result; };
-    const r = await runCode(EXAMPLES["Examples/NutsAndBolts/threadShell"], "Examples/NutsAndBolts/threadShell");
+    const r = await runCode(EXAMPLES["Examples/ThreadsAndFasteners/threadShell"], "Examples/ThreadsAndFasteners/threadShell");
     ok(r.shell.profileInfo().depth > 1 && r.calculator && typeof r.calculator.apply === "function", "v110a: threadShell example exposes profileInfo and calculator");
     ok(r.plate === undefined && r.print3D === undefined && typeof r.snippet === "function", "v110a: threadShell example is primer-free designer with snippet(values)");
     const custom = { majorDia: 16, pitch: 4.5, threadAngle: 60, starts: 2, leftHand: true, height: 9 };
@@ -1645,7 +1645,7 @@ if (section("v110b")) {
     await rr.run(src, { scriptName: name });
     return rr.result;
   };
-  const ex = await runCode(EXAMPLES["Examples/NutsAndBolts/threadShell"], "Examples/NutsAndBolts/threadShell");
+  const ex = await runCode(EXAMPLES["Examples/ThreadsAndFasteners/threadShell"], "Examples/ThreadsAndFasteners/threadShell");
 
   // (a) Fundamental-triangle geometry & closure for ISO bolt, ISO nut, Acme, Printable 45°
   const profiles = [
@@ -1761,7 +1761,7 @@ if (section("v110b")) {
 }
 
 
-// ---- v111: Polar shape helpers, ProfiledSpokeMesh, surfaceMesh, Examples/Mechanical/scriberHandle ----
+// ---- v111: Polar shape helpers, ProfiledSpokeMesh, surfaceMesh, Examples/ToolsAndFixtures/scriberHandle ----
 if (section("v111")) {
   const S = await import("../../es6/spoke-mesh.js");
   const W = await import("../../es6/brickwork.js");
@@ -1857,12 +1857,12 @@ if (section("v111")) {
     near(sMaxZ, 22, "v111: surfaceMesh maxZ = z0 + H", 1e-6);
   }
 
-  // (e) Examples/Mechanical/scriberHandle + snippet + buildNewPlateScript
+  // (e) Examples/ToolsAndFixtures/scriberHandle + snippet + buildNewPlateScript
   {
-    ok(typeof EXAMPLES["Examples/Mechanical/scriberHandle"] === "string", "v111: Examples/Mechanical/scriberHandle registered");
+    ok(typeof EXAMPLES["Examples/ToolsAndFixtures/scriberHandle"] === "string", "v111: Examples/ToolsAndFixtures/scriberHandle registered");
     const repl = new DrawingRepl();
     repl.consumeResult = false;
-    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "Examples/Mechanical/scriberHandle" });
+    await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberHandle"], { scriptName: "Examples/ToolsAndFixtures/scriberHandle" });
     const ex = repl.result;
     ok(ex && ex.gallery === true && ex.params && typeof ex.build === "function" && typeof ex.snippet === "function",
       "v111: scriberHandle exposes gallery, params, build, snippet");
@@ -2060,11 +2060,11 @@ if (section("v112")) {
       "v112: cooling throttles narrow tip (" + (narrowSpd / 60).toFixed(1) + " mm/s) below wide base (" + (wideSpd / 60).toFixed(1) + " mm/s)");
   }
 
-  // (f) Upgraded Examples/Mechanical/scriberHandle: wide-down, bottom chamfer, inside detent, annulus caps, surfaceMesh fallback=0
+  // (f) Upgraded Examples/ToolsAndFixtures/scriberHandle: wide-down, bottom chamfer, inside detent, annulus caps, surfaceMesh fallback=0
   {
     const repl = new DrawingRepl();
     repl.consumeResult = false;
-    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "Examples/Mechanical/scriberHandle" });
+    await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberHandle"], { scriptName: "Examples/ToolsAndFixtures/scriberHandle" });
     const ex = repl.result;
     ok(ex && ex.handle && ex.handle.type === "stack" && ex.handle.parts.length === 3,
       "v112: scriberHandle stacks [bottomCap, profiledSpokeMesh, topCap]");
@@ -2216,11 +2216,11 @@ if (section("v113")) {
     ok(Math.hypot(x - ep[0], y - ep[1]) < 0.05 && Math.abs(z - ep[3]) < 1e-5, "v113: ProfiledSpokeMesh endPose matches arcs() with fixed go=rfo*gfo");
   }
 
-  // (d) Upgraded hexagonal Examples/Mechanical/scriberHandle (real metal insert dims + chamfered collar + flared opening + 9 mm detent)
+  // (d) Upgraded hexagonal Examples/ToolsAndFixtures/scriberHandle (real metal insert dims + chamfered collar + flared opening + 9 mm detent)
   {
     const repl = new DrawingRepl();
     repl.consumeResult = false;
-    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "Examples/Mechanical/scriberHandle" });
+    await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberHandle"], { scriptName: "Examples/ToolsAndFixtures/scriberHandle" });
     const ex = repl.result;
     ok(ex && ex.params.sides.value === 6 && ex.params.targetN.value === 18 && ex.params.m.value === 5,
       "v113: scriberHandle defaults to hexagonal sides=6, n=18, m=5");
@@ -2239,12 +2239,12 @@ if (section("v113")) {
       "v113: scriberHandle surfaceMesh fallback=0 (tris=" + (sm.indices.length / 3) + ")");
   }
 
-  // (e) Examples/Mechanical/scriberCap (upgraded to 4-part design in v114)
+  // (e) Examples/ToolsAndFixtures/scriberCap (upgraded to 4-part design in v114)
   {
-    ok(typeof EXAMPLES["Examples/Mechanical/scriberCap"] === "string", "v113: Examples/Mechanical/scriberCap registered");
+    ok(typeof EXAMPLES["Examples/ToolsAndFixtures/scriberCap"] === "string", "v113: Examples/ToolsAndFixtures/scriberCap registered");
     const repl = new DrawingRepl();
     repl.consumeResult = false;
-    await repl.run(EXAMPLES["Examples/Mechanical/scriberCap"], { scriptName: "Examples/Mechanical/scriberCap" });
+    await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberCap"], { scriptName: "Examples/ToolsAndFixtures/scriberCap" });
     const ex = repl.result;
     ok(ex && ex.gallery === true && ex.cap && ex.cap.type === "stack" && ex.cap.parts.length === 4,
       "v113: scriberCap opts into Gallery and stacks 4 parts (v114)");
@@ -2256,7 +2256,7 @@ if (section("v113")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlate" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v113: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118n-20261230"), "v113: SW cache bumped to v114");
+    ok(sw.includes("cutter-offline-v118o-20261231"), "v113: SW cache bumped to v114");
   }
 }
 
@@ -2448,11 +2448,11 @@ if (section("v114")) {
       "v114: ProfiledHelix surfaceMesh centered at (100,100)");
   }
 
-  // (e) Flush Examples/Mechanical/scriberHandle (flush OD + full top cone)
+  // (e) Flush Examples/ToolsAndFixtures/scriberHandle (flush OD + full top cone)
   {
     const repl = new DrawingRepl();
     repl.consumeResult = false;
-    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "Examples/Mechanical/scriberHandle" });
+    await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberHandle"], { scriptName: "Examples/ToolsAndFixtures/scriberHandle" });
     const ex = repl.result;
     const [botCap, meshPart, topCollar] = ex.handle.parts;
     near(botCap.R, meshPart.rOuter(0, botCap.H) + meshPart.layerWidths(botCap.H).wo * 0.5, "v114: scriberHandle bottom annulus flush with mesh outer edge (v118 effective wo)", 1e-6);
@@ -2465,11 +2465,11 @@ if (section("v114")) {
       "v114: scriberHandle surfaceMesh centered at (100,100) with fallback=0");
   }
 
-  // (f) 4-part Examples/Mechanical/scriberCap (~25 mm OD, 5L disk + hex spoke mesh + 3L annulus + single-wall profiledHelix)
+  // (f) 4-part Examples/ToolsAndFixtures/scriberCap (~25 mm OD, 5L disk + hex spoke mesh + 3L annulus + single-wall profiledHelix)
   {
     const repl = new DrawingRepl();
     repl.consumeResult = false;
-    await repl.run(EXAMPLES["Examples/Mechanical/scriberCap"], { scriptName: "Examples/Mechanical/scriberCap" });
+    await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberCap"], { scriptName: "Examples/ToolsAndFixtures/scriberCap" });
     const ex = repl.result;
     ok(ex && ex.gallery === true && ex.cap && ex.cap.type === "stack" && ex.cap.parts.length === 4,
       "v114: scriberCap has 4 stacked parts");
@@ -2499,7 +2499,7 @@ if (section("v114")) {
     await repl.run(plateSrc, { scriptName: "scriberCapPlateV114" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 1500, "v114: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118n-20261230"), "v114: SW cache bumped to cutter-offline-v115-20261226");
+    ok(sw.includes("cutter-offline-v118o-20261231"), "v114: SW cache bumped to cutter-offline-v115-20261226");
   }
 }
 
@@ -2564,7 +2564,7 @@ if (section("v115")) {
   {
     const repl = new DrawingRepl();
     repl.consumeResult = false;
-    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "Examples/Mechanical/scriberHandle" });
+    await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberHandle"], { scriptName: "Examples/ToolsAndFixtures/scriberHandle" });
     const ex = repl.result;
     const [botCap, meshPart, topCollar] = ex.handle.parts;
     const zc = topCollar.z0;
@@ -2602,7 +2602,7 @@ if (section("v115")) {
   {
     const repl = new DrawingRepl();
     repl.consumeResult = false;
-    await repl.run(EXAMPLES["Examples/Mechanical/scriberCap"], { scriptName: "Examples/Mechanical/scriberCap" });
+    await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberCap"], { scriptName: "Examples/ToolsAndFixtures/scriberCap" });
     const ex = repl.result;
     const [base, body, trans, placed] = ex.cap.parts;
     const blade = placed;
@@ -2658,7 +2658,7 @@ if (section("v115")) {
     const botOut = bladeR0(blade, blade.z0) + blade.w * 0.5;
     const topOut = bladeR0(blade, blade.z0 + blade.H) + blade.wTop * 0.5;
 
-    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "Examples/Mechanical/scriberHandle" });
+    await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberHandle"], { scriptName: "Examples/ToolsAndFixtures/scriberHandle" });
     const handle = repl.result;
     const hpts = sampleWalk(handle.block);
     let bore = Infinity;
@@ -2682,13 +2682,13 @@ if (section("v115")) {
 
     const snip = ex.snippet();
     ok(snip.includes("profiledHelix(") && !snip.includes("helix(seg"), "v115: scriberCap snippet uses profiledHelix (v117)");
-    ok(!snip.includes("bumpHeight") && !EXAMPLES["Examples/Mechanical/scriberCap"].includes("bumpHeight"), "v115: detent bump params removed");
+    ok(!snip.includes("bumpHeight") && !EXAMPLES["Examples/ToolsAndFixtures/scriberCap"].includes("bumpHeight"), "v115: detent bump params removed");
     const plateSrc = P.buildNewPlateScript(snip, { name: "scriberCapPlateV115", x: 100, y: 100 });
     ok(/\bprofiledHelix\b/.test(plateSrc), "v115: plate-snippet auto-imports profiledHelix (v117)");
     await repl.run(plateSrc, { scriptName: "scriberCapPlateV115" });
     ok(repl.result && repl.result.info(repl.result.printer).volume > 500, "v115: generated scriberCap plate script runs cleanly");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118n-20261230"), "v115: SW cache bumped to cutter-offline-v115-20261226");
+    ok(sw.includes("cutter-offline-v118o-20261231"), "v115: SW cache bumped to cutter-offline-v115-20261226");
     ok(typeof S.profiledHelix === "function", "v115: ProfiledHelix remains exported");
   }
 }
@@ -2705,7 +2705,7 @@ if (section("v116")) {
 
   const repl = new DrawingRepl({});
   for (const name of ["scriberHandle", "scriberCap"]) {
-    await repl.run(EXAMPLES["Examples/Mechanical/" + name], { scriptName: name });
+    await repl.run(EXAMPLES["Examples/ToolsAndFixtures/" + name], { scriptName: name });
     const r = repl.result;
     ok(typeof r.print3D === "function", "v116: " + name + " returns print3D");
     const b = typeof r.print3D === "function" ? r.print3D() : null;
@@ -2748,7 +2748,7 @@ if (section("v116")) {
   ok(smoke.includes("job-spiral.json") && smoke.includes("job-cap-nostart.json") && smoke.includes("job-handle.json"), "v116: job-smoke.sh compiles spiral, cap and handle");
   ok(smoke.includes("--print cap") && smoke.includes("$T/job-cap.json"), "v116: job-smoke.sh --print cap streams the cap");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118n-20261230"), "v116: SW cache bumped to cutter-offline-v118n-20261230");
+  ok(sw.includes("cutter-offline-v118o-20261231"), "v116: SW cache bumped to cutter-offline-v118o-20261231");
 }
 
 
@@ -2837,7 +2837,7 @@ if (section("v117")) {
   }
   {
     const repl = new DrawingRepl({});
-    await repl.run(EXAMPLES["Examples/Mechanical/scriberCap"], { scriptName: "scriberCap" });
+    await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberCap"], { scriptName: "scriberCap" });
     const ex = repl.result;
     const [base, body, trans, blade] = ex.cap.parts;
     ok(body.wi === 0.5 && Math.abs(body.H - 6.5) < 1e-9, "v117: scriberCap defaults wi=0.50, bodyH=6.5 (v117a)");
@@ -2854,7 +2854,7 @@ if (section("v117")) {
     for (const [, , e] of blade.arcs()) if (e && e.speed != null && e.width > 0) bladeSpeeds.push(e.speed / 60);
     const bMin = Math.min(...bladeSpeeds), bMax = Math.max(...bladeSpeeds);
     ok(bMin < 4 && bMax < 6, "v117: blade slowed to " + bMin.toFixed(2) + ".." + bMax.toFixed(2) + " mm/s");
-    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "scriberHandle" });
+    await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberHandle"], { scriptName: "scriberHandle" });
     ok(repl.result.handle.parts.every((p) => p.cooling === true), "v117: scriberHandle cooling: true");
   }
   {
@@ -2864,7 +2864,7 @@ if (section("v117")) {
     const ins = src.indexOf('repl.note("inserted snippet into "');
     ok(src.lastIndexOf("await runScript();", ins) > src.lastIndexOf("await openEditor(idx);", ins), "v117: inserting into an existing plate runs the script");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118n-20261230"), "v117: SW cache cutter-offline-v118n-20261230");
+    ok(sw.includes("cutter-offline-v118o-20261231"), "v117: SW cache cutter-offline-v118o-20261231");
   }
 }
 
@@ -2872,7 +2872,7 @@ if (section("v117")) {
 // ---- v117a: wider cap base matching hex flats, split morphs, handle bell detent ----
 if (section("v117a")) {
   const repl = new DrawingRepl({});
-  await repl.run(EXAMPLES["Examples/Mechanical/scriberCap"], { scriptName: "scriberCap" });
+  await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberCap"], { scriptName: "scriberCap" });
   const ex = repl.result;
   const [base, body, trans] = ex.cap.parts;
   ok(ex.params.rCapBot.value === 12 && ex.params.rCapTop.value === 10 && ex.params.bodyH.value === 6.5,
@@ -2897,7 +2897,7 @@ if (section("v117a")) {
   const snip = ex.snippet();
   ok(snip.includes("spiralDisk({ R: 12") && snip.includes("H: 6.5") && snip.includes("smoothstep(1, 2.5, z)"), "v117a: cap snippet uses R 12, H 6.5, bottom morph 1.5");
 
-  await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "scriberHandle" });
+  await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberHandle"], { scriptName: "scriberHandle" });
   const mesh = repl.result.handle.parts[1];
   const r0 = mesh.rInner(0, 7.5), rp = mesh.rInner(0, 9.25), r1 = mesh.rInner(0, 11), rb = mesh.rInner(0, 4);
   ok(Math.abs(r0 - rb) < 0.02 && Math.abs(r1 - rb) < 0.02, "v117a: detent groove starts at z=7.5 and ends at z=11 (v118d) (r " + r0.toFixed(3) + ", " + r1.toFixed(3) + ")");
@@ -2907,7 +2907,7 @@ if (section("v117a")) {
   const hs = repl.result.snippet();
   ok(hs.includes("z > 7.5 && z < 11") && hs.includes("0.5 * (1 - Math.cos(2 * Math.PI *") && !hs.includes("Math.pow"), "v117a: handle snippet emits the bell detent (v118b: no Math.pow)");
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118n-20261230"), "v117a: SW cache cutter-offline-v118n-20261230");
+  ok(sw.includes("cutter-offline-v118o-20261231"), "v117a: SW cache cutter-offline-v118o-20261231");
 }
 
 // ---- v118: Brickwork odd-rings-first Annulus, wi down to 0.35, true plastic bore IDs, earlier cooling, primer at [100, 80] ----
@@ -2986,7 +2986,7 @@ if (section("v118")) {
   }
   {
     const repl = new DrawingRepl({});
-    await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "scriberHandle" });
+    await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberHandle"], { scriptName: "scriberHandle" });
     const res = repl.result.build({ height: 50 });
     const [bot, mesh, collar] = res.handle.parts;
     ok(mesh.n === 18 && mesh.m === 5, "v118: scriberHandle keeps n=18, m=5");
@@ -3001,7 +3001,7 @@ if (section("v118")) {
     ok(mesh.layerWidths(42).wi <= 0.36 && mesh.layerWidths(42).wo >= 0.5 - 1e-9, "v118: neck wi " + mesh.layerWidths(42).wi.toFixed(3) + ", wo " + mesh.layerWidths(42).wo.toFixed(3) + " >= 0.50");
     const hs = res.snippet();
     ok(/rInner: \(_phi, z\) => lerp\(4\.69/.test(hs), "v118: handle snippet shifts storage centerline outward by wi/2");
-    await repl.run(EXAMPLES["Examples/Mechanical/scriberCap"], { scriptName: "scriberCap" });
+    await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberCap"], { scriptName: "scriberCap" });
     const blade = repl.result.cap.parts[3];
     near(bladeR0(blade, blade.z0) + blade.w * 0.5, 4.175, "v118: cap blade bottom outer radius 4.175 (v118d: plastic ID 4.5 - wiHandle/2 - 0.05 clearance)", 1e-6);
   }
@@ -3010,7 +3010,7 @@ if (section("v118")) {
     ok(plate.includes("placeat([100, 80, 0], primer)") && !plate.includes("[130, 100, 0]"), "v118: buildNewPlateScript places the primer at [100, 80, 0]");
     ok((plate.match(/placeat\(\[100, 80, 0\], primer\)/g) || []).length === 2, "v118: primer at [100, 80, 0] in plate and render2D");
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118n-20261230"), "v118: SW cache cutter-offline-v118n-20261230");
+    ok(sw.includes("cutter-offline-v118o-20261231"), "v118: SW cache cutter-offline-v118o-20261231");
   }
 }
 
@@ -3096,7 +3096,7 @@ if (section("v118a")) {
   }
   {
     const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-    ok(sw.includes("cutter-offline-v118n-20261230"), "v118a: SW cache cutter-offline-v118n-20261230");
+    ok(sw.includes("cutter-offline-v118o-20261231"), "v118a: SW cache cutter-offline-v118o-20261231");
   }
 }
 
@@ -3104,7 +3104,7 @@ if (section("v118a")) {
 if (section("v118b")) {
   const PS = await import("../../es6/plate-snippet.js");
   const repl = new DrawingRepl({});
-  await repl.run(EXAMPLES["Examples/Mechanical/scriberCap"], { scriptName: "scriberCap" });
+  await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberCap"], { scriptName: "scriberCap" });
   const cap = repl.result;
   const blade = cap.cap.parts[3];
   const z0 = blade.z0;
@@ -3136,7 +3136,7 @@ if (section("v118b")) {
   const cs = cap.snippet();
   ok(!cs.includes("Math.pow") && cs.includes("nSeg: 64") && cs.includes("r: (phi, z) => {"), "v118b: scriberCap snippet has analytic bump r, nSeg 64, no Math.pow");
   ok(String(cap.info(cap.printer).detail).includes("detent bumps"), "v118b: scriberCap info detail mentions detent bumps");
-  await repl.run(EXAMPLES["Examples/Mechanical/scriberHandle"], { scriptName: "scriberHandle" });
+  await repl.run(EXAMPLES["Examples/ToolsAndFixtures/scriberHandle"], { scriptName: "scriberHandle" });
   const hs = repl.result.snippet();
   ok(!hs.includes("Math.pow"), "v118b: scriberHandle snippet has no Math.pow");
   const fx = readFileSync(new URL("./job-fixtures.py", import.meta.url), "utf8");
@@ -3168,7 +3168,7 @@ if (section("v118b")) {
     ok(lines > 1000 && g1 > 1000 && bad === 0, "v118b: scriberCap plate G-code valid (" + lines + " lines, " + g1 + " G1, " + bad + " bad)");
   }
   const sw = readFileSync(new URL("../../sw.js", import.meta.url), "utf8");
-  ok(sw.includes("cutter-offline-v118n-20261230"), "v118b: SW cache cutter-offline-v118n-20261230");
+  ok(sw.includes("cutter-offline-v118o-20261231"), "v118b: SW cache cutter-offline-v118o-20261231");
 }
 
 // ---- v118e: retained runtime built-ins; preview Play vs Print-page simulation meshes ----
@@ -3269,7 +3269,7 @@ if (section("v118e")) {
     return main.slice(m.index, end + 3);
   };
   const code = [
-    "let last3d = null, shownGcode = null, gcodeTreeSel = null, simSource = 'app', simSpeed = 20, loop = null, sync = null, pick = null;",
+    "let last3d = null, shownGcode = null, gcodeTreeSel = null, simSource = 'app', simSpeed = 5, loop = null, sync = null, pick = null;",
     ...["setShownGcode", "playShownGcode", "tagPlayMesh", "scriptPreviewMesh", "show3dBlock", "playScriptPreview", "simulateScript", "syncLines", "startSync", "startLoop", "simRun"].map(fn),
     between(main, "// v108h: wrap repl.ui()", "/** small 3D thumbnail"),
     ...main.split("\n").filter((l) => /^btn(?:Ed|3d)Simulate\.onClick/.test(l)),
@@ -3350,7 +3350,7 @@ if (section("v118e")) {
   ok(take() === "tube" && kind() === "tube", "v118e: preview Play returns to tubeMesh after a Print-page simulation");
 
   const sw = read("../../sw.js");
-  ok(sw.includes("cutter-offline-v118n-20261230"), "v118e: SW cache cutter-offline-v118n-20261230");
+  ok(sw.includes("cutter-offline-v118o-20261231"), "v118e: SW cache cutter-offline-v118o-20261231");
 }
 
 // ---- v118f: native C helper for G-code sampling + formatting (v118f-c) ----
@@ -3405,7 +3405,7 @@ if (section("v118f")) {
   for (const name of ["scriberHandle", "scriberCap"]) {
     const repl = new DrawingRepl();
     repl.consumeResult = false;
-    await repl.run(EXAMPLES["Examples/Mechanical/" + name], { scriptName: name });
+    await repl.run(EXAMPLES["Examples/ToolsAndFixtures/" + name], { scriptName: name });
     const src = PS.buildNewPlateScript(repl.result.snippet(), { name: name + "Plate", x: 100, y: 100 });
     await repl.run(src, { scriptName: name + "Plate" });
     const r = repl.result;
@@ -3587,7 +3587,7 @@ if (section("v118h")) {
   };
   const repl = new DrawingRepl();
   repl.consumeResult = false;
-  for (const name of ["Examples/CookieCutters/duckPlate", "Examples/CookieCutters/starPlate", "Examples/Mechanical/scriberCap", "Examples/Mechanical/scriberHandle"]) {
+  for (const name of ["Examples/Plates/duckPlate", "Examples/Plates/starPlate", "Examples/ToolsAndFixtures/scriberCap", "Examples/ToolsAndFixtures/scriberHandle"]) {
     await repl.run(EXAMPLES[name], { scriptName: name });
     const r = repl.result;
     const b = r.print3D ? await r.print3D(r.printer || {}) : r.block;
@@ -3601,7 +3601,7 @@ if (section("v118h")) {
   const plate = repl.result.plate;
   plate.items.forEach((it, i) => check("Add to Plate #" + i, it));
   check("rotated duck", placeat([100, 100, Math.PI / 2], plate.items[1].of));
-  ok(readFileSync(new URL("../../sw.js", import.meta.url), "utf8").includes("cutter-offline-v118n-20261230"), "v118h: SW cache bumped");
+  ok(readFileSync(new URL("../../sw.js", import.meta.url), "utf8").includes("cutter-offline-v118o-20261231"), "v118h: SW cache bumped");
 }
 
 console.log(ONLY.length ? "v108 --only " + ONLY.join(",") + ": " + n + " checks passed" : "v108: all " + n + " checks passed");

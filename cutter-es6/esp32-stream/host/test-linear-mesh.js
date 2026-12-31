@@ -167,12 +167,12 @@ log("max kinematics difference " + maxKin);
   }
   if (typeof process !== "undefined") {
     const { DrawingRepl, EXAMPLES, API_HELP } = await import("../../es6/drawing-repl.js");
-    ok(typeof EXAMPLES["Examples/Mechanical/linearMesh"] === "string", "EXAMPLES includes Examples/Mechanical/linearMesh");
+    ok(typeof EXAMPLES["Examples/PrinterTests/linearMesh"] === "string", "EXAMPLES includes Examples/PrinterTests/linearMesh");
     ok(API_HELP.includes("load('linear-mesh')") && API_HELP.includes("load('hinge-kinematics')"), "API_HELP documents new modules");
     const repl = new DrawingRepl();
     repl.consumeResult = false;
-    await repl.run(EXAMPLES["Examples/Mechanical/linearMesh"], { scriptName: "Examples/Mechanical/linearMesh" });
-    ok(repl.result && repl.result.name === "linear-mesh" && typeof repl.result.print3D === "function", "Examples/Mechanical/linearMesh loads & exposes print3D");
+    await repl.run(EXAMPLES["Examples/PrinterTests/linearMesh"], { scriptName: "Examples/PrinterTests/linearMesh" });
+    ok(repl.result && repl.result.name === "linear-mesh" && typeof repl.result.print3D === "function", "Examples/PrinterTests/linearMesh loads & exposes print3D");
     const repl2 = new DrawingRepl();
     repl2.consumeResult = false;
     await repl2.run(

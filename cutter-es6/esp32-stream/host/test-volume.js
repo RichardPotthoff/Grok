@@ -36,7 +36,7 @@ const volOpts = (p = PRINTER) => ({ width: p.width || p.nozzle, hl: p.layer || 0
 
 const DEG = Math.PI / 180;
 
-// Examples/spokeCam, rebuilt without the REPL so it also runs on xst64.
+// Examples/PowerTransmission/spokeCam, rebuilt without the REPL so it also runs on xst64.
 function spokeCamMesh() {
   const oo = Infinity;
   class Cam extends Block {
@@ -152,9 +152,9 @@ function roundTrip(pw, samples) {
 
 // ---------- 2. Examples vs gcodeStats ----------
 const models = [
-  ["Examples/spokeCam", spokeCamMesh()],
-  ["Examples/Mechanical/tripod", tripod()],
-  ["Examples/Mechanical/capstan", capstan()],
+  ["Examples/PowerTransmission/spokeCam", spokeCamMesh()],
+  ["Examples/ToolsAndFixtures/tripod", tripod()],
+  ["Examples/PowerTransmission/capstan", capstan()],
 ];
 for (const [name, block] of models) {
   const [dual, arcs] = countDualRamps(block);
@@ -271,7 +271,7 @@ for (const [name, block] of models) {
     const r = new DrawingRepl();
     r.source = async (k) => EXAMPLES[k];
     r.consumeResult = false;
-    await r.run(EXAMPLES["Examples/spokeCam"], { scriptName: "Examples/spokeCam" });
+    await r.run(EXAMPLES["Examples/PowerTransmission/spokeCam"], { scriptName: "Examples/PowerTransmission/spokeCam" });
     let gh = 0x811c9dc5, glines = 0;
     for (const line of gcodeLines(r.result.mesh, printerDefaults())) {
       glines++;
@@ -281,9 +281,9 @@ for (const [name, block] of models) {
       }
     }
     const ghash = (gh >>> 0).toString(16).padStart(8, "0");
-    ok(glines === 17359, "Examples/spokeCam G-code line count unchanged (" + glines + ")");
-    ok(ghash === "2a30fce1", "Examples/spokeCam G-code checksum byte-identical (" + ghash + ")");
-    near(statsVolume(r.result.mesh), statsVolume(models[0][1]), "rebuilt spokeCam matches REPL Examples/spokeCam volume", 1e-9);
+    ok(glines === 17359, "Examples/PowerTransmission/spokeCam G-code line count unchanged (" + glines + ")");
+    ok(ghash === "2a30fce1", "Examples/PowerTransmission/spokeCam G-code checksum byte-identical (" + ghash + ")");
+    near(statsVolume(r.result.mesh), statsVolume(models[0][1]), "rebuilt spokeCam matches REPL Examples/PowerTransmission/spokeCam volume", 1e-9);
 
     const r2 = new DrawingRepl();
     r2.consumeResult = false;

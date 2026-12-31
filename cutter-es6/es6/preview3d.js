@@ -565,6 +565,7 @@ export class PathView {
   }
 
   destroy() {
+    this.stopAutoRotate?.();
     this._ro?.disconnect();
     this.onMesh = null;
   }
@@ -695,7 +696,59 @@ export function renderPreview3d({ model, el }) {
   for (const k of ["clipOn", "clipTop", "clipBot", "clipDz"]) model.on("change:" + k, syncClip);
   addClipSlider(el, view);
   addPrintSim(el, view, keep, model);
+  addAutoRotate(el, view, model);
   requestAnimationFrame(() => view.draw());
+}
+
+/** v118o: slow turntable for the interactive preview only; gallery thumbnails use PathView directly. */
+function addAutoRotate(el, view, model) {
+  const controls = [...el.children].filter((c) => c !== view.canvas);
+  const start = document.createElement("button");
+  start.type = "button";
+  start.className = "preview-start-animation";
+  start.textContent = "Start animation";
+  start.style.cssText = "position:absolute;left:8px;top:8px;z-index:3;font:12px system-ui,sans-serif;color:#e8e0d0;"
+    + "background:rgba(30,28,25,.86);border:1px solid rgba(232,224,208,.28);border-radius:6px;height:32px;padding:0 10px;cursor:pointer;touch-action:manipulation;";
+  el.append(start);
+  controls.push(start);
+  let raf = 0, last = null;
+  const tick = (t) => {
+    raf = 0;
+    if (!model._autoRotate) return;
+    const dt = last == null ? 0 : Math.min(0.1, Math.max(0, (t - last) / 1000));
+    last = t;
+    if (view.gl && view.mesh && view.canvas.clientWidth && view.canvas.clientHeight) {
+      view.camera.azim = (view.camera.azim + 0.25 * dt) % (Math.PI * 2); // 0.25 rad/s: one turn in about 25 s
+      view.draw();
+    }
+    raf = requestAnimationFrame(tick);
+  };
+  const set = (on) => {
+    model._autoRotate = on;
+    for (const c of controls) c.style.visibility = on ? "hidden" : "";
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    last = null;
+    if (on) raf = requestAnimationFrame(tick);
+    if (model.onAutoRotate) model.onAutoRotate(on);
+  };
+  // Capture phase: the Z-clip slider stops propagation, but touching it must also stop the rotation.
+  for (const type of ["pointerdown", "touchstart", "mousedown", "click"]) {
+    el.addEventListener(type, (e) => {
+      if (type === "click" && start.contains(e.target)) return;
+      if (model._autoRotate) set(false);
+    }, { capture: true, passive: true });
+  }
+  start.addEventListener("click", () => set(true));
+  // Starting the print simulator from the Editor should reveal its controls.
+  const sim = view.printSim;
+  if (sim) {
+    const play = sim.play, follow = sim.follow;
+    sim.play = (...args) => { if (model._autoRotate) set(false); return play(...args); };
+    sim.follow = (...args) => { if (model._autoRotate) set(false); return follow(...args); };
+  }
+  view.stopAutoRotate = () => { if (raf) cancelAnimationFrame(raf); raf = 0; };
+  set(model._autoRotate !== false);
 }
 
 /**
@@ -724,7 +777,7 @@ function addPrintSim(el, view, keep = null, model = null) {
   const play = mkBtn("▶", "Play / pause");
   const reset = mkBtn("⏮", "Back to the start");
   const speed = css(document.createElement("select"), btnCss + "padding:0 4px;");
-  for (const v of [1, 5, 20, 100]) speed.append(new Option(v + "×", String(v), false, v === 20));
+  for (const v of [1, 5, 20, 100]) speed.append(new Option(v + "×", String(v), false, v === 5));
   speed.title = "Simulation speed";
   let preheated = keep ? keep.preheated : true; // v105
   const heat = mkBtn("", "");

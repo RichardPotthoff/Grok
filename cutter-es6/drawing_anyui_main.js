@@ -193,6 +193,7 @@ function persist() {
     clipTop: preview3d.get("clipTop"),
     clipBot: preview3d.get("clipBot"),
     clipDz: preview3d.get("clipDz") || 0.2,
+    clipCustom,
     layout: { leftViews: [...leftViews], rightViews: [...rightViews], leftOpen, rightOpen }, // v101
   });
 }
@@ -292,15 +293,33 @@ const previewPanel = new VBox({
   layout: { ...fill },
 });
 
+// v118o: default Z-clip presets per LOD; explicit saved choices are kept.
+let clipCustom = session.clipCustom === true;
+function defaultClip(mode) {
+  const rgba = (h, a) => [...[1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16) / 255), a];
+  return mode === "surface"
+    ? { top: rgba("#e07a38", 1), bot: rgba("#e07a38", 1), dz: 0.2 } // Solid
+    : { top: rgba("#ff3b1f", 1), bot: rgba("#ff3b1f", 0), dz: 0.1 }; // Hot filament (Full, Lines)
+}
+function initialClipSettings() {
+  const c = clipSettings(session);
+  delete c.clipCustom;
+  if (clipCustom) return c;
+  const d = defaultClip(initialLod);
+  return { ...c, clipTop: d.top, clipBot: d.bot, clipDz: d.dz };
+}
 const preview3d = new Preview3dWidget({
   id: "drawing-3d",
   mesh: null,
   lod: initialLod, // v108h
   shader: session.shader === "flat" ? "flat" : "phong",
   showPlate: session.showPlate !== false,
-  ...clipSettings(session), // v102 (also migrates v100/v101 clipMode)
+  ...initialClipSettings(), // v102 (also migrates v100/v101 clipMode)
   layout: { ...fill, minHeight: "80px" },
 });
+function applyDefaultClip() {
+  if (!clipCustom) preview3d.setClipSettings(defaultClip(preview3d.get("lod")));
+}
 
 const preview3dHead = new HBox({
       gap: "6px",
@@ -320,6 +339,11 @@ const preview3dHead = new HBox({
         padding: "4px 6px",
       },
 });
+preview3d.onAutoRotate = (on) => {
+  preview3dHead.set("layout", { ...preview3dHead.get("layout"), display: on ? "none" : "flex" });
+  preview3dHead.save_changes();
+};
+preview3d.onAutoRotate(true);
 const preview3dPanel = new VBox({
   gap: "0px",
   children: [
@@ -395,7 +419,7 @@ const simCtl = new Html({
     '<select class="psim-job" title="Printable script for ▶ Run / Send job (scripts that return {print3D})"></select>' +
     '<button type="button" class="psim-run" data-ps="run">▶ Run</button>' +
     '<button type="button" data-ps="stop" title="Stop the app simulator (and, for ESP32 → App Sim, the board stream)">■</button>' +
-    '<select class="psim-speed" title="Simulation speed (App Sim, loopback, mirror)"><option value="1">1×</option><option value="5">5×</option><option value="20">20×</option><option value="100">100×</option><option value="0">max</option></select>' +
+    '<select class="psim-speed" title="Simulation speed (App Sim, loopback, mirror)"><option value="1">1×</option><option value="5" selected>5×</option><option value="20">20×</option><option value="100">100×</option><option value="0">max</option></select>' +
     "</div>" +
     '<div class="psim-row psim-temps">' +
     '<span class="psim-read">T –/–°  B –/–°  fan –</span>' +
@@ -593,6 +617,26 @@ function saveGallery() {
     }
   }
 }
+// v118o: short method tags for the Files tree and Gallery
+const EXAMPLE_METHOD_TAGS = {
+  outline: ["circle", "scalloped", "heart", "star", "duck", "tree", "roundedRect", "football"],
+  brickwork: ["standard", "onePiece", "brickworkCutter", "duckPlate", "footballPlate", "starPlate", "heartPlate", "treePlate", "scallopedPlate", "roundedRectPlate", "mixedPlate", "flangedRing"],
+  "spoke mesh": ["spokeCam", "spokeCamPlate", "capstan", "tripod"],
+  "polar mesh": ["polarThreadMesh", "scriberHandle", "scriberCap"],
+  slice: ["slicedThreadMesh"],
+  helix: ["threadShell"],
+  cxf: ["cxfBrickwork"],
+  spiral: ["hotendPrimer"],
+  "linear mesh": ["linearMesh"],
+  strokes: ["railIcons"],
+  font: ["isoText"],
+};
+function exampleMethodTag(path) {
+  if (!Object.prototype.hasOwnProperty.call(EXAMPLES, path)) return "";
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return Object.keys(EXAMPLE_METHOD_TAGS).find((tag) => EXAMPLE_METHOD_TAGS[tag].includes(name)) || "";
+}
+
 function publishGallery() {
   const before = Object.keys(galleryEntries).length;
   galleryEntries = pruneGallery(galleryEntries, pathExists, isTrashPath);
@@ -601,7 +645,10 @@ function publishGallery() {
   const paths = Object.keys(galleryEntries);
   if (cwd && !paths.some((p) => p.startsWith(cwd + "/"))) cwd = "";
   gallery.set("cwd", cwd);
-  gallery.set("items", paths.map((p) => ({ path: p, thumb: galleryEntries[p].thumb || null })));
+  gallery.set("items", paths.map((p) => {
+    const tag = exampleMethodTag(p);
+    return { path: p, thumb: galleryEntries[p].thumb || null, ...(tag ? { tag } : {}) };
+  }));
   gallery.save_changes();
 }
 
@@ -1023,7 +1070,7 @@ function refreshFilesList() {
     nodes.push({
       id: "ex:" + path,
       parent,
-      label: parts[parts.length - 1] || path,
+      label: (parts[parts.length - 1] || path) + (exampleMethodTag(path) ? " [" + exampleMethodTag(path) + "]" : ""),
       kind: "leaf",
     });
   }
@@ -2179,9 +2226,17 @@ btn3dSettings.onClick(async () => {
     clipDz: preview3d.get("clipDz") || 0.2,
   });
   if (!asked) return;
+  const enabling = preview3d.get("clipOn") !== true && asked.clipOn;
+  if (asked.clipEdited) clipCustom = true;
   preview3d.setShader(asked.shader);
   preview3d.setShowPlate(asked.showPlate);
-  preview3d.setClipSettings({ on: asked.clipOn, top: asked.clipTop, bot: asked.clipBot, dz: asked.clipDz });
+  preview3d.setClipSettings(clipCustom
+    ? { on: asked.clipOn, top: asked.clipTop, bot: asked.clipBot, dz: asked.clipDz }
+    : { on: asked.clipOn, ...defaultClip(enabling ? "full" : preview3d.get("lod")) });
+  if (enabling && preview3d.get("lod") !== "full") {
+    lodSelect.set("index", LOD_MODES.indexOf("full"));
+    lodSelect.save_changes();
+  }
   persist();
 });
 
@@ -2288,12 +2343,20 @@ function openForm3d(current) {
       ["Depth", "#ffb857", 1, "#3d1c0d", 1, 0.2],
       ["Hot filament", "#ff3b1f", 1, "#ff3b1f", 0, 0.1], // v106: Δz 0.1 (0.4 hid half the band in the layer below)
     ];
+    let clipEdited = false;
+    card.addEventListener("input", (e) => {
+      if (/^zclip-(top|bot|dz)/.test(e.target.id || "")) clipEdited = true;
+    });
+    card.addEventListener("change", (e) => {
+      if (/^zclip-(top|bot|dz)/.test(e.target.id || "")) clipEdited = true;
+    });
     for (const [name, tc, ta, bc, ba, d] of PRESETS) {
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = name;
       b.dataset.preset = name;
       b.onclick = () => {
+        clipEdited = true;
         top.col.value = tc; top.al.value = String(ta); top.show();
         bot.col.value = bc; bot.al.value = String(ba); bot.show();
         if (d != null) dz.value = String(d);
@@ -2329,6 +2392,7 @@ function openForm3d(current) {
         clipTop: [...rgb(top.col.value), +top.al.value],
         clipBot: [...rgb(bot.col.value), +bot.al.value],
         clipDz: +dz.value > 0 ? +dz.value : 0.2,
+        clipEdited,
       });
     };
   });
@@ -2361,6 +2425,7 @@ lodSelect.on("change:index", () => {
   const mode = LOD_MODES[idx] || "surface"; // v108k
   if (preview3d.get("lod") === mode) return;
   preview3d.setLod(mode);
+  applyDefaultClip();
   persist();
   if (last3d) {
     try {
@@ -3270,7 +3335,7 @@ async function sendJob(script = null) {
 // else a small idle dashboard sim (heaters ramp in real time).
 let simSource = ["app", "uart", "loop"].includes(lsGet(SIM_KEY)) ? lsGet(SIM_KEY) : deviceBase ? "uart" : "app";
 let simMirror = false;
-let simSpeed = 20;
+let simSpeed = 5;
 let loop = null; // {lb, sim, sink}
 let dashSim = null;
 let dashT = 0;
@@ -3612,7 +3677,7 @@ async function boot() {
     paramsChanged(name, result); // v110
   };
   publishGallery(); // v108g: stored thumbnails (no script is run)
-  if (freshVisit) gallery.set("cwd", "Examples/CookieCutters"), gallery.save_changes();
+  if (freshVisit) gallery.set("cwd", "Examples"), gallery.save_changes();
   const seeding = seedGalleryExamples().catch(() => {});
   await root.create_view({ el: mount });
   refreshFilesList();
@@ -3659,9 +3724,9 @@ async function boot() {
       // v108j: show mixedPlate in 3D Preview without opening the Editor
       showEditor(active);
       await seeding;
-      gallery.set("cwd", "Examples/CookieCutters");
+      gallery.set("cwd", "Examples");
       gallery.save_changes();
-      await openFromGallery("Examples/CookieCutters/mixedPlate");
+      await openFromGallery("Examples/Plates/mixedPlate");
     } else if (session.layout) showEditor(active);
     else openEditor(active);
   } else if (scripts.length) showEditor(active);

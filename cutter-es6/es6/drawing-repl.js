@@ -228,7 +228,7 @@ const { seq, placeat } = await load("blocks");
 const { printInfo } = await load("brickwork");
 const { duckOutline } = await load("Examples/CookieCutters/Outlines/duck");
 const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
-const { HotendPrimer } = await load("Examples/hotendPrimer");
+const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
 
 const primer = new HotendPrimer(7, 1, 4);
 const cutter = makeCutter(duckOutline(), { area: 2500 });
@@ -256,7 +256,7 @@ const { seq, placeat } = await load("blocks");
 const { printInfo } = await load("brickwork");
 const { footballOutline } = await load("Examples/CookieCutters/Outlines/football");
 const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
-const { HotendPrimer } = await load("Examples/hotendPrimer");
+const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
 
 const primer = new HotendPrimer(7, 1, 4);
 const cutter = makeCutter(footballOutline(), { area: 2500 });
@@ -284,7 +284,7 @@ const { seq, placeat } = await load("blocks");
 const { printInfo } = await load("brickwork");
 const { starOutline } = await load("Examples/CookieCutters/Outlines/star");
 const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
-const { HotendPrimer } = await load("Examples/hotendPrimer");
+const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
 
 const primer = new HotendPrimer(7, 1, 4);
 const cutter = makeCutter(starOutline({ n: 5 }), { area: 2500 });
@@ -312,7 +312,7 @@ const { seq, placeat } = await load("blocks");
 const { printInfo } = await load("brickwork");
 const { heartOutline } = await load("Examples/CookieCutters/Outlines/heart");
 const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
-const { HotendPrimer } = await load("Examples/hotendPrimer");
+const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
 
 const primer = new HotendPrimer(7, 1, 4);
 const cutter = makeCutter(heartOutline(), { area: 2500 });
@@ -340,7 +340,7 @@ const { seq, placeat } = await load("blocks");
 const { printInfo } = await load("brickwork");
 const { treeOutline } = await load("Examples/CookieCutters/Outlines/tree");
 const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
-const { HotendPrimer } = await load("Examples/hotendPrimer");
+const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
 
 const primer = new HotendPrimer(6, 1, 4);
 const cutter = makeCutter(treeOutline(), { area: 2500 });
@@ -368,7 +368,7 @@ const { seq, placeat } = await load("blocks");
 const { printInfo } = await load("brickwork");
 const { scallopedOutline } = await load("Examples/CookieCutters/Outlines/scalloped");
 const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
-const { HotendPrimer } = await load("Examples/hotendPrimer");
+const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
 
 const primer = new HotendPrimer(7, 1, 4);
 const cutter = makeCutter(scallopedOutline({ n: 9, a: 150 }), { area: 2500 });
@@ -396,7 +396,7 @@ const { seq, placeat, grid } = await load("blocks");
 const { printInfo } = await load("brickwork");
 const { roundedRectOutline } = await load("Examples/CookieCutters/Outlines/roundedRect");
 const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
-const { HotendPrimer } = await load("Examples/hotendPrimer");
+const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
 
 const primer = new HotendPrimer(7, 1, 4);
 const cutter = makeCutter(roundedRectOutline({ w: 60, h: 40, r: 8 }), { area: 2000 });
@@ -427,7 +427,7 @@ const { printInfo } = await load("brickwork");
 const { duckOutline } = await load("Examples/CookieCutters/Outlines/duck");
 const { starOutline } = await load("Examples/CookieCutters/Outlines/star");
 const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
-const { HotendPrimer } = await load("Examples/hotendPrimer");
+const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
 
 const primer = new HotendPrimer(7, 1, 4);
 const duck = makeCutter(duckOutline(), { area: 2500 });
@@ -463,7 +463,7 @@ export const DEFAULT_SCRIPT = MIXED_PLATE_SCRIPT;
 export const HOTEND_PRIMER_SCRIPT = `// Hotend primer: a flat spiral, n turns inward, one bead of width w (Richard's script).
 // v106: this.start puts the part's origin at the spiral centre, so
 // placeat([x, y, 0], new HotendPrimer()) centres it on (x, y), e.g. inside a cookie cutter.
-// Reuse: const { HotendPrimer } = await load("Examples/hotendPrimer")
+// Reuse: const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer")
 const { Block, placeat } = await load("blocks");
 class HotendPrimer extends Block {
   constructor(r = 10, w = 1, n = 5, hl = 0.2) {
@@ -580,8 +580,8 @@ return {
 export const SPOKE_CAM_PLATE_SCRIPT = `// Spoke-cam plate (ready to print, with hotend primer beside the cam).
 const { seq, placeat } = await load("blocks");
 const { printInfo } = await load("brickwork");
-const { mesh } = await load("Examples/spokeCam");
-const { HotendPrimer } = await load("Examples/hotendPrimer");
+const { mesh } = await load("Examples/PowerTransmission/spokeCam");
+const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
 
 const primer = new HotendPrimer(7, 1, 4);
 const cam = placeat([95, 100, 0], mesh);
@@ -637,7 +637,7 @@ const { seq, placeat } = await load("blocks");
 const { printInfo } = await load("brickwork");
 const { duckOutline } = await load("Examples/CookieCutters/Outlines/duck");
 const { makeOnePieceCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/onePiece");
-const { HotendPrimer } = await load("Examples/hotendPrimer");
+const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
 
 const primer = new HotendPrimer(7, 1, 4);
 const cutter = makeOnePieceCutter(duckOutline(), { area: 2500 });
@@ -668,7 +668,7 @@ const blocks = await load("blocks");
 const { seq, placeat, centerOn, seg, turn } = blocks;
 const { printInfo, spine, revolvedHelix } = await load("brickwork");
 const { circleOutline } = await load("Examples/CookieCutters/Outlines/circle");
-const { HotendPrimer } = await load("Examples/hotendPrimer");
+const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
 
 const hl = 0.2;
 const ringOutline = circleOutline();
@@ -851,7 +851,7 @@ function build(vals = {}) {
 return build(DEFAULTS);
 `;
 
-export const SCRIBER_HANDLE_SCRIPT = `// Examples/Mechanical/scriberHandle — hexagonal parametric scriber handle (v118: bore radii are plastic IDs, wi down to 0.35)
+export const SCRIBER_HANDLE_SCRIPT = `// Examples/ToolsAndFixtures/scriberHandle — hexagonal parametric scriber handle (v118: bore radii are plastic IDs, wi down to 0.35)
 // 85 mm body flipped wide-side down on the build plate with a 45° bottom chamfer (anti-Elephant's-Foot),
 // flush 3-layer annulus base cap, hexagonal Fourier grip (n=18, m=5, 3 spokes per flat),
 // flared cap opening + smooth inner detent groove from detentZ (7.5 mm) over detentH (3.5 mm, to 11.0 mm), stepped metal-insert bore (6.5 mm Ø x 12 mm knurled
@@ -1122,7 +1122,7 @@ function build(values = {}) {
 return build(DEFAULTS);
 `;
 
-export const SCRIBER_CAP_SCRIPT = `// Examples/Mechanical/scriberCap — 4-part end cap for scriberHandle (v117a: rCapBot 12.0, bodyH 6.5, short bottom morph)
+export const SCRIBER_CAP_SCRIPT = `// Examples/ToolsAndFixtures/scriberCap — 4-part end cap for scriberHandle (v117a: rCapBot 12.0, bodyH 6.5, short bottom morph)
 // Hex bulge in the middle (rCap = 12.5 mm, ~25 mm OD). Bottom circle rCapBot = 12 mm (24 mm OD) matches the hex flats,
 // so the flats rise straight up; top circle rCapTop = 10 mm (20 mm OD) tapers to meet the handle:
 //   1. 5-layer (1.0 mm) solid spiralDisk base, R = rCapBot, 45° bottom chamfer (z=0 starts at 11 mm R)
@@ -1393,7 +1393,7 @@ return build(DEFAULTS);
 `;
 
 
-export const POLAR_THREAD_MESH_SCRIPT = `// Examples/NutsAndBolts/polarThreadMesh — v118l experiment: direct-pose spoke mesh.
+export const POLAR_THREAD_MESH_SCRIPT = `// Examples/ThreadsAndFasteners/polarThreadMesh — v118l experiment: direct-pose spoke mesh.
 // Rim/hub sections are built from samples of r(phi, z) instead of slices.
 // method: "arc" = one three-point arc per section, "circle" = one eccentric circle per thread period,
 // "biarc" = three biarcs per section, "profiled" = current ProfiledSpokeMesh biarcs (baseline), "profiled3" = ProfiledSpokeMesh biarcs through the middle sample.
@@ -1461,7 +1461,7 @@ function build(values = {}) {
 return build(DEFAULTS);
 `;
 
-export const SLICED_THREAD_MESH_SCRIPT = `// Examples/NutsAndBolts/slicedThreadMesh — v118m: slice-based threaded spoke mesh.
+export const SLICED_THREAD_MESH_SCRIPT = `// Examples/ThreadsAndFasteners/slicedThreadMesh — v118m: slice-based threaded spoke mesh.
 // The threaded wall repeats ThreadShell's wave; the other wall is a circle. Spokes are spaced by arc length.
 const { slicedThreadMesh, POLAR_THREAD_DEFAULTS } = await load("polar-spoke");
 const { placeat } = await load("blocks");
@@ -1673,7 +1673,7 @@ return build(DEFAULTS);
 `;
 
 export const EXAMPLES = {
-  // v108i: modular CookieCutters (Outlines, CrossSections, ready-to-print plates with gallery: true)
+  // v118o: Examples grouped by function
   "Examples/CookieCutters/Outlines/circle": OUTLINE_CIRCLE_SCRIPT,
   "Examples/CookieCutters/Outlines/scalloped": OUTLINE_SCALLOPED_SCRIPT,
   "Examples/CookieCutters/Outlines/heart": OUTLINE_HEART_SCRIPT,
@@ -1685,27 +1685,27 @@ export const EXAMPLES = {
   "Examples/CookieCutters/CrossSections/standard": CROSS_STANDARD_SCRIPT,
   "Examples/CookieCutters/CrossSections/onePiece": CROSS_ONE_PIECE_SCRIPT, // v109
   "Examples/CookieCutters/brickworkCutter": BRICKWORK_CUTTER_SCRIPT, // v109a
-  "Examples/CookieCutters/duckPlate": DUCK_PLATE_SCRIPT,
-  "Examples/CookieCutters/footballPlate": PLATE_FOOTBALL_SCRIPT, // v108o
-  "Examples/CookieCutters/starPlate": STAR_PLATE_SCRIPT,
-  "Examples/CookieCutters/heartPlate": HEART_PLATE_SCRIPT,
-  "Examples/CookieCutters/treePlate": TREE_PLATE_SCRIPT,
-  "Examples/CookieCutters/scallopedPlate": SCALLOPED_PLATE_SCRIPT,
-  "Examples/CookieCutters/roundedRectPlate": ROUNDED_RECT_PLATE_SCRIPT,
-  "Examples/CookieCutters/mixedPlate": MIXED_PLATE_SCRIPT,
-  "Examples/hotendPrimer": HOTEND_PRIMER_SCRIPT,
-  "Examples/spokeCam": SPOKE_CAM_SCRIPT,
-  "Examples/spokeCamPlate": SPOKE_CAM_PLATE_SCRIPT, // v108j
-  "Examples/flangedRing": FLANGED_SCRIPT, // v109b: 3 stacked parts, not a cookie cutter
-  "Examples/NutsAndBolts/polarThreadMesh": POLAR_THREAD_MESH_SCRIPT, // v118l: direct-pose spoke mesh experiment
-  "Examples/NutsAndBolts/slicedThreadMesh": SLICED_THREAD_MESH_SCRIPT, // v118m: slice-based threaded spoke mesh
-  "Examples/NutsAndBolts/threadShell": THREAD_SHELL_SCRIPT, // v110: parametric thread shell (Params pane)
-  "Examples/Mechanical/scriberHandle": SCRIBER_HANDLE_SCRIPT, // v115: flush hex scriber handle + conical top collar
-  "Examples/Mechanical/scriberCap": SCRIBER_CAP_SCRIPT,       // v115: bulged hex cap + plain cookie-cutter blade
-  "Examples/Mechanical/tripod": TRIPOD_SCRIPT,                // hingebot-v118 M3: parametric Tripod
-  "Examples/Mechanical/capstan": CAPSTAN_SCRIPT,              // hingebot-v118 M4: parametric Capstan
-  "Examples/Mechanical/linearMesh": LINEAR_MESH_SCRIPT,        // hingebot-v118 M18: linear mesh
-  "Examples/cxfBrickwork": CXF_BRICKWORK_SCRIPT,
+  "Examples/CookieCutters/CrossSections/cxfBrickwork": CXF_BRICKWORK_SCRIPT,
+  "Examples/ThreadsAndFasteners/polarThreadMesh": POLAR_THREAD_MESH_SCRIPT, // v118l: direct-pose spoke mesh experiment
+  "Examples/ThreadsAndFasteners/slicedThreadMesh": SLICED_THREAD_MESH_SCRIPT, // v118m: slice-based threaded spoke mesh
+  "Examples/ThreadsAndFasteners/threadShell": THREAD_SHELL_SCRIPT, // v110: parametric thread shell (Params pane)
+  "Examples/PowerTransmission/spokeCam": SPOKE_CAM_SCRIPT,
+  "Examples/PowerTransmission/capstan": CAPSTAN_SCRIPT,              // hingebot-v118 M4: parametric Capstan
+  "Examples/ToolsAndFixtures/flangedRing": FLANGED_SCRIPT, // v109b: 3 stacked parts, not a cookie cutter
+  "Examples/ToolsAndFixtures/scriberHandle": SCRIBER_HANDLE_SCRIPT, // v115: flush hex scriber handle + conical top collar
+  "Examples/ToolsAndFixtures/scriberCap": SCRIBER_CAP_SCRIPT,       // v115: bulged hex cap + plain cookie-cutter blade
+  "Examples/ToolsAndFixtures/tripod": TRIPOD_SCRIPT,                // hingebot-v118 M3: parametric Tripod
+  "Examples/PrinterTests/hotendPrimer": HOTEND_PRIMER_SCRIPT,
+  "Examples/PrinterTests/linearMesh": LINEAR_MESH_SCRIPT,        // hingebot-v118 M18: linear mesh
+  "Examples/Plates/duckPlate": DUCK_PLATE_SCRIPT,
+  "Examples/Plates/footballPlate": PLATE_FOOTBALL_SCRIPT, // v108o
+  "Examples/Plates/starPlate": STAR_PLATE_SCRIPT,
+  "Examples/Plates/heartPlate": HEART_PLATE_SCRIPT,
+  "Examples/Plates/treePlate": TREE_PLATE_SCRIPT,
+  "Examples/Plates/scallopedPlate": SCALLOPED_PLATE_SCRIPT,
+  "Examples/Plates/roundedRectPlate": ROUNDED_RECT_PLATE_SCRIPT,
+  "Examples/Plates/mixedPlate": MIXED_PLATE_SCRIPT,
+  "Examples/Plates/spokeCamPlate": SPOKE_CAM_PLATE_SCRIPT, // v108j
 };
 
 export const API_HELP = [
@@ -1784,7 +1784,7 @@ export const API_HELP = [
   "  brickGenerator(outline, {hl, wmin, wmax, z0, z1}) yields [x, z_top, width, layer, span, brick]",
   "  brickPreview(outline, opts)  outline + brick rectangles, for ui.show()",
   "  printInfo(block, printer) {volume mm³, minutes} without walking the rows",
-  "load('Examples/hotendPrimer')  another script's result, e.g. const { HotendPrimer } = await load('Examples/buildPlate')",
+  "load('Examples/PrinterTests/hotendPrimer')  another script's result, e.g. const { HotendPrimer } = await load('Examples/PrinterTests/hotendPrimer')",
   "",
   "ui.show(b, {at, heading, stroke, width, fill, name})  2D page; call again to add",
   "ui.show3D(b, printer?)  3D tube of the same path",
@@ -2289,6 +2289,7 @@ export function saveSession(session) {
         clipTop: session.clipTop,
         clipBot: session.clipBot,
         clipDz: +session.clipDz > 0 ? +session.clipDz : 0.2,
+        clipCustom: session.clipCustom === true,
         lod: session.lod, // v108k: 3D LOD choice
         layout: session.layout, // v101
         saved: Date.now(),
@@ -2329,5 +2330,10 @@ export function clipSettings(data) {
     }[d.clipMode] || { clipOn: false };
     out = { ...out, ...old, clipDz: +d.clipLayerH > 0 ? +d.clipLayerH : 0.2 };
   }
+  // v118o: older sessions saved their defaults too; only values differing from those defaults count as chosen.
+  const oldDefault = (c) => c.slice(0, 3).every((v, i) => Math.round(v * 255) === Math.round(amber[i] * 255)) && c[3] === 1;
+  out.clipCustom = typeof d.clipCustom === "boolean" ? d.clipCustom
+    : !oldDefault(out.clipTop) || !oldDefault(out.clipBot) || out.clipDz !== 0.2 ||
+      (d.clipOn === undefined && (d.clipMode === "solid" || d.clipMode === "depth" || d.clipMode === "seethrough"));
   return out;
 }

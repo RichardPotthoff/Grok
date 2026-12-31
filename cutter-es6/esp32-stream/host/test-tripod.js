@@ -246,7 +246,7 @@ const near = (a, b, m, e = 1e-6) =>
   // DrawingRepl exceeds uncompiled xst dynamic parser buffer; gate behind Node check
   if (typeof process !== "undefined") {
     const { DrawingRepl, EXAMPLES, API_HELP } = await import("../../es6/drawing-repl.js");
-    ok(typeof EXAMPLES["Examples/Mechanical/tripod"] === "string", "EXAMPLES includes Examples/Mechanical/tripod");
+    ok(typeof EXAMPLES["Examples/ToolsAndFixtures/tripod"] === "string", "EXAMPLES includes Examples/ToolsAndFixtures/tripod");
     ok(API_HELP.includes("load('tripod')"), "API_HELP documents load('tripod')");
 
     const repl = new DrawingRepl();
@@ -260,11 +260,11 @@ const near = (a, b, m, e = 1e-6) =>
     `, { scriptName: "triTest" });
     ok(repl.result && repl.result.ok && repl.result.count > 500, "REPL load('tripod') works (" + (repl.result && repl.result.count) + " arcs)");
 
-    // Also verify Examples/Mechanical/tripod loads cleanly via DrawingRepl
+    // Also verify Examples/ToolsAndFixtures/tripod loads cleanly via DrawingRepl
     const repl2 = new DrawingRepl();
     repl2.consumeResult = false;
-    await repl2.run(EXAMPLES["Examples/Mechanical/tripod"], { scriptName: "Examples/Mechanical/tripod" });
-    ok(repl2.result && repl2.result.name === "tripod" && typeof repl2.result.print3D === "function", "Examples/Mechanical/tripod loads & exposes print3D");
+    await repl2.run(EXAMPLES["Examples/ToolsAndFixtures/tripod"], { scriptName: "Examples/ToolsAndFixtures/tripod" });
+    ok(repl2.result && repl2.result.name === "tripod" && typeof repl2.result.print3D === "function", "Examples/ToolsAndFixtures/tripod loads & exposes print3D");
   }
 }
 

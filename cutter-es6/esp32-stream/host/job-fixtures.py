@@ -148,4 +148,4 @@ return { print3D: () => placeat([100, 100, 0], part) };
 w("job-tripod.json", json.dumps({"name": "tripod", "script": tripod, "start": False}))
 
 # v118j: default Capstan example, loaded from the board's built-in Examples
-w("job-capstan.json", json.dumps({"name": "Examples/Mechanical/capstan", "script": 'return await load("Examples/Mechanical/capstan");', "mode": "paced", "printer": {"filamentDiameter": 1.75}}))
+w("job-capstan.json", json.dumps({"name": "Examples/PowerTransmission/capstan", "script": 'return await load("Examples/PowerTransmission/capstan");', "mode": "paced", "printer": {"filamentDiameter": 1.75}}))

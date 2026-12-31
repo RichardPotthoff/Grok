@@ -1,6 +1,6 @@
 // Benchmark cases, engine-neutral (Node, xst, Moddable device): the REPL examples without UI calls.
 //   buildDuck()  = Examples/duckCookieCutter (SPINE_PRINT_SCRIPT in ../../es6/drawing-repl.js)
-//   buildSpoke() = Examples/spokeCam (SPOKE_CAM_SCRIPT), H = 10
+//   buildSpoke() = Examples/PowerTransmission/spokeCam (SPOKE_CAM_SCRIPT), H = 10
 import { Arc, Seq, Scale, Reverse, Mirror, Repeat, Offset } from "../es6/blocks.js";
 import { biarc } from "../es6/connector.js";
 import { ata } from "../es6/ata.js"; // v98: the REPL's ata (oo = true straight side)

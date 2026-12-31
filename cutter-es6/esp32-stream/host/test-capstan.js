@@ -245,7 +245,7 @@ for (const name of ["default", "O", "DD", "LH", "T1"]) {
 
   if (typeof process !== "undefined") {
     const { DrawingRepl, EXAMPLES, API_HELP } = await import("../../es6/drawing-repl.js");
-    ok(typeof EXAMPLES["Examples/Mechanical/capstan"] === "string", "EXAMPLES includes Examples/Mechanical/capstan");
+    ok(typeof EXAMPLES["Examples/PowerTransmission/capstan"] === "string", "EXAMPLES includes Examples/PowerTransmission/capstan");
     ok(API_HELP.includes("load('capstan')"), "API_HELP documents load('capstan')");
     const repl = new DrawingRepl();
     repl.consumeResult = false;
@@ -259,8 +259,8 @@ for (const name of ["default", "O", "DD", "LH", "T1"]) {
     ok(repl.result && repl.result.ok && repl.result.count > 500, "REPL load('capstan') works (" + (repl.result && repl.result.count) + " arcs)");
     const repl2 = new DrawingRepl();
     repl2.consumeResult = false;
-    await repl2.run(EXAMPLES["Examples/Mechanical/capstan"], { scriptName: "Examples/Mechanical/capstan" });
-    ok(repl2.result && repl2.result.name === "capstan" && typeof repl2.result.print3D === "function", "Examples/Mechanical/capstan loads & exposes print3D");
+    await repl2.run(EXAMPLES["Examples/PowerTransmission/capstan"], { scriptName: "Examples/PowerTransmission/capstan" });
+    ok(repl2.result && repl2.result.name === "capstan" && typeof repl2.result.print3D === "function", "Examples/PowerTransmission/capstan loads & exposes print3D");
   }
 }
 

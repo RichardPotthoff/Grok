@@ -64,7 +64,7 @@ export function buildNewPlateScript(snippet, opts = {}) {
     `const { ${bwImports} } = await load("brickwork");`,
     ...(spokeLine ? [spokeLine] : []),
     ...hingeImports(snip),
-    `const { HotendPrimer } = await load("Examples/hotendPrimer");`,
+    `const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");`,
     "",
     `const PRINTER = { tol: 0.02, nominalWidth: 0.75, nominalSpeed: 20, maxSpeed: 30 };`,
     `const primer = new HotendPrimer(7, 1, 4);`,

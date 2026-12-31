@@ -163,7 +163,7 @@ const fnvOf = (block, printer) => {
   return { kind: jc.kind, fnv: h.toString(16) };
 };
 const jobs = {};
-for (const [name, want] of [["Examples/hotendPrimer", "HotendPrimer"], ["Examples/CookieCutters/duckPlate", "plate"], ["Examples/CookieCutters/starPlate", "plate"], ["Examples/CookieCutters/mixedPlate", "plate"]]) {
+for (const [name, want] of [["Examples/PrinterTests/hotendPrimer", "HotendPrimer"], ["Examples/Plates/duckPlate", "plate"], ["Examples/Plates/starPlate", "plate"], ["Examples/Plates/mixedPlate", "plate"]]) {
   const r = await runner.run({ script: EXAMPLES[name] });
   ok(r.ok && r.via === "print3D", name + " runs, via print3D " + JSON.stringify(r.error || ""));
   const repl = new DrawingRepl();
@@ -195,5 +195,5 @@ for (const [name, want] of [["Examples/hotendPrimer", "HotendPrimer"], ["Example
   jobs[name] = { r, minX, maxX, kind: b.kind };
 }
 ok(Object.values(jobs).every((j) => j.kind === "generator"), "every job streams through the generator cursor");
-ok(jobs["Examples/CookieCutters/mixedPlate"].r.devScripts.includes("Examples/hotendPrimer") && jobs["Examples/CookieCutters/mixedPlate"].r.devScripts.includes("Examples/CookieCutters/Outlines/duck"), "v108i: mixedPlate as a board job loads outlines, cross-section, and HotendPrimer from built-in Examples");
+ok(jobs["Examples/Plates/mixedPlate"].r.devScripts.includes("Examples/PrinterTests/hotendPrimer") && jobs["Examples/Plates/mixedPlate"].r.devScripts.includes("Examples/CookieCutters/Outlines/duck"), "v108i: mixedPlate as a board job loads outlines, cross-section, and HotendPrimer from built-in Examples");
 console.log("place v107: all " + n + " checks passed");

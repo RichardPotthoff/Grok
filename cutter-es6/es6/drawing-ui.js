@@ -546,7 +546,14 @@ export function renderGallery({ model, el }) {
           ph.textContent = p.slice(p.lastIndexOf("/") + 1);
           card.appendChild(ph);
         }
-        // v108o: no caption below the card; the name is drawn on the thumbnail (halo-stroked ISO label), card.title / img.alt keep it
+        // v108o: the name is drawn on the thumbnail (halo-stroked ISO label), card.title / img.alt keep it
+        if (it.tag) {
+          const tag = document.createElement("span");
+          tag.className = "gallery-method";
+          tag.textContent = it.tag;
+          tag.style.cssText = "font:11px system-ui,sans-serif;color:#6b6255;padding:2px 1px 0;text-align:left;";
+          card.appendChild(tag);
+        }
         card.addEventListener("click", () => model.send({ event: "pick", path: p }));
         grid.appendChild(card);
       }

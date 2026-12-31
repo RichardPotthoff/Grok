@@ -1848,3 +1848,11 @@ Not built or run on the board / host XS here (no Moddable tools on the box): ref
 - `ProfiledSpokeMesh` accepts `mid3: true` to pass each rim biarc through the profile at the middle angle. Default off.
 - `Examples/NutsAndBolts/polarThreadMesh` adds the method `profiled3`.
 - SW cache `cutter-offline-v118n-20261230`.
+
+### v118o (2026-12-31) — preview defaults and regrouped Examples
+
+- Printer simulation defaults to 5×.
+- Z-clip defaults: Hot filament in Full and Lines, Solid in Surface. Enabling Z clip switches to Full view; explicit saved clip settings are preserved.
+- The 3D preview starts with slow auto-rotation and hidden controls. Touching or clicking it stops rotation and shows the controls; Start animation restarts it.
+- Examples are grouped into CookieCutters, ThreadsAndFasteners, PowerTransmission, ToolsAndFixtures, PrinterTests and Plates, with method tags in Files and Gallery.
+- SW cache `cutter-offline-v118o-20261231`.
