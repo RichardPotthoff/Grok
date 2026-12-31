@@ -14,7 +14,7 @@ import Dropdown from "./anyui/dropdown-cls.js";
 import FloatSlider from "./anyui/float-slider-cls.js";
 import IntSlider from "./anyui/int-slider-cls.js";
 import Checkbox from "./anyui/checkbox-cls.js";
-import { makeSnippet, buildNewPlateScript, insertIntoPlateScript } from "./es6/plate-snippet.js";
+import { makeSnippet, buildNewPlateScript, appendToPlateScript } from "./es6/plate-snippet.js";
 import {
   API_HELP,
   DEFAULT_SCRIPT,
@@ -617,27 +617,6 @@ function saveGallery() {
     }
   }
 }
-// v118o: short method tags for the Files tree and Gallery
-const EXAMPLE_METHOD_TAGS = {
-  outline: ["circle", "scalloped", "heart", "star", "duck", "tree", "roundedRect", "football"],
-  brickwork: ["standard", "onePiece", "brickworkCutter", "duck", "football", "star", "heart", "tree", "scalloped", "roundedRect", "mixedPlate", "flangedRing"],
-  "spoke mesh": ["spokeCam", "spokeCamPlate", "capstan", "tripod"],
-  "polar mesh": ["polarThreadMesh", "scriberHandle", "scriberCap"],
-  slice: ["slicedThreadMesh"],
-  helix: ["threadShell"],
-  cxf: ["cxfBrickwork"],
-  spiral: ["hotendPrimer"],
-  "linear mesh": ["linearMesh"],
-  strokes: ["railIcons"],
-  font: ["isoText"],
-};
-function exampleMethodTag(path) {
-  if (!Object.prototype.hasOwnProperty.call(EXAMPLES, path)) return "";
-  if (path.startsWith("Examples/CookieCutters/Outlines/")) return "outline";
-  const name = path.slice(path.lastIndexOf("/") + 1);
-  return Object.keys(EXAMPLE_METHOD_TAGS).find((tag) => EXAMPLE_METHOD_TAGS[tag].includes(name)) || "";
-}
-
 function publishGallery() {
   const before = Object.keys(galleryEntries).length;
   galleryEntries = pruneGallery(galleryEntries, pathExists, isTrashPath);
@@ -646,10 +625,7 @@ function publishGallery() {
   const paths = Object.keys(galleryEntries);
   if (cwd && !paths.some((p) => p.startsWith(cwd + "/"))) cwd = "";
   gallery.set("cwd", cwd);
-  gallery.set("items", paths.map((p) => {
-    const tag = exampleMethodTag(p);
-    return { path: p, thumb: galleryEntries[p].thumb || null, ...(tag ? { tag } : {}) };
-  }));
+  gallery.set("items", paths.map((p) => ({ path: p, thumb: galleryEntries[p].thumb || null })));
   gallery.save_changes();
 }
 
@@ -1071,7 +1047,7 @@ function refreshFilesList() {
     nodes.push({
       id: "ex:" + path,
       parent,
-      label: (parts[parts.length - 1] || path) + (exampleMethodTag(path) ? " [" + exampleMethodTag(path) + "]" : ""),
+      label: (parts[parts.length - 1] || path),
       kind: "leaf",
     });
   }
@@ -3029,7 +3005,26 @@ function openAddToPlateDialog() {
   newOpt.value = "__new__";
   newOpt.textContent = "New script…";
   select.appendChild(newOpt);
-  select.value = "__new__";
+  // Prefer the currently open user plate, then the last plate used by Add to plate.
+  const usable = (i) => scripts[i] && !isTrashPath(scriptName(i)) && !isReadOnlyPath(scriptName(i));
+  const isPlate = (i) => usable(i) && /^(const|let|var)\s+plate\s*=/m.test(editorText(i));
+  let target = -1;
+  if (!examplePath && isPlate(active)) target = active;
+  if (target < 0) {
+    const lastId = lsGet("cutter.addToPlate");
+    const i = scripts.findIndex((sc) => sc.id === lastId);
+    if (i >= 0 && isPlate(i)) target = i;
+  }
+  if (target < 0) {
+    for (let i = scripts.length - 1; i >= 0; i--) {
+      if (isPlate(i) && (editorText(i).startsWith("// Printable plate:") || scriptName(i) === defaultNewName)) {
+        target = i;
+        break;
+      }
+    }
+  }
+  select.value = target >= 0 ? String(target) : "__new__";
+  const dialogScripts = [...scripts];
   targetLabel.appendChild(select);
 
   const nameLabel = document.createElement("label");
@@ -3068,6 +3063,12 @@ function openAddToPlateDialog() {
   select.addEventListener("change", toggleNameRow);
   toggleNameRow();
 
+  const error = document.createElement("div");
+  error.className = "plate-dialog-error";
+  error.setAttribute("role", "alert");
+  error.style.color = "#a12622";
+  error.style.display = "none";
+
   const actions = document.createElement("div");
   actions.className = "plate-dialog-actions";
   const btnCancel = document.createElement("button");
@@ -3092,24 +3093,64 @@ function openAddToPlateDialog() {
   btnCancel.addEventListener("click", close);
   overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
 
+  box.insertBefore(error, actions);
+  const fail = (message) => {
+    error.textContent = message;
+    error.style.display = "";
+    btnInsert.disabled = false;
+  };
+
   btnInsert.addEventListener("click", async () => {
+    if (btnInsert.disabled) return;
+    btnInsert.disabled = true;
+    error.style.display = "none";
     const x = Number.isFinite(Number(xInput.value)) ? Number(xInput.value) : 100;
     const y = Number.isFinite(Number(yInput.value)) ? Number(yInput.value) : 100;
-    if (select.value === "__new__") {
-      const newName = (nameInput.value || defaultNewName).trim() || defaultNewName;
-      const code = buildNewPlateScript(snip, { name: newName, x, y });
-      close();
-      await addScript(newName, code);
-      revealEditorPane();
-      await runScript();
-    } else {
-      const idx = parseInt(select.value, 10);
-      if (!Number.isInteger(idx) || idx < 0 || idx >= scripts.length) { close(); return; }
+    try {
+      let idx = -1;
+      if (select.value === "__new__") {
+        const newName = (nameInput.value || defaultNewName).trim() || defaultNewName;
+        const same = scripts.findIndex((sc, i) => !isTrashPath(scriptName(i)) && scriptName(i) === newName);
+        if (same < 0) {
+          if (isTrashPath(newName) || isReadOnlyPath(newName)) {
+            fail("Choose a different name for the new plate.");
+            return;
+          }
+          const code = buildNewPlateScript(snip, { name: newName, x, y });
+          close();
+          await addScript(newName, code);
+          const added = scripts[scripts.length - 1];
+          if (added) lsSet("cutter.addToPlate", added.id);
+          revealEditorPane();
+          await runScript();
+          return;
+        }
+        if (!/^(const|let|var)\s+plate\s*=/m.test(editorText(same))) {
+          fail('A file named "' + newName + '" already exists and is not a plate. Choose another name.');
+          return;
+        }
+        idx = same; // Keep the existing file and append to its plate.
+      } else {
+        const selected = dialogScripts[parseInt(select.value, 10)];
+        idx = scripts.indexOf(selected);
+        if (idx < 0 || isTrashPath(scriptName(idx)) || isReadOnlyPath(scriptName(idx))) {
+          fail("The selected plate is no longer available.");
+          return;
+        }
+      }
+
+      const targetScript = scripts[idx];
       const src = editorText(idx);
-      const nextCode = insertIntoPlateScript(src, snip, { x, y });
+      const nextCode = await appendToPlateScript(src, snip, { x, y, source: repl.source }, DrawingRepl);
+      idx = scripts.indexOf(targetScript);
+      if (idx < 0 || editorText(idx) !== src) {
+        fail("The plate changed while adding the part. Try again.");
+        return;
+      }
       editors[idx].set("value", nextCode);
       editors[idx].save_changes();
       scripts[idx].text = nextCode;
+      lsSet("cutter.addToPlate", targetScript.id);
       close();
       await openEditor(idx);
       persist();
@@ -3117,6 +3158,12 @@ function openAddToPlateDialog() {
       await runScript(); // v117: update the 3D preview of the plate just inserted into
       repl.note("inserted snippet into " + scriptName(idx));
       publishLog();
+    } catch (e) {
+      if (document.body.contains(overlay)) fail(e && e.message ? e.message : String(e));
+      else {
+        repl.note("err Add to plate: " + (e && e.message ? e.message : String(e)));
+        publishLog();
+      }
     }
   });
 }

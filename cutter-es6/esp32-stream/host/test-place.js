@@ -196,4 +196,71 @@ for (const [name, want] of [["Examples/PrinterTests/hotendPrimer", "HotendPrimer
 }
 ok(Object.values(jobs).every((j) => j.kind === "generator"), "every job streams through the generator cursor");
 ok(jobs["Examples/CookieCutters/mixedPlate"].r.devScripts.includes("Examples/PrinterTests/hotendPrimer") && jobs["Examples/CookieCutters/mixedPlate"].r.devScripts.includes("Examples/CookieCutters/Outlines/duck"), "v108i: mixedPlate as a board job loads outlines, cross-section, and HotendPrimer from built-in Examples");
+
+// v118q: successive additions stay in one plate file and all parts are printed without overlapping.
+{
+  const PS = await import("../../es6/plate-snippet.js");
+  const run = async (text) => {
+    const r = new DrawingRepl(); r.consumeResult = false; r.hasUi = false;
+    await r.run(text);
+    ok(r.result, "v118q: plate script runs");
+    return r.result;
+  };
+  const sample = async (path) => {
+    const v = await new DrawingRepl().load(path);
+    const values = {};
+    for (const [k, p] of Object.entries(v.params || {})) values[k] = p.value;
+    return PS.makeSnippet(values, v.snippet);
+  };
+  const duck = await sample("Examples/CookieCutters/duck");
+  const star = await sample("Examples/CookieCutters/star");
+  const cam = "(await load('Examples/PowerTransmission/spokeCam')).mesh";
+  const flat = (b) => b.type === "seq" ? b.items.flatMap(flat) : [b];
+  const files = new Map([["duckPlate", PS.buildNewPlateScript(duck, { name: "duckPlate" })]]);
+  const check = async (count) => {
+    ok(files.size === 1, "v118q: one plate file after " + count + " parts");
+    const result = await run(files.get("duckPlate"));
+    const items = flat(await result.print3D(result.printer));
+    ok(items.length === count + 1, "v118q: plate contains primer and " + count + " parts");
+    const boxes = items.map(PS.placedBounds);
+    for (let i = 1; i < boxes.length; i++) {
+      const a = boxes[i];
+      ok(a.xmin >= 0 && a.ymin >= 0 && a.xmax <= 200 && a.ymax <= 200, "v118q: part " + i + " is on the plate");
+      for (let j = 0; j < i; j++) {
+        if (j === 0 && i === 1) continue; // the initial primer is printed inside the first cutter
+        const b = boxes[j];
+        ok(a.xmax <= b.xmin || b.xmax <= a.xmin || a.ymax <= b.ymin || b.ymax <= a.ymin,
+          "v118q: plate items " + j + " and " + i + " do not overlap");
+      }
+    }
+    let lines = 0;
+    for (const l of gcodeLines(result.plate, result.printer)) {
+      lines++;
+      if (/NaN|undefined|Infinity/.test(l)) throw new Error("v118q: invalid G-code");
+    }
+    ok(lines > 0, "v118q: plate with " + count + " parts produces G-code");
+    if (process.env.V) console.log(JSON.stringify(boxes.map((b) => [b.xmin,b.xmax,b.ymin,b.ymax].map((v)=>+v.toFixed(1)))));
+  };
+  files.set("duckPlate", await PS.appendToPlateScript(files.get("duckPlate"), star, { x: 100, y: 100 }, DrawingRepl));
+  await check(2);
+  files.set("duckPlate", await PS.appendToPlateScript(files.get("duckPlate"), cam, { x: 100, y: 100 }, DrawingRepl));
+  await check(3);
+
+  // Repeated library functions and different module functions are imported only as needed.
+  let mixed = PS.buildNewPlateScript(await sample("Examples/ThreadsAndFasteners/polarThreadMesh"));
+  for (const path of ["Examples/ThreadsAndFasteners/polarThreadMesh", "Examples/ThreadsAndFasteners/slicedThreadMesh", "Examples/CookieCutters/duck"]) {
+    mixed = await PS.appendToPlateScript(mixed, await sample(path), { x: 100, y: 100 }, DrawingRepl);
+  }
+  const imports = mixed.split("\n").filter((l) => /^const \{.*\} = await load\(/.test(l));
+  for (const name of ["placeat", "seq", "polarThreadMesh", "slicedThreadMesh"]) {
+    ok(imports.filter((l) => new RegExp("\\b" + name + "\\b").test(l.split("}")[0])).length === 1,
+      "v118q: " + name + " is imported once");
+  }
+  ok(flat((await run(mixed)).plate).length === 5, "v118q: mixed thread and cutter plate contains all parts");
+  const copied = await PS.appendToPlateScript(EXAMPLES["Examples/PowerTransmission/spokeCamPlate"],
+    await sample("Examples/CookieCutters/roundedRect"), { x: 100, y: 100 }, DrawingRepl);
+  const copiedResult = await run(copied);
+  ok(flat(copiedResult.plate).length === 3, "v118q: a cutter can be added to a copy of spokeCamPlate");
+}
+
 console.log("place v107: all " + n + " checks passed");

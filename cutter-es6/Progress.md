@@ -945,3 +945,12 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - slicedThreadMesh Surface looked weird because the profiled surface sampled z every 0.75 mm, so the grid diagonals cut across the thread flanks. z sampling is now every 0.15 mm. polarThreadMesh (type polarSpokeMesh) now uses the same profiled Surface renderer instead of falling back to Lines.
 - Tripod board-path hash remains `2b8cafcf`.
 - SW cache `cutter-offline-v118p-20261231`.
+
+### v118q (2026-12-31) — remove method tags and append to existing plates
+
+- Removed method tags completely, including their data and their display in Gallery and the Files tree. No category tags were added.
+- Add to plate now defaults to the open user plate or the last plate used by Add to plate, and appends the part to that same file. Previously the dialog always defaulted to a new script and created another file without checking existing names; manually choosing an existing script also did not add the part to the printed plate.
+- Added parts are placed without overlap, rearranging a generated plate if needed. Only missing imports are added. An existing name that belongs to a non-plate file is rejected without changing that file. If the plate is full, the dialog shows an error and leaves the file unchanged.
+- Printer simulation default of 5× is unchanged.
+- Verified with test-place.js (100 checks) and a headless browser check of the Add to plate UI.
+- SW cache `cutter-offline-v118q-20261231`.
