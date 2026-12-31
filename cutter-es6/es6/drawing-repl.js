@@ -223,202 +223,12 @@ return {
 };
 `;
 
-export const DUCK_PLATE_SCRIPT = `// Duck cookie-cutter plate (ready to print, with hotend primer centred inside).
-const { seq, placeat } = await load("blocks");
-const { printInfo } = await load("brickwork");
-const { duckOutline } = await load("Examples/CookieCutters/Outlines/duck");
-const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
-const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
 
-const primer = new HotendPrimer(7, 1, 4);
-const cutter = makeCutter(duckOutline(), { area: 2500 });
-const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], cutter));
 
-return {
-  name: "duckPlate",
-  gallery: true,
-  cutter,
-  plate,
-  block: plate,
-  printer: PRINTER,
-  print3D: (p) => plate,
-  render3D: (ui, p) => ui.show3D(plate, p),
-  render2D: (ui) => {
-    ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
-    ui.show(placeat([100, 100, 0], cutter.preview), { name: "duck", stroke: "ink", width: 2.5 });
-  },
-  info: (p) => printInfo(plate, p),
-};
-`;
 
-export const PLATE_FOOTBALL_SCRIPT = `// Football cookie-cutter plate (ready to print, with hotend primer centred inside).
-const { seq, placeat } = await load("blocks");
-const { printInfo } = await load("brickwork");
-const { footballOutline } = await load("Examples/CookieCutters/Outlines/football");
-const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
-const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
 
-const primer = new HotendPrimer(7, 1, 4);
-const cutter = makeCutter(footballOutline(), { area: 2500 });
-const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], cutter));
 
-return {
-  name: "footballPlate",
-  gallery: true,
-  cutter,
-  plate,
-  block: plate,
-  printer: PRINTER,
-  print3D: (p) => plate,
-  render3D: (ui, p) => ui.show3D(plate, p),
-  render2D: (ui) => {
-    ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
-    ui.show(placeat([100, 100, 0], cutter.preview), { name: "football", stroke: "ink", width: 2.5 });
-  },
-  info: (p) => printInfo(plate, p),
-};
-`;
 
-export const STAR_PLATE_SCRIPT = `// Star cookie-cutter plate (ready to print, with hotend primer centred inside).
-const { seq, placeat } = await load("blocks");
-const { printInfo } = await load("brickwork");
-const { starOutline } = await load("Examples/CookieCutters/Outlines/star");
-const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
-const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
-
-const primer = new HotendPrimer(7, 1, 4);
-const cutter = makeCutter(starOutline({ n: 5 }), { area: 2500 });
-const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], cutter));
-
-return {
-  name: "starPlate",
-  gallery: true,
-  cutter,
-  plate,
-  block: plate,
-  printer: PRINTER,
-  print3D: (p) => plate,
-  render3D: (ui, p) => ui.show3D(plate, p),
-  render2D: (ui) => {
-    ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
-    ui.show(placeat([100, 100, 0], cutter.preview), { name: "star", stroke: "ink", width: 2.5 });
-  },
-  info: (p) => printInfo(plate, p),
-};
-`;
-
-export const HEART_PLATE_SCRIPT = `// Heart cookie-cutter plate (ready to print, with hotend primer centred inside).
-const { seq, placeat } = await load("blocks");
-const { printInfo } = await load("brickwork");
-const { heartOutline } = await load("Examples/CookieCutters/Outlines/heart");
-const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
-const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
-
-const primer = new HotendPrimer(7, 1, 4);
-const cutter = makeCutter(heartOutline(), { area: 2500 });
-const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, Math.PI], cutter)); // v108l: upright
-
-return {
-  name: "heartPlate",
-  gallery: true,
-  cutter,
-  plate,
-  block: plate,
-  printer: PRINTER,
-  print3D: (p) => plate,
-  render3D: (ui, p) => ui.show3D(plate, p),
-  render2D: (ui) => {
-    ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
-    ui.show(placeat([100, 100, Math.PI], cutter.preview), { name: "heart", stroke: "ink", width: 2.5 });
-  },
-  info: (p) => printInfo(plate, p),
-};
-`;
-
-export const TREE_PLATE_SCRIPT = `// Tree cookie-cutter plate (ready to print, with hotend primer centred inside).
-const { seq, placeat } = await load("blocks");
-const { printInfo } = await load("brickwork");
-const { treeOutline } = await load("Examples/CookieCutters/Outlines/tree");
-const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
-const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
-
-const primer = new HotendPrimer(6, 1, 4);
-const cutter = makeCutter(treeOutline(), { area: 2500 });
-const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, Math.PI], cutter)); // v108l: upright
-
-return {
-  name: "treePlate",
-  gallery: true,
-  cutter,
-  plate,
-  block: plate,
-  printer: PRINTER,
-  print3D: (p) => plate,
-  render3D: (ui, p) => ui.show3D(plate, p),
-  render2D: (ui) => {
-    ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
-    ui.show(placeat([100, 100, Math.PI], cutter.preview), { name: "tree", stroke: "ink", width: 2.5 });
-  },
-  info: (p) => printInfo(plate, p),
-};
-`;
-
-export const SCALLOPED_PLATE_SCRIPT = `// Scalloped cookie-cutter plate (ready to print, with hotend primer centred inside).
-const { seq, placeat } = await load("blocks");
-const { printInfo } = await load("brickwork");
-const { scallopedOutline } = await load("Examples/CookieCutters/Outlines/scalloped");
-const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
-const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
-
-const primer = new HotendPrimer(7, 1, 4);
-const cutter = makeCutter(scallopedOutline({ n: 9, a: 150 }), { area: 2500 });
-const plate = seq(placeat([100, 100, 0], primer), placeat([100, 100, 0], cutter));
-
-return {
-  name: "scallopedPlate",
-  gallery: true,
-  cutter,
-  plate,
-  block: plate,
-  printer: PRINTER,
-  print3D: (p) => plate,
-  render3D: (ui, p) => ui.show3D(plate, p),
-  render2D: (ui) => {
-    ui.show(placeat([100, 100, 0], primer), { stroke: "muted", width: 0.8 });
-    ui.show(placeat([100, 100, 0], cutter.preview), { name: "scalloped", stroke: "ink", width: 2.5 });
-  },
-  info: (p) => printInfo(plate, p),
-};
-`;
-
-export const ROUNDED_RECT_PLATE_SCRIPT = `// 2 x 2 rounded-rectangle cookie-cutter plate (serpentine grid + hotend primer).
-const { seq, placeat, grid } = await load("blocks");
-const { printInfo } = await load("brickwork");
-const { roundedRectOutline } = await load("Examples/CookieCutters/Outlines/roundedRect");
-const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
-const { HotendPrimer } = await load("Examples/PrinterTests/hotendPrimer");
-
-const primer = new HotendPrimer(7, 1, 4);
-const cutter = makeCutter(roundedRectOutline({ w: 60, h: 40, r: 8 }), { area: 2000 });
-const copies = cutter.placeat(grid(2, 2, 80, 80)).placeat([60, 60, 0]);
-const plate = seq(placeat([60, 60, 0], primer), ...copies.items);
-
-return {
-  name: "roundedRectPlate",
-  gallery: true,
-  cutter,
-  plate,
-  block: plate,
-  printer: PRINTER,
-  print3D: (p) => plate,
-  render3D: (ui, p) => ui.show3D(plate, p),
-  render2D: (ui) => {
-    ui.show(placeat([60, 60, 0], primer), { stroke: "muted", width: 0.8 });
-    ui.show(cutter.preview.placeat(grid(2, 2, 80, 80)).placeat([60, 60, 0]), { name: "roundedRect x4", stroke: "ink", width: 2.5 });
-  },
-  info: (p) => printInfo(plate, p),
-};
-`;
 
 export const MIXED_PLATE_SCRIPT = `// Mixed build plate (200 x 200 mm): duck + hotend primer on the left, star on the right.
 // Loads outlines, cross-section, and primer from Examples; runs identically on the app and the ESP32.
@@ -1672,6 +1482,368 @@ function build(values = {}) {
 return build(DEFAULTS);
 `;
 
+export const DUCK_CUTTER_SCRIPT = `// duck cookie cutter: one cutter at the plate centre, with editable size and cross-section.
+// Outlines/duck stays the reusable outline; this example builds the cutter from it.
+const { placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { duckOutline } = await load("Examples/CookieCutters/Outlines/duck");
+const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
+
+const DEFAULTS = { area: 2500, hs: 5, H: 10, hl: 0.2 };
+const params = {
+  area: { label: "Cookie area", value: 2500, min: 200, max: 20000, step: 50, unit: "mm²" },
+  hs:   { label: "Spine height", value: 5, min: 1, max: 20, step: 0.5, unit: "mm" },
+  H:    { label: "Blade height", value: 10, min: 2, max: 30, step: 0.5, unit: "mm" },
+  hl:   { label: "Layer height", value: 0.2, min: 0.08, max: 0.4, step: 0.01, unit: "mm" },
+};
+
+function duckCutter(o = {}) {
+  const p = { ...DEFAULTS, ...o };
+  return makeCutter(duckOutline(), { area: p.area, hs: p.hs, H: p.H, hl: p.hl });
+}
+
+const fmt = (v) => String(Number(Number(v).toPrecision(12)));
+function snippet(vals = {}) {
+  const p = { ...DEFAULTS, ...vals };
+  return "(await load('Examples/CookieCutters/duck')).duckCutter({ area: " + fmt(p.area) + ", hs: " + fmt(p.hs) + ", H: " + fmt(p.H) + ", hl: " + fmt(p.hl) + " })";
+}
+
+function build(vals = {}) {
+  const cutter = duckCutter(vals);
+  const job = placeat([100, 100, 0], cutter);
+  return {
+    name: "duck",
+    gallery: true,
+    params,
+    build,
+    snippet,
+    duckCutter,
+    cutter,
+    block: job,
+    printer: PRINTER,
+    print3D: () => job,
+    render3D: (ui, p) => ui.show3D(job, p),
+    render2D: (ui) => ui.show(placeat([100, 100, 0], cutter.preview), { name: "duck", stroke: "ink", width: 2.5 }),
+    info: (p) => printInfo(job, p),
+  };
+}
+
+return build(DEFAULTS);
+`;
+
+export const FOOTBALL_CUTTER_SCRIPT = `// football cookie cutter: one cutter at the plate centre, with editable size and cross-section.
+// Outlines/football stays the reusable outline; this example builds the cutter from it.
+const { placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { footballOutline } = await load("Examples/CookieCutters/Outlines/football");
+const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
+
+const DEFAULTS = { a: 3, d: 25, D: 28, r0: 30, r1: 30, rt: 3.5, area: 2500, hs: 5, H: 10, hl: 0.2 };
+const params = {
+  a: { label: "Lace width", value: 3, min: 1, max: 12, step: 0.5, unit: "mm" },
+  d: { label: "Lace angle", value: 25, min: 0, max: 60, step: 1, unit: "°" },
+  D: { label: "Tip offset", value: 28, min: 5, max: 80, step: 1, unit: "mm" },
+  r0: { label: "Side radius", value: 30, min: 5, max: 80, step: 1, unit: "mm" },
+  r1: { label: "Tip radius", value: 30, min: 5, max: 80, step: 1, unit: "mm" },
+  rt: { label: "Tip fillet", value: 3.5, min: 0.5, max: 15, step: 0.5, unit: "mm" },
+  area: { label: "Cookie area", value: 2500, min: 200, max: 20000, step: 50, unit: "mm²" },
+  hs:   { label: "Spine height", value: 5, min: 1, max: 20, step: 0.5, unit: "mm" },
+  H:    { label: "Blade height", value: 10, min: 2, max: 30, step: 0.5, unit: "mm" },
+  hl:   { label: "Layer height", value: 0.2, min: 0.08, max: 0.4, step: 0.01, unit: "mm" },
+};
+
+function footballCutter(o = {}) {
+  const p = { ...DEFAULTS, ...o };
+  return makeCutter(footballOutline({ a: p.a, d: p.d, D: p.D, r0: p.r0, r1: p.r1, rt: p.rt }), { area: p.area, hs: p.hs, H: p.H, hl: p.hl });
+}
+
+const fmt = (v) => String(Number(Number(v).toPrecision(12)));
+function snippet(vals = {}) {
+  const p = { ...DEFAULTS, ...vals };
+  return "(await load('Examples/CookieCutters/football')).footballCutter({ a: " + fmt(p.a) + ", d: " + fmt(p.d) + ", D: " + fmt(p.D) + ", r0: " + fmt(p.r0) + ", r1: " + fmt(p.r1) + ", rt: " + fmt(p.rt) + ", area: " + fmt(p.area) + ", hs: " + fmt(p.hs) + ", H: " + fmt(p.H) + ", hl: " + fmt(p.hl) + " })";
+}
+
+function build(vals = {}) {
+  const cutter = footballCutter(vals);
+  const job = placeat([100, 100, 0], cutter);
+  return {
+    name: "football",
+    gallery: true,
+    params,
+    build,
+    snippet,
+    footballCutter,
+    cutter,
+    block: job,
+    printer: PRINTER,
+    print3D: () => job,
+    render3D: (ui, p) => ui.show3D(job, p),
+    render2D: (ui) => ui.show(placeat([100, 100, 0], cutter.preview), { name: "football", stroke: "ink", width: 2.5 }),
+    info: (p) => printInfo(job, p),
+  };
+}
+
+return build(DEFAULTS);
+`;
+
+export const STAR_CUTTER_SCRIPT = `// star cookie cutter: one cutter at the plate centre, with editable size and cross-section.
+// Outlines/star stays the reusable outline; this example builds the cutter from it.
+const { placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { starOutline } = await load("Examples/CookieCutters/Outlines/star");
+const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
+
+const DEFAULTS = { n: 5, a: 130, side: 8, rTip: 2, rValley: 3.2, area: 2500, hs: 5, H: 10, hl: 0.2 };
+const params = {
+  n: { label: "Points", value: 5, min: 3, max: 12, step: 1, type: "int" },
+  a: { label: "Point angle", value: 130, min: 40, max: 170, step: 1, unit: "°" },
+  side: { label: "Side", value: 8, min: 1, max: 30, step: 0.5, unit: "mm" },
+  rTip: { label: "Tip radius", value: 2, min: 0.2, max: 10, step: 0.1, unit: "mm" },
+  rValley: { label: "Valley radius", value: 3.2, min: 0.2, max: 12, step: 0.1, unit: "mm" },
+  area: { label: "Cookie area", value: 2500, min: 200, max: 20000, step: 50, unit: "mm²" },
+  hs:   { label: "Spine height", value: 5, min: 1, max: 20, step: 0.5, unit: "mm" },
+  H:    { label: "Blade height", value: 10, min: 2, max: 30, step: 0.5, unit: "mm" },
+  hl:   { label: "Layer height", value: 0.2, min: 0.08, max: 0.4, step: 0.01, unit: "mm" },
+};
+
+function starCutter(o = {}) {
+  const p = { ...DEFAULTS, ...o };
+  return makeCutter(starOutline({ n: p.n, a: p.a, side: p.side, rTip: p.rTip, rValley: p.rValley }), { area: p.area, hs: p.hs, H: p.H, hl: p.hl });
+}
+
+const fmt = (v) => String(Number(Number(v).toPrecision(12)));
+function snippet(vals = {}) {
+  const p = { ...DEFAULTS, ...vals };
+  return "(await load('Examples/CookieCutters/star')).starCutter({ n: " + fmt(p.n) + ", a: " + fmt(p.a) + ", side: " + fmt(p.side) + ", rTip: " + fmt(p.rTip) + ", rValley: " + fmt(p.rValley) + ", area: " + fmt(p.area) + ", hs: " + fmt(p.hs) + ", H: " + fmt(p.H) + ", hl: " + fmt(p.hl) + " })";
+}
+
+function build(vals = {}) {
+  const cutter = starCutter(vals);
+  const job = placeat([100, 100, 0], cutter);
+  return {
+    name: "star",
+    gallery: true,
+    params,
+    build,
+    snippet,
+    starCutter,
+    cutter,
+    block: job,
+    printer: PRINTER,
+    print3D: () => job,
+    render3D: (ui, p) => ui.show3D(job, p),
+    render2D: (ui) => ui.show(placeat([100, 100, 0], cutter.preview), { name: "star", stroke: "ink", width: 2.5 }),
+    info: (p) => printInfo(job, p),
+  };
+}
+
+return build(DEFAULTS);
+`;
+
+export const HEART_CUTTER_SCRIPT = `// heart cookie cutter: one cutter at the plate centre, with editable size and cross-section.
+// Outlines/heart stays the reusable outline; this example builds the cutter from it.
+const { placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { heartOutline } = await load("Examples/CookieCutters/Outlines/heart");
+const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
+
+const DEFAULTS = { lobe: 10, area: 2500, hs: 5, H: 10, hl: 0.2 };
+const params = {
+  lobe: { label: "Lobe", value: 10, min: 3, max: 30, step: 0.5, unit: "mm" },
+  area: { label: "Cookie area", value: 2500, min: 200, max: 20000, step: 50, unit: "mm²" },
+  hs:   { label: "Spine height", value: 5, min: 1, max: 20, step: 0.5, unit: "mm" },
+  H:    { label: "Blade height", value: 10, min: 2, max: 30, step: 0.5, unit: "mm" },
+  hl:   { label: "Layer height", value: 0.2, min: 0.08, max: 0.4, step: 0.01, unit: "mm" },
+};
+
+function heartCutter(o = {}) {
+  const p = { ...DEFAULTS, ...o };
+  return makeCutter(heartOutline({ lobe: p.lobe }), { area: p.area, hs: p.hs, H: p.H, hl: p.hl });
+}
+
+const fmt = (v) => String(Number(Number(v).toPrecision(12)));
+function snippet(vals = {}) {
+  const p = { ...DEFAULTS, ...vals };
+  return "(await load('Examples/CookieCutters/heart')).heartCutter({ lobe: " + fmt(p.lobe) + ", area: " + fmt(p.area) + ", hs: " + fmt(p.hs) + ", H: " + fmt(p.H) + ", hl: " + fmt(p.hl) + " })";
+}
+
+function build(vals = {}) {
+  const cutter = heartCutter(vals);
+  const job = placeat([100, 100, Math.PI], cutter);
+  return {
+    name: "heart",
+    gallery: true,
+    params,
+    build,
+    snippet,
+    heartCutter,
+    cutter,
+    block: job,
+    printer: PRINTER,
+    print3D: () => job,
+    render3D: (ui, p) => ui.show3D(job, p),
+    render2D: (ui) => ui.show(placeat([100, 100, Math.PI], cutter.preview), { name: "heart", stroke: "ink", width: 2.5 }),
+    info: (p) => printInfo(job, p),
+  };
+}
+
+return build(DEFAULTS);
+`;
+
+export const TREE_CUTTER_SCRIPT = `// tree cookie cutter: one cutter at the plate centre, with editable size and cross-section.
+// Outlines/tree stays the reusable outline; this example builds the cutter from it.
+const { placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { treeOutline } = await load("Examples/CookieCutters/Outlines/tree");
+const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
+
+const DEFAULTS = { n: 4, a: 140, area: 2500, hs: 5, H: 10, hl: 0.2 };
+const params = {
+  n: { label: "Branches", value: 4, min: 1, max: 10, step: 1, type: "int" },
+  a: { label: "Branch angle", value: 140, min: 90, max: 170, step: 1, unit: "°" },
+  area: { label: "Cookie area", value: 2500, min: 200, max: 20000, step: 50, unit: "mm²" },
+  hs:   { label: "Spine height", value: 5, min: 1, max: 20, step: 0.5, unit: "mm" },
+  H:    { label: "Blade height", value: 10, min: 2, max: 30, step: 0.5, unit: "mm" },
+  hl:   { label: "Layer height", value: 0.2, min: 0.08, max: 0.4, step: 0.01, unit: "mm" },
+};
+
+function treeCutter(o = {}) {
+  const p = { ...DEFAULTS, ...o };
+  return makeCutter(treeOutline({ n: p.n, a: p.a }), { area: p.area, hs: p.hs, H: p.H, hl: p.hl });
+}
+
+const fmt = (v) => String(Number(Number(v).toPrecision(12)));
+function snippet(vals = {}) {
+  const p = { ...DEFAULTS, ...vals };
+  return "(await load('Examples/CookieCutters/tree')).treeCutter({ n: " + fmt(p.n) + ", a: " + fmt(p.a) + ", area: " + fmt(p.area) + ", hs: " + fmt(p.hs) + ", H: " + fmt(p.H) + ", hl: " + fmt(p.hl) + " })";
+}
+
+function build(vals = {}) {
+  const cutter = treeCutter(vals);
+  const job = placeat([100, 100, Math.PI], cutter);
+  return {
+    name: "tree",
+    gallery: true,
+    params,
+    build,
+    snippet,
+    treeCutter,
+    cutter,
+    block: job,
+    printer: PRINTER,
+    print3D: () => job,
+    render3D: (ui, p) => ui.show3D(job, p),
+    render2D: (ui) => ui.show(placeat([100, 100, Math.PI], cutter.preview), { name: "tree", stroke: "ink", width: 2.5 }),
+    info: (p) => printInfo(job, p),
+  };
+}
+
+return build(DEFAULTS);
+`;
+
+export const SCALLOPED_CUTTER_SCRIPT = `// scalloped cookie cutter: one cutter at the plate centre, with editable size and cross-section.
+// Outlines/scalloped stays the reusable outline; this example builds the cutter from it.
+const { placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { scallopedOutline } = await load("Examples/CookieCutters/Outlines/scalloped");
+const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
+
+const DEFAULTS = { n: 9, a: 150, area: 2500, hs: 5, H: 10, hl: 0.2 };
+const params = {
+  n: { label: "Scallops", value: 9, min: 3, max: 24, step: 1, type: "int" },
+  a: { label: "Scallop angle", value: 150, min: 20, max: 300, step: 1, unit: "°" },
+  area: { label: "Cookie area", value: 2500, min: 200, max: 20000, step: 50, unit: "mm²" },
+  hs:   { label: "Spine height", value: 5, min: 1, max: 20, step: 0.5, unit: "mm" },
+  H:    { label: "Blade height", value: 10, min: 2, max: 30, step: 0.5, unit: "mm" },
+  hl:   { label: "Layer height", value: 0.2, min: 0.08, max: 0.4, step: 0.01, unit: "mm" },
+};
+
+function scallopedCutter(o = {}) {
+  const p = { ...DEFAULTS, ...o };
+  return makeCutter(scallopedOutline({ n: p.n, a: p.a }), { area: p.area, hs: p.hs, H: p.H, hl: p.hl });
+}
+
+const fmt = (v) => String(Number(Number(v).toPrecision(12)));
+function snippet(vals = {}) {
+  const p = { ...DEFAULTS, ...vals };
+  return "(await load('Examples/CookieCutters/scalloped')).scallopedCutter({ n: " + fmt(p.n) + ", a: " + fmt(p.a) + ", area: " + fmt(p.area) + ", hs: " + fmt(p.hs) + ", H: " + fmt(p.H) + ", hl: " + fmt(p.hl) + " })";
+}
+
+function build(vals = {}) {
+  const cutter = scallopedCutter(vals);
+  const job = placeat([100, 100, 0], cutter);
+  return {
+    name: "scalloped",
+    gallery: true,
+    params,
+    build,
+    snippet,
+    scallopedCutter,
+    cutter,
+    block: job,
+    printer: PRINTER,
+    print3D: () => job,
+    render3D: (ui, p) => ui.show3D(job, p),
+    render2D: (ui) => ui.show(placeat([100, 100, 0], cutter.preview), { name: "scalloped", stroke: "ink", width: 2.5 }),
+    info: (p) => printInfo(job, p),
+  };
+}
+
+return build(DEFAULTS);
+`;
+
+export const ROUNDED_RECT_CUTTER_SCRIPT = `// roundedRect cookie cutter: one cutter at the plate centre, with editable size and cross-section.
+// Outlines/roundedRect stays the reusable outline; this example builds the cutter from it.
+const { placeat } = await load("blocks");
+const { printInfo } = await load("brickwork");
+const { roundedRectOutline } = await load("Examples/CookieCutters/Outlines/roundedRect");
+const { makeCutter, PRINTER } = await load("Examples/CookieCutters/CrossSections/standard");
+
+const DEFAULTS = { w: 60, h: 40, r: 8, area: 2000, hs: 5, H: 10, hl: 0.2 };
+const params = {
+  w: { label: "Width", value: 60, min: 10, max: 160, step: 1, unit: "mm" },
+  h: { label: "Height", value: 40, min: 10, max: 160, step: 1, unit: "mm" },
+  r: { label: "Corner radius", value: 8, min: 1, max: 40, step: 0.5, unit: "mm" },
+  area: { label: "Cookie area", value: 2000, min: 200, max: 20000, step: 50, unit: "mm²" },
+  hs:   { label: "Spine height", value: 5, min: 1, max: 20, step: 0.5, unit: "mm" },
+  H:    { label: "Blade height", value: 10, min: 2, max: 30, step: 0.5, unit: "mm" },
+  hl:   { label: "Layer height", value: 0.2, min: 0.08, max: 0.4, step: 0.01, unit: "mm" },
+};
+
+function roundedRectCutter(o = {}) {
+  const p = { ...DEFAULTS, ...o };
+  return makeCutter(roundedRectOutline({ w: p.w, h: p.h, r: p.r }), { area: p.area, hs: p.hs, H: p.H, hl: p.hl });
+}
+
+const fmt = (v) => String(Number(Number(v).toPrecision(12)));
+function snippet(vals = {}) {
+  const p = { ...DEFAULTS, ...vals };
+  return "(await load('Examples/CookieCutters/roundedRect')).roundedRectCutter({ w: " + fmt(p.w) + ", h: " + fmt(p.h) + ", r: " + fmt(p.r) + ", area: " + fmt(p.area) + ", hs: " + fmt(p.hs) + ", H: " + fmt(p.H) + ", hl: " + fmt(p.hl) + " })";
+}
+
+function build(vals = {}) {
+  const cutter = roundedRectCutter(vals);
+  const job = placeat([100, 100, 0], cutter);
+  return {
+    name: "roundedRect",
+    gallery: true,
+    params,
+    build,
+    snippet,
+    roundedRectCutter,
+    cutter,
+    block: job,
+    printer: PRINTER,
+    print3D: () => job,
+    render3D: (ui, p) => ui.show3D(job, p),
+    render2D: (ui) => ui.show(placeat([100, 100, 0], cutter.preview), { name: "roundedRect", stroke: "ink", width: 2.5 }),
+    info: (p) => printInfo(job, p),
+  };
+}
+
+return build(DEFAULTS);
+`;
+
 export const EXAMPLES = {
   // v118o: Examples grouped by function
   "Examples/CookieCutters/Outlines/circle": OUTLINE_CIRCLE_SCRIPT,
@@ -1697,15 +1869,15 @@ export const EXAMPLES = {
   "Examples/ToolsAndFixtures/tripod": TRIPOD_SCRIPT,                // hingebot-v118 M3: parametric Tripod
   "Examples/PrinterTests/hotendPrimer": HOTEND_PRIMER_SCRIPT,
   "Examples/PrinterTests/linearMesh": LINEAR_MESH_SCRIPT,        // hingebot-v118 M18: linear mesh
-  "Examples/Plates/duckPlate": DUCK_PLATE_SCRIPT,
-  "Examples/Plates/footballPlate": PLATE_FOOTBALL_SCRIPT, // v108o
-  "Examples/Plates/starPlate": STAR_PLATE_SCRIPT,
-  "Examples/Plates/heartPlate": HEART_PLATE_SCRIPT,
-  "Examples/Plates/treePlate": TREE_PLATE_SCRIPT,
-  "Examples/Plates/scallopedPlate": SCALLOPED_PLATE_SCRIPT,
-  "Examples/Plates/roundedRectPlate": ROUNDED_RECT_PLATE_SCRIPT,
-  "Examples/Plates/mixedPlate": MIXED_PLATE_SCRIPT,
-  "Examples/Plates/spokeCamPlate": SPOKE_CAM_PLATE_SCRIPT, // v108j
+  "Examples/CookieCutters/duck": DUCK_CUTTER_SCRIPT, // v118p: single cutter with Params and Add to Plate
+  "Examples/CookieCutters/football": FOOTBALL_CUTTER_SCRIPT,
+  "Examples/CookieCutters/star": STAR_CUTTER_SCRIPT,
+  "Examples/CookieCutters/heart": HEART_CUTTER_SCRIPT,
+  "Examples/CookieCutters/tree": TREE_CUTTER_SCRIPT,
+  "Examples/CookieCutters/scalloped": SCALLOPED_CUTTER_SCRIPT,
+  "Examples/CookieCutters/roundedRect": ROUNDED_RECT_CUTTER_SCRIPT,
+  "Examples/CookieCutters/mixedPlate": MIXED_PLATE_SCRIPT,
+  "Examples/PowerTransmission/spokeCamPlate": SPOKE_CAM_PLATE_SCRIPT, // v108j
 };
 
 export const API_HELP = [
@@ -1819,6 +1991,38 @@ const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
  * its source and the paths it loaded. A later load() re-runs it only when its source or one of those
  * dependencies (recursively) changed. Examples never go stale. A cycle throws "load cycle: a → b → a".
  */
+const EXAMPLE_ALIASES = { // v118p: saved scripts may still load v118n paths or the removed Examples/Plates paths
+  "Examples/CookieCutters/duckPlate": "Examples/CookieCutters/duck",
+  "Examples/CookieCutters/footballPlate": "Examples/CookieCutters/football",
+  "Examples/CookieCutters/starPlate": "Examples/CookieCutters/star",
+  "Examples/CookieCutters/heartPlate": "Examples/CookieCutters/heart",
+  "Examples/CookieCutters/treePlate": "Examples/CookieCutters/tree",
+  "Examples/CookieCutters/scallopedPlate": "Examples/CookieCutters/scalloped",
+  "Examples/CookieCutters/roundedRectPlate": "Examples/CookieCutters/roundedRect",
+  "Examples/Plates/duckPlate": "Examples/CookieCutters/duck",
+  "Examples/Plates/footballPlate": "Examples/CookieCutters/football",
+  "Examples/Plates/starPlate": "Examples/CookieCutters/star",
+  "Examples/Plates/heartPlate": "Examples/CookieCutters/heart",
+  "Examples/Plates/treePlate": "Examples/CookieCutters/tree",
+  "Examples/Plates/scallopedPlate": "Examples/CookieCutters/scalloped",
+  "Examples/Plates/roundedRectPlate": "Examples/CookieCutters/roundedRect",
+  "Examples/Plates/mixedPlate": "Examples/CookieCutters/mixedPlate",
+  "Examples/Plates/spokeCamPlate": "Examples/PowerTransmission/spokeCamPlate",
+  "Examples/spokeCamPlate": "Examples/PowerTransmission/spokeCamPlate",
+  "Examples/hotendPrimer": "Examples/PrinterTests/hotendPrimer",
+  "Examples/Mechanical/linearMesh": "Examples/PrinterTests/linearMesh",
+  "Examples/spokeCam": "Examples/PowerTransmission/spokeCam",
+  "Examples/Mechanical/capstan": "Examples/PowerTransmission/capstan",
+  "Examples/Mechanical/scriberHandle": "Examples/ToolsAndFixtures/scriberHandle",
+  "Examples/Mechanical/scriberCap": "Examples/ToolsAndFixtures/scriberCap",
+  "Examples/Mechanical/tripod": "Examples/ToolsAndFixtures/tripod",
+  "Examples/flangedRing": "Examples/ToolsAndFixtures/flangedRing",
+  "Examples/cxfBrickwork": "Examples/CookieCutters/CrossSections/cxfBrickwork",
+  "Examples/NutsAndBolts/polarThreadMesh": "Examples/ThreadsAndFasteners/polarThreadMesh",
+  "Examples/NutsAndBolts/slicedThreadMesh": "Examples/ThreadsAndFasteners/slicedThreadMesh",
+  "Examples/NutsAndBolts/threadShell": "Examples/ThreadsAndFasteners/threadShell",
+};
+
 export class DrawingRepl {
   constructor() {
     this.uses = [];
@@ -1862,7 +2066,8 @@ export class DrawingRepl {
    * its deps (for the staleness check) and checked against its chain (cycles).
    */
   async load(path, frame = { key: "", deps: new Set(), chain: [] }) {
-    const key = normPath(path);
+    let key = normPath(path);
+    if (EXAMPLE_ALIASES[key]) key = EXAMPLE_ALIASES[key];
     if (!key) throw new Error("load: empty path");
     if (siteHas(key)) return siteGet(key);
     if (frame.chain.includes(key)) {

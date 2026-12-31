@@ -155,10 +155,10 @@ await t("job: device library script (v107l load = import), print goes to the con
 await t("job: load() runs a script once per job; Examples from flash; only load and print are globals", async () => {
   const s = makeScriptStore(memFs(1 << 20));
   put(s, "lib/n", 'print("lib ran");\nreturn { k: 7 };\n');
-  let r = await runner(s).run({ script: 'const a = await load("lib/n"), b = await load("lib/n");\nprint(a === b, a.k, typeof ui, typeof seq, typeof store, typeof show3D);\nconst { HotendPrimer } = await load("Examples/Plates/mixedPlate");\nconst { placeat } = await load("blocks");\nreturn { print3D: () => placeat([100, 100, 0], new HotendPrimer(7, 1, 4)) };' });
+  let r = await runner(s).run({ script: 'const a = await load("lib/n"), b = await load("lib/n");\nprint(a === b, a.k, typeof ui, typeof seq, typeof store, typeof show3D);\nconst { HotendPrimer } = await load("Examples/CookieCutters/mixedPlate");\nconst { placeat } = await load("blocks");\nreturn { print3D: () => placeat([100, 100, 0], new HotendPrimer(7, 1, 4)) };' });
   assert.equal(r.ok, true, JSON.stringify(r.error));
   assert.deepEqual(r.log.filter((l) => !l.startsWith("ok")), ["lib ran", "true 7 undefined undefined undefined undefined"]);
-  assert.deepEqual(r.devScripts, ["lib/n", "Examples/CookieCutters/Outlines/duck", "Examples/CookieCutters/Outlines/star", "Examples/CookieCutters/CrossSections/standard", "Examples/PrinterTests/hotendPrimer", "Examples/Plates/mixedPlate"]);
+  assert.deepEqual(r.devScripts, ["lib/n", "Examples/CookieCutters/Outlines/duck", "Examples/CookieCutters/Outlines/star", "Examples/CookieCutters/CrossSections/standard", "Examples/PrinterTests/hotendPrimer", "Examples/CookieCutters/mixedPlate"]);
   put(s, "cyc/a", 'return await load("cyc/b");');
   put(s, "cyc/b", 'return await load("cyc/a");');
   r = await runner(s).run({ script: 'await load("cyc/a");' });

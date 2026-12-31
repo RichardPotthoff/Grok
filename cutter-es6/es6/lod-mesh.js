@@ -846,7 +846,7 @@ function addProfiledSpokeMeshSurface(tri, blk, pose, tol) {
   }
   const maxAng = 2 * Math.acos(Math.max(-1, 1 - tol / Math.max(rMax, 1e-3)));
   const nPhi = Math.max(48, Math.min(160, Math.ceil(TAU / Math.max(maxAng, 0.04))));
-  const nZ = Math.max(4, Math.min(120, Math.ceil(H / 0.75)));
+  const nZ = Math.max(4, Math.min(240, Math.ceil(H / 0.15))); // v118p: finer z so thread flanks are not cut by coarse grid diagonals
   const epsPhi = 1e-4;
   const epsZ = Math.min(1e-3, H * 1e-3);
 
@@ -1284,6 +1284,15 @@ export function surfaceMesh(block, printer = {}) {
     if (t === "spiralDisk" || t === "annulus") {
       counts.spiralCap = (counts.spiralCap || 0) + 1;
       addSpiralCapSurface(tri, blk, pose, tol, t === "annulus");
+      return;
+    }
+
+    if (t === "polarSpokeMesh" && typeof blk.rOuter === "function" && typeof blk.rInner === "function") {
+      counts.profiledSpoke = (counts.profiledSpoke || 0) + 1;
+      const prof = blk.method === "circle"
+        ? { H: blk.H, z0: blk.z0, rOuter: blk.cOuter, rInner: blk.cInner, wo: blk.wo, wi: blk.wi, startPose: () => blk.startPose() }
+        : blk;
+      addProfiledSpokeMeshSurface(tri, prof, pose, tol);
       return;
     }
 

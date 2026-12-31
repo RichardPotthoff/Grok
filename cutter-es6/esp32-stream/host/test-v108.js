@@ -146,14 +146,14 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   near(star.interface()[0], 0, "star6 chained closes x", 1e-9); near(star.interface()[1], 0, "star6 chained closes y", 1e-9);
 }
 
-// Examples/Plates/roundedRectPlate + Outlines/roundedRect
+// Examples/CookieCutters/roundedRect + Outlines/roundedRect
 {
-  ok(typeof EXAMPLES["Examples/Plates/roundedRectPlate"] === "string", "Examples/Plates/roundedRectPlate registered");
+  ok(typeof EXAMPLES["Examples/CookieCutters/roundedRect"] === "string", "Examples/CookieCutters/roundedRect registered");
   const r = new DrawingRepl();
   r.consumeResult = false;
   await r.run(EXAMPLES["Examples/CookieCutters/Outlines/roundedRect"], { scriptName: "Examples/CookieCutters/Outlines/roundedRect" });
   const o = r.result.roundedRectOutline();
-  await r.run(EXAMPLES["Examples/Plates/roundedRectPlate"], { scriptName: "Examples/Plates/roundedRectPlate" });
+  await r.run(EXAMPLES["Examples/CookieCutters/roundedRect"], { scriptName: "Examples/CookieCutters/roundedRect" });
   const res = r.result;
   near(o.interface()[0], 0, "rounded rect outline closed x", 1e-9); near(o.interface()[1], 0, "rounded rect outline closed y", 1e-9);
   near(o.area(), 60 * 40 - (4 - Math.PI) * 64, "rounded rect area = w·h − (4 − π)·r²", 1e-6);
@@ -433,13 +433,13 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   const rt = JSON.parse(JSON.stringify({ a: { thumb: "data:x", updatedAt: 1 } }));
   ok(rt.a.thumb === "data:x", "v108g: entries survive JSON persistence");
   // mixedPlate opts in; running it registers it, loaded non-opted-in scripts stay out
-  ok(/gallery: true/.test(EXAMPLES["Examples/Plates/mixedPlate"]), "v108g: Examples/Plates/mixedPlate has gallery: true");
+  ok(/gallery: true/.test(EXAMPLES["Examples/CookieCutters/mixedPlate"]), "v108g: Examples/CookieCutters/mixedPlate has gallery: true");
   const rp = new DrawingRepl();
   rp.source = async () => undefined;
   const seen = [];
   rp.onResult = () => { for (const [k, e] of rp.modules) if (G.galleryOptIn(e.value)) seen.push(k); };
-  await rp.run(EXAMPLES["Examples/Plates/mixedPlate"], { scriptName: "Examples/Plates/mixedPlate" });
-  ok(seen.includes("Examples/Plates/mixedPlate") && seen.includes("Examples/PrinterTests/hotendPrimer") === false, "v108g: running mixedPlate registers it (hotendPrimer loaded, not opted in)");
+  await rp.run(EXAMPLES["Examples/CookieCutters/mixedPlate"], { scriptName: "Examples/CookieCutters/mixedPlate" });
+  ok(seen.includes("Examples/CookieCutters/mixedPlate") && seen.includes("Examples/PrinterTests/hotendPrimer") === false, "v108g: running mixedPlate registers it (hotendPrimer loaded, not opted in)");
   const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
   ok(!/objectsPanel|ObjectsWidget|btnObjects/.test(main) && /gallery: galleryPanel/.test(main), "v108g: Objects panel removed, Gallery panel in its rail slot");
   const pick = main.slice(main.indexOf("async function openFromGallery"), main.indexOf("function publishObjects"));
@@ -493,7 +493,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   const rp2 = new DrawingRepl();
   rp2.source = async () => undefined;
   rp2.consumeResult = false;
-  await rp2.run(EXAMPLES["Examples/Plates/mixedPlate"], { scriptName: "Examples/Plates/mixedPlate" });
+  await rp2.run(EXAMPLES["Examples/CookieCutters/mixedPlate"], { scriptName: "Examples/CookieCutters/mixedPlate" });
   const plateBlock = rp2.result.print3D(rp2.result.printer);
   const tFull0 = performance.now();
   const plateFull = tubeMesh(plateBlock, rp2.result.printer);
@@ -552,7 +552,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   // 2. All 7 CookieCutters/*Plate scripts return gallery: true, print3D, render3D, render2D and valid G-code
   const plateNames = ["duckPlate", "starPlate", "heartPlate", "treePlate", "scallopedPlate", "roundedRectPlate", "mixedPlate"];
   for (const name of plateNames) {
-    const key = "Examples/Plates/" + name;
+    const key = name === "mixedPlate" ? "Examples/CookieCutters/mixedPlate" : "Examples/CookieCutters/" + name.replace(/Plate$/, "");
     ok(typeof EXAMPLES[key] === "string", "v108i: " + key + " exists");
     const r = new DrawingRepl();
     r.consumeResult = false;
@@ -617,16 +617,16 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   ok(G.gallerySeedNeeded(null, k0) && G.gallerySeedNeeded("old", k0) && !G.gallerySeedNeeded(k0, k0), "v108j: seed on first visit / changed Examples, not on unchanged reload");
   const main = readFileSync(new URL("../../drawing_anyui_main.js", import.meta.url), "utf8");
   ok(main.includes("if (!gallerySeedNeeded(lsGet(GALLERY_SEED_KEY), key)) return false;"), "v108j: app seeds only when needed");
-  ok(main.includes("if (freshVisit && !session.layout)") && main.includes('await openFromGallery("Examples/Plates/mixedPlate");'), "v108j: first visit opens Gallery + 3D mixedPlate");
+  ok(main.includes("if (freshVisit && !session.layout)") && main.includes('await openFromGallery("Examples/CookieCutters/mixedPlate");'), "v108j: first visit opens Gallery + 3D mixedPlate");
 
   // seeding run (same as the app: every Example in a headless REPL) registers the plates + spokeCamPlate only
   const seed = new DrawingRepl(); seed.hasUi = false; seed.consumeResult = false;
   for (const p of Object.keys(EXAMPLES)) { try { await seed.run(EXAMPLES[p], { scriptName: p }); } catch {} }
   const opted = [...seed.modules].filter(([p, e]) => p.startsWith("Examples/") && G.galleryOptIn(e.value)).map(([p]) => p).sort();
-  const want = ["Examples/CookieCutters/brickworkCutter", "Examples/Plates/duckPlate", "Examples/Plates/footballPlate", "Examples/Plates/heartPlate", "Examples/Plates/mixedPlate", "Examples/Plates/roundedRectPlate", "Examples/Plates/scallopedPlate", "Examples/Plates/starPlate", "Examples/Plates/treePlate", "Examples/ToolsAndFixtures/scriberCap", "Examples/ToolsAndFixtures/scriberHandle", "Examples/ThreadsAndFasteners/threadShell", "Examples/ToolsAndFixtures/flangedRing", "Examples/Plates/spokeCamPlate"].sort();
+  const want = ["Examples/CookieCutters/brickworkCutter", "Examples/CookieCutters/duck", "Examples/CookieCutters/football", "Examples/CookieCutters/heart", "Examples/CookieCutters/mixedPlate", "Examples/CookieCutters/roundedRect", "Examples/CookieCutters/scalloped", "Examples/CookieCutters/star", "Examples/CookieCutters/tree", "Examples/ToolsAndFixtures/scriberCap", "Examples/ToolsAndFixtures/scriberHandle", "Examples/ThreadsAndFasteners/threadShell", "Examples/ToolsAndFixtures/flangedRing", "Examples/PowerTransmission/spokeCamPlate"].sort();
   ok(JSON.stringify(opted) === JSON.stringify(want), "v108j: seeding registers the 7 cookie-cutter plates + spokeCamPlate (" + opted.join(", ") + ")");
-  const pruned = G.pruneGallery({ "Examples/buildPlate": { thumb: null }, "Examples/Plates/spokeCamPlate": { thumb: null } }, (p) => EXAMPLES[p] != null);
-  ok(!pruned["Examples/buildPlate"] && pruned["Examples/Plates/spokeCamPlate"], "v108j: stale Examples entries are pruned");
+  const pruned = G.pruneGallery({ "Examples/buildPlate": { thumb: null }, "Examples/PowerTransmission/spokeCamPlate": { thumb: null } }, (p) => EXAMPLES[p] != null);
+  ok(!pruned["Examples/buildPlate"] && pruned["Examples/PowerTransmission/spokeCamPlate"], "v108j: stale Examples entries are pruned");
 
   // 2. Tree & Heart upright (and the others unchanged): sample points, compare widths of top vs bottom bands
   const pts = (o) => {
@@ -688,7 +688,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
     }
     return { bad, topPos, topNeg, botPos, botNeg };
   };
-  for (const key of ["Examples/Plates/duckPlate", "Examples/Plates/spokeCamPlate"]) {
+  for (const key of ["Examples/CookieCutters/duck", "Examples/PowerTransmission/spokeCamPlate"]) {
     const r = new DrawingRepl(); r.consumeResult = false;
     await r.run(EXAMPLES[key], { scriptName: key });
     const blk = r.result.print3D({});
@@ -702,8 +702,8 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
 
   // 4. spokeCamPlate
   {
-    const key = "Examples/Plates/spokeCamPlate";
-    ok(typeof EXAMPLES[key] === "string", "v108j: Examples/Plates/spokeCamPlate exists");
+    const key = "Examples/PowerTransmission/spokeCamPlate";
+    ok(typeof EXAMPLES[key] === "string", "v108j: Examples/PowerTransmission/spokeCamPlate exists");
     ok(typeof EXAMPLES["Examples/PowerTransmission/spokeCam"] === "string", "v108j: Examples/PowerTransmission/spokeCam kept");
     const r = new DrawingRepl(); r.consumeResult = false;
     await r.run(EXAMPLES[key], { scriptName: key });
@@ -760,9 +760,9 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   }
 
   // spokeCamPlate: cam at (95, 100), primer 20 mm to the side at (115, 100), no overlap
-  ok(EXAMPLES["Examples/Plates/spokeCamPlate"].includes("placeat([115, 100, 0], primer)") && !EXAMPLES["Examples/Plates/spokeCamPlate"].includes("[150, 100, 0]"), "v108k: spokeCamPlate places the primer at (115, 100)");
+  ok(EXAMPLES["Examples/PowerTransmission/spokeCamPlate"].includes("placeat([115, 100, 0], primer)") && !EXAMPLES["Examples/PowerTransmission/spokeCamPlate"].includes("[150, 100, 0]"), "v108k: spokeCamPlate places the primer at (115, 100)");
   const r = new DrawingRepl(); r.consumeResult = false;
-  await r.run(EXAMPLES["Examples/Plates/spokeCamPlate"], { scriptName: "Examples/Plates/spokeCamPlate" });
+  await r.run(EXAMPLES["Examples/PowerTransmission/spokeCamPlate"], { scriptName: "Examples/PowerTransmission/spokeCamPlate" });
   const pts = [];
   let x = 0, y = 0, e = null;
   for (const l of gcodeLines(r.result.print3D({}), r.result.printer || {})) {
@@ -828,13 +828,13 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
       ok(upright(name, pts(shown[0])), "v108l: Outlines/" + name + " render2D shows it upright");
     }
   }
-  ok(!EXAMPLES["Examples/Plates/mixedPlate"].includes("heart") && !EXAMPLES["Examples/Plates/mixedPlate"].includes("tree"), "v108l: mixedPlate has no heart / tree (duck + star only)");
+  ok(!EXAMPLES["Examples/CookieCutters/mixedPlate"].includes("heart") && !EXAMPLES["Examples/CookieCutters/mixedPlate"].includes("tree"), "v108l: mixedPlate has no heart / tree (duck + star only)");
 
   // 2. plates: single upright cutter in G-code, 2D preview and Full / Surface meshes
   const L = await import("../../es6/lod-mesh.js");
   for (const [name, lo, hi] of [["heart", 55, 75], ["tree", 65, 85]]) {
     const r = new DrawingRepl(); r.consumeResult = false;
-    const key = "Examples/Plates/" + name + "Plate";
+    const key = "Examples/CookieCutters/" + name;
     await r.run(EXAMPLES[key], { scriptName: key });
     let x = 0, y = 0, e = null; const P = [];
     for (const c of gcodeLines(r.result.print3D({}), r.result.printer || {})) for (const l of c.split("\n")) {
@@ -1056,7 +1056,7 @@ if (!ONLY.length) { // v108p: --only <tag> skips the earlier sections
   ok(Math.abs(fo[0]) < 1e-9 && Math.abs(fo[1]) < 1e-9 && Math.abs(fo[2] - 2 * Math.PI) < 1e-9, "v108o: Examples footballOutline closes exactly at (0, 0, 360 deg) " + JSON.stringify(fo));
   ok(ro.result.outline.area() > 1000, "v108o: footballOutline area " + ro.result.outline.area().toFixed(1));
   const rp = new DrawingRepl(); rp.consumeResult = false;
-  await rp.run(EXAMPLES["Examples/Plates/footballPlate"], { scriptName: "Examples/Plates/footballPlate" });
+  await rp.run(EXAMPLES["Examples/CookieCutters/football"], { scriptName: "Examples/CookieCutters/football" });
   ok(G.galleryOptIn(rp.result) && rp.result.name === "footballPlate", "v108o: footballPlate runs and opts in to the Gallery");
   const gl = [...gcodeLines(rp.result.plate, printerDefaults(rp.result.printer || {}))].join("\n").split("\n");
   ok(gl.length > 100, "v108o: footballPlate prints (" + gl.length + " G-code lines)");
@@ -1284,7 +1284,7 @@ if (section("v109c")) {
   const L = await import("../../es6/lod-mesh.js");
   const runEx = async (p) => { const rr = new DrawingRepl(); rr.source = async (k) => EXAMPLES[k]; rr.consumeResult = false; await rr.run(EXAMPLES[p], { scriptName: p }); return rr.result; };
   // (a) spokeCam / spokeCamPlate: no arcs turning more than 180 deg (Slice / Ata are reused and mutated, so not cached)
-  for (const key of ["Examples/PowerTransmission/spokeCam", "Examples/Plates/spokeCamPlate"]) {
+  for (const key of ["Examples/PowerTransmission/spokeCam", "Examples/PowerTransmission/spokeCamPlate"]) {
     const r = await runEx(key);
     const blk = r.block || r.print3D(r.printer);
     let big = 0, n = 0;
@@ -3587,7 +3587,7 @@ if (section("v118h")) {
   };
   const repl = new DrawingRepl();
   repl.consumeResult = false;
-  for (const name of ["Examples/Plates/duckPlate", "Examples/Plates/starPlate", "Examples/ToolsAndFixtures/scriberCap", "Examples/ToolsAndFixtures/scriberHandle"]) {
+  for (const name of ["Examples/CookieCutters/duck", "Examples/CookieCutters/star", "Examples/ToolsAndFixtures/scriberCap", "Examples/ToolsAndFixtures/scriberHandle"]) {
     await repl.run(EXAMPLES[name], { scriptName: name });
     const r = repl.result;
     const b = r.print3D ? await r.print3D(r.printer || {}) : r.block;

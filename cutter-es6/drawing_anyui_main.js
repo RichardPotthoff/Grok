@@ -620,7 +620,7 @@ function saveGallery() {
 // v118o: short method tags for the Files tree and Gallery
 const EXAMPLE_METHOD_TAGS = {
   outline: ["circle", "scalloped", "heart", "star", "duck", "tree", "roundedRect", "football"],
-  brickwork: ["standard", "onePiece", "brickworkCutter", "duckPlate", "footballPlate", "starPlate", "heartPlate", "treePlate", "scallopedPlate", "roundedRectPlate", "mixedPlate", "flangedRing"],
+  brickwork: ["standard", "onePiece", "brickworkCutter", "duck", "football", "star", "heart", "tree", "scalloped", "roundedRect", "mixedPlate", "flangedRing"],
   "spoke mesh": ["spokeCam", "spokeCamPlate", "capstan", "tripod"],
   "polar mesh": ["polarThreadMesh", "scriberHandle", "scriberCap"],
   slice: ["slicedThreadMesh"],
@@ -633,6 +633,7 @@ const EXAMPLE_METHOD_TAGS = {
 };
 function exampleMethodTag(path) {
   if (!Object.prototype.hasOwnProperty.call(EXAMPLES, path)) return "";
+  if (path.startsWith("Examples/CookieCutters/Outlines/")) return "outline";
   const name = path.slice(path.lastIndexOf("/") + 1);
   return Object.keys(EXAMPLE_METHOD_TAGS).find((tag) => EXAMPLE_METHOD_TAGS[tag].includes(name)) || "";
 }
@@ -3726,7 +3727,7 @@ async function boot() {
       await seeding;
       gallery.set("cwd", "Examples");
       gallery.save_changes();
-      await openFromGallery("Examples/Plates/mixedPlate");
+      await openFromGallery("Examples/CookieCutters/mixedPlate");
     } else if (session.layout) showEditor(active);
     else openEditor(active);
   } else if (scripts.length) showEditor(active);

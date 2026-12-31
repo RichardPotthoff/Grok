@@ -936,3 +936,12 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - The 3D preview starts with slow auto-rotation and hidden controls. Touching or clicking it stops rotation and shows the controls; Start animation restarts it.
 - Examples are grouped into CookieCutters, ThreadsAndFasteners, PowerTransmission, ToolsAndFixtures, PrinterTests and Plates, with method tags in Files and Gallery.
 - SW cache `cutter-offline-v118o-20261231`.
+
+### v118p (2026-12-31) — cookie-cutter examples and thread Surface previews
+
+- Removed Examples/Plates. The mixed plate is Examples/CookieCutters/mixedPlate and its G-code is unchanged (`f7f88ea0`, 52,327 lines). spokeCamPlate is Examples/PowerTransmission/spokeCamPlate, G-code unchanged (`b797b023`).
+- The single-shape plates are single cookie cutters in Examples/CookieCutters/: duck, football, star, heart, tree, scalloped and roundedRect. Each has Params (cookie area, spine height, blade height, layer height, plus the outline's own shape values), gallery: true, and Add to plate. They load the existing Outlines/ scripts, which stay outline-only libraries and are not in the Gallery.
+- DrawingRepl.load() maps the v118n example paths and the removed Plates paths to the new locations. A removed shape plate loads the matching single cutter.
+- slicedThreadMesh Surface looked weird because the profiled surface sampled z every 0.75 mm, so the grid diagonals cut across the thread flanks. z sampling is now every 0.15 mm. polarThreadMesh (type polarSpokeMesh) now uses the same profiled Surface renderer instead of falling back to Lines.
+- Tripod board-path hash remains `2b8cafcf`.
+- SW cache `cutter-offline-v118p-20261231`.
