@@ -10,7 +10,7 @@
  * Poses are reused; composeInto writes into caller-supplied arrays.
  */
 
-import { biarcArcsInto } from "./biarc.js"; // v118c: allocation-free, same results as computeBiarc(..., { p })
+import { biarcArcsInto, biarcThroughInto } from "./biarc.js"; // v118c: allocation-free, same results as computeBiarc(..., { p })
 import { line } from "./connector.js";
 import { Ata, Block, Pose, SpokeOutlineSlice, asBlock, composeInto, pose3, startPoseOf } from "./blocks.js";
 import { computeCoolingSpeed } from "./spiral-disk.js";
@@ -1007,6 +1007,7 @@ export class ProfiledSpokeMesh extends Block {
     this.speed = opts.speed;
     // v112: automatic width cap (prevents fill ratio > 100%) and optional surface-area cooling throttle
     this.autoWidth = opts.autoWidth !== false;
+    this.mid3 = opts.mid3 === true; // v118n: each rim biarc passes through the middle profile point
     // v118: total layer fill target 0.82 (was 0.98); inner width may drop to 0.35 mm (0.35 nozzle, hl 0.2)
     this.maxFill = Number(opts.maxFill) > 0 ? Number(opts.maxFill) : 0.82;
     this.minWidth = Number(opts.minWidth) > 0 ? Number(opts.minWidth) : 0.5;
@@ -1179,6 +1180,8 @@ export class ProfiledSpokeMesh extends Block {
     const bT1 = { x: 0, y: 0 };
     const bOpts = { p: this.p };
     const bOut = { ok: false, s0: 0, d0: 0, s1: 0, d1: 0 };
+    const bMid = this.mid3 ? { x: 0, y: 0 } : null;
+    const bScratch = this.mid3 ? { ok: false, s0: 0, d0: 0, s1: 0, d1: 0 } : null;
     // Iterative subdivision stack for emitRim (depth <= 3, so at most 4 pending segments)
     const phi0Stk = [0, 0, 0, 0, 0, 0, 0, 0];
     const phi1Stk = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -1233,7 +1236,12 @@ export class ProfiledSpokeMesh extends Block {
       const rx = dx * c + dy * s, ry = -dx * s + dy * c;
       bP1.x = rx; bP1.y = ry;
       bT1.x = Math.cos(dh); bT1.y = Math.sin(dh);
-      biarcArcsInto(bP0, bT0, bP1, bT1, bOpts.p, bOut);
+      if (bMid) {
+        rimEval(0.5 * (leafPhi0 + leafPhi1), pM);
+        const mx = pM[0] - pA[0], my = pM[1] - pA[1];
+        bMid.x = mx * c + my * s; bMid.y = -mx * s + my * c;
+        biarcThroughInto(bP0, bT0, bP1, bT1, bMid, bOpts.p, bOut, bScratch);
+      } else biarcArcsInto(bP0, bT0, bP1, bT1, bOpts.p, bOut);
       const dz = zB - zA, dhl = hlB - hlA;
       const spd = extra.speed;
       let cnt = 0;

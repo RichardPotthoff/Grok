@@ -1396,7 +1396,7 @@ return build(DEFAULTS);
 export const POLAR_THREAD_MESH_SCRIPT = `// Examples/NutsAndBolts/polarThreadMesh — v118l experiment: direct-pose spoke mesh.
 // Rim/hub sections are built from samples of r(phi, z) instead of slices.
 // method: "arc" = one three-point arc per section, "circle" = one eccentric circle per thread period,
-// "biarc" = three biarcs per section, "profiled" = current ProfiledSpokeMesh biarcs (baseline).
+// "biarc" = three biarcs per section, "profiled" = current ProfiledSpokeMesh biarcs (baseline), "profiled3" = ProfiledSpokeMesh biarcs through the middle sample.
 // kind: "bolt" (thread on the outer wall) or "nut" (thread on the inner wall).
 const { polarThreadMesh, polarThreadSpec, POLAR_THREAD_DEFAULTS } = await load("polar-spoke");
 const { profiledSpokeMesh } = await load("spoke");
@@ -1406,7 +1406,7 @@ const { printInfo } = await load("brickwork");
 const DEFAULTS = { ...POLAR_THREAD_DEFAULTS };
 const params = {
   kind:      { label: "Kind",            type: "select", options: ["bolt", "nut"], value: DEFAULTS.kind },
-  method:    { label: "Method",          type: "select", options: ["arc", "circle", "biarc", "profiled"], value: DEFAULTS.method },
+  method:    { label: "Method",          type: "select", options: ["arc", "circle", "biarc", "profiled", "profiled3"], value: DEFAULTS.method },
   majorDia:  { label: "Major dia",       value: DEFAULTS.majorDia, min: 4, max: 60, step: 0.05, unit: "mm" },
   pitch:     { label: "Pitch",           value: DEFAULTS.pitch, min: 0.5, max: 10, step: 0.05, unit: "mm" },
   threadAngle: { label: "Thread angle",  value: DEFAULTS.threadAngle, min: 15, max: 120, step: 1, unit: "°" },
@@ -1429,12 +1429,13 @@ function snippet(values = {}) {
 function build(values = {}) {
   const o = { ...DEFAULTS, ...values };
   let mesh;
-  if (o.method === "profiled") {
+  if (o.method === "profiled" || o.method === "profiled3") {
     const s = polarThreadSpec(o);
     mesh = profiledSpokeMesh({
       rOuter: s.rOuter, rInner: s.rInner, H: o.height, hl: o.hl, n: o.n, m: o.m,
       wo: o.width, wi: Math.max(0.35, 0.75 * o.width), autoWidth: false,
       rfo: Math.max(0.5, 0.5 * o.width + 0.2), rfi: Math.max(0.4, 0.5 * o.width),
+      mid3: o.method === "profiled3",
     });
   } else {
     mesh = polarThreadMesh(o);

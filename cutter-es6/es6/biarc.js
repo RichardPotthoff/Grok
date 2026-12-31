@@ -111,6 +111,61 @@ function computeBiarcBranch(P0, T0, P1, T1, { p = null, P = null } = {}, branch 
   return { Pm, Tm, Tl, Popp, p: p̂, branch };
 }
 
+/** Distance from Q to the drawn arc (not the whole circle). */
+function arcSegDist(x, y, T, a, Q) {
+  const s = a.s, da = a.Δθ;
+  const dx = Q.x - x, dy = Q.y - y;
+  if (Math.abs(da) < 1e-12) {
+    const d = s < 0 ? -1 : 1;
+    const t = Math.max(0, Math.min(Math.abs(s), d * (dx * T.x + dy * T.y)));
+    return Math.hypot(dx - d * t * T.x, dy - d * t * T.y);
+  }
+  const R = s / da;
+  // center -> start vector
+  const ux = R * T.y, uy = -R * T.x;
+  const vx = dx + ux, vy = dy + uy;
+  let ang = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+  if (da < 0) ang = -ang;
+  if (ang < 0) ang += τ;
+  const eps = 1e-7;
+  if (ang <= Math.abs(da) + eps || ang >= τ - eps) return Math.abs(Math.hypot(vx, vy) - Math.abs(R));
+  const cd = Math.cos(da), sd = Math.sin(da);
+  // center -> end vector
+  const ex = ux * cd - uy * sd, ey = ux * sd + uy * cd;
+  return Math.min(Math.hypot(dx, dy), Math.hypot(vx - ex, vy - ey));
+}
+
+function biarcPointDist(P0, T0, P1, c, P) {
+  if (!c || isInf(c.Pm)) return Infinity;
+  const a0 = arcFromChord(P0, T0, c.Pm), a1 = arcFromChord(c.Pm, c.Tm, P1);
+  return Math.min(arcSegDist(P0.x, P0.y, T0, a0, P), arcSegDist(c.Pm.x, c.Pm.y, c.Tm, a1, P));
+}
+
+function looping(P0, T0, P1, c) {
+  if (!c || isInf(c.Pm)) return true;
+  const a0 = arcFromChord(P0, T0, c.Pm), a1 = arcFromChord(c.Pm, c.Tm, P1);
+  return Math.abs(a0.Δθ) > Math.PI + 1e-9 || Math.abs(a1.Δθ) > Math.PI + 1e-9 || a0.s < -1e-9 || a1.s < -1e-9;
+}
+
+function throughP(P0, T0, P1, T1, opts, branch) {
+  const base = computeBiarcBranch(P0, T0, P1, T1, opts, branch);
+  if (!opts || !opts.P) return base;
+  const P = opts.P;
+  const tol = 1e-6 + 1e-7 * Math.hypot(P1.x - P0.x, P1.y - P0.y);
+  const d0 = biarcPointDist(P0, T0, P1, base, P);
+  const loop0 = looping(P0, T0, P1, base);
+  if (d0 <= tol && !loop0) return base;
+  // The forward solve puts P on the first circle. Solve the reversed problem for the second arc;
+  // reversing the biarc replaces p by 1 / p.
+  const rev = computeBiarcBranch(P1, C(-T1.x, -T1.y), P0, C(-T0.x, -T0.y), { P }, branch);
+  if (!rev || !Number.isFinite(rev.p) || Math.abs(rev.p) < 1e-12) return base;
+  const other = computeBiarcBranch(P0, T0, P1, T1, { p: 1 / rev.p }, branch);
+  const d1 = biarcPointDist(P0, T0, P1, other, P);
+  const loop1 = looping(P0, T0, P1, other);
+  if (loop0 !== loop1) return loop0 ? other : base;
+  return d1 < d0 ? other : base;
+}
+
 /**
  * One-parameter G1 family from (P0,T0) to (P1,T1).
  * sqrt(T1 conj(T0)) has two branches — one is the short pair, the other
@@ -124,7 +179,7 @@ export function computeBiarc(P0, T0, P1, T1, opts = {}) {
   for (const br of [0, 1]) {
     let cand;
     try {
-      cand = computeBiarcBranch(P0, T0, P1, T1, opts, br);
+      cand = opts.P ? throughP(P0, T0, P1, T1, opts, br) : computeBiarcBranch(P0, T0, P1, T1, opts, br);
     } catch (_) {
       continue;
     }
@@ -132,13 +187,18 @@ export function computeBiarc(P0, T0, P1, T1, opts = {}) {
     const a0 = arcFromChord(P0, T0, cand.Pm);
     const a1 = arcFromChord(cand.Pm, cand.Tm, P1);
     if (![a0.s, a0.Δθ, a1.s, a1.Δθ].every(Number.isFinite)) continue;
-    const score = scorePair(a0, a1, hint);
+    let score = scorePair(a0, a1, hint);
+    if (opts.P) {
+      const miss = biarcPointDist(P0, T0, P1, cand, opts.P);
+      if (miss > 1e-6 + 1e-7 * Math.hypot(P1.x - P0.x, P1.y - P0.y)) score += 1e6 + Math.min(miss, 1e6);
+      if (looping(P0, T0, P1, cand)) score += 1e7;
+    }
     if (score < bestScore) {
       best = { ...cand, a0, a1 };
       bestScore = score;
     }
   }
-  return best || computeBiarcBranch(P0, T0, P1, T1, opts, 0);
+  return best || throughP(P0, T0, P1, T1, opts, 0);
 }
 
 export function xy(p) {
@@ -386,7 +446,7 @@ export function recoverP(outline, j, preferP = null) {
   for (const br of [0, 1]) {
     let cand;
     try {
-      cand = computeBiarcBranch(A.P, A.T, B.P, B.T, { P: Pm }, br);
+      cand = throughP(A.P, A.T, B.P, B.T, { P: Pm }, br);
     } catch (_) {
       continue;
     }
@@ -598,5 +658,110 @@ export function biarcArcsInto(P0, T0, P1, T1, p, out) {
   }
   out.ok = found;
   out.s0 = bs0; out.d0 = bd0; out.s1 = bs1; out.d1 = bd1;
+  return out;
+}
+/** p of the biarc whose first circle passes through (px, py); scalar, for the hot path. */
+function firstCircleP(x0, y0, t0x, t0y, x1, y1, t1x, t1y, px, py, br) {
+  const m1x = -(x0 + x1), m1y = -(y0 + y1), m3x = x1 - x0, m3y = y1 - y0;
+  const hx = t1x * t0x + t1y * t0y, hy = t1y * t0x - t1x * t0y;
+  const sr = Math.hypot(hx, hy), sh = Math.atan2(hy, hx) / 2 + br * Math.PI;
+  let lx = Math.sqrt(sr) * Math.cos(sh), ly = Math.sqrt(sr) * Math.sin(sh);
+  const lr = Math.hypot(lx, ly);
+  if (lr < 1e-16) { lx = 1; ly = 0; } else { lx /= lr; ly /= lr; }
+  // p-branch matrix coefficients, as in biarcArcsInto
+  const ax = 2 * (lx + 1), ay = 2 * ly;
+  const cx = 2 * (lx - 1), cy = 2 * ly;
+  const lmx = lx - 1, lpx = lx + 1;
+  const bx = lpx * m1x - ly * m1y + lmx * m3x - ly * m3y;
+  const by = lpx * m1y + ly * m1x + lmx * m3y + ly * m3x;
+  const dx = lmx * m1x - ly * m1y + lpx * m3x - ly * m3y;
+  const dy = lmx * m1y + ly * m1x + lpx * m3y + ly * m3x;
+
+  const nx = ax * px - ay * py + bx, ny = ax * py + ay * px + by;
+  const ex = cx * px - cy * py + dx, ey = cx * py + cy * px + dy;
+  if (Math.hypot(ex, ey) < 1e-16) return NaN;
+  const ee = ex * ex + ey * ey;
+  const qx = (nx * ex + ny * ey) / ee, qy = (ny * ex - nx * ey) / ee;
+
+  const sx = cx * x0 - cy * y0 + dx, sy = cx * y0 + cy * x0 + dy;
+  if (Math.hypot(sx, sy) < 1e-16) return NaN;
+  const ss = sx * sx + sy * sy;
+  const qx2 = sx * sx - sy * sy, qy2 = 2 * sx * sy;
+  const detx = ax * dx - ay * dy - (bx * cx - by * cy);
+  const dety = ax * dy + ay * dx - (bx * cy + by * cx);
+  const wx = (detx * qx2 + dety * qy2) / (ss * ss);
+  const wy = (dety * qx2 - detx * qy2) / (ss * ss);
+  const jx = t0x * wx - t0y * wy, jy = t0x * wy + t0y * wx;
+
+  let p;
+  if (qy > 0) {
+    const den = (1 - qx) * (1 - qx) + qy * qy;
+    const ux = ((1 + qx) * (1 - qx) - qy * qy) / den;
+    const uy = (qy * (1 - qx) + (1 + qx) * qy) / den;
+    p = ux + (Math.abs(jy) < 1e-14 ? 0 : (uy / jy) * jx);
+  } else {
+    const den = (qx + 1) * (qx + 1) + qy * qy;
+    const ux = ((qx - 1) * (qx + 1) + qy * qy) / den;
+    const uy = (qy * (qx + 1) - (qx - 1) * qy) / den;
+    const u = ux + (Math.abs(jy) < 1e-14 ? 0 : (uy / jy) * jx);
+    p = Math.abs(u) < 1e-14 ? Infinity : -1 / u;
+  }
+  return p;
+}
+
+function segmentDist(x, y, th, s, da, qx, qy) {
+  const ct = Math.cos(th), st = Math.sin(th);
+  const dx = qx - x, dy = qy - y;
+  if (Math.abs(da) < 1e-12) {
+    const d = s < 0 ? -1 : 1;
+    const t = Math.max(0, Math.min(Math.abs(s), d * (dx * ct + dy * st)));
+    return Math.hypot(dx - d * t * ct, dy - d * t * st);
+  }
+  const R = s / da, ux = R * st, uy = -R * ct;
+  const vx = dx + ux, vy = dy + uy;
+  let ang = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+  if (da < 0) ang = -ang;
+  if (ang < 0) ang += τ;
+  if (ang <= Math.abs(da) + 1e-7 || ang >= τ - 1e-7) return Math.abs(Math.hypot(vx, vy) - Math.abs(R));
+  const ex = x + R * (Math.sin(th + da) - st), ey = y - R * (Math.cos(th + da) - ct);
+  return Math.min(Math.hypot(dx, dy), Math.hypot(qx - ex, qy - ey));
+}
+
+/** v118n: low-allocation biarc through P. scratch and out are caller-owned { ok, s0, d0, s1, d1 }. */
+export function biarcThroughInto(P0, T0, P1, T1, P, fallbackP, out, scratch) {
+  let best = Infinity, bestScore = Infinity, found = false;
+  const tol = 1e-6 + 1e-7 * Math.hypot(P1.x - P0.x, P1.y - P0.y);
+  const th0 = Math.atan2(T0.y, T0.x);
+  out.ok = false;
+  for (let k = 0; k < 4; k++) {
+    const br = k >> 1;
+    let p;
+    if ((k & 1) === 0) p = firstCircleP(P0.x, P0.y, T0.x, T0.y, P1.x, P1.y, T1.x, T1.y, P.x, P.y, br);
+    else {
+      const q = firstCircleP(P1.x, P1.y, -T1.x, -T1.y, P0.x, P0.y, -T0.x, -T0.y, P.x, P.y, br);
+      p = Number.isFinite(q) && Math.abs(q) > 1e-12 ? 1 / q : NaN;
+    }
+    if (!Number.isFinite(p)) continue;
+    biarcArcsInto(P0, T0, P1, T1, p, scratch);
+    if (!scratch.ok) continue;
+    const s = scratch.s0, da = scratch.d0;
+    const mx = P0.x + (Math.abs(da) < 1e-12 ? s * Math.cos(th0) : s / da * (Math.sin(th0 + da) - Math.sin(th0)));
+    const my = P0.y + (Math.abs(da) < 1e-12 ? s * Math.sin(th0) : s / da * (Math.cos(th0) - Math.cos(th0 + da)));
+    const miss = Math.min(segmentDist(P0.x, P0.y, th0, s, da, P.x, P.y),
+      segmentDist(mx, my, th0 + da, scratch.s1, scratch.d1, P.x, P.y));
+    const score = Math.abs(scratch.d0) + Math.abs(scratch.d1) + 0.02 * (Math.abs(scratch.s0) + Math.abs(scratch.s1));
+    const okSeg = Math.abs(scratch.d0) <= Math.PI && Math.abs(scratch.d1) <= Math.PI;
+    const loop = !okSeg || scratch.s0 < -1e-9 || scratch.s1 < -1e-9;
+    const bestLoop = found && (Math.abs(out.d0) > Math.PI || Math.abs(out.d1) > Math.PI || out.s0 < -1e-9 || out.s1 < -1e-9);
+    const better = !found || (loop !== bestLoop ? !loop :
+      miss <= tol ? (best > tol || score < bestScore) : (best > tol && miss < best));
+    if (better) {
+      out.ok = true; out.s0 = scratch.s0; out.d0 = scratch.d0; out.s1 = scratch.s1; out.d1 = scratch.d1;
+      best = miss; bestScore = score; found = true;
+    }
+    // A valid forward solution on the short branch is sufficient.
+    if (k === 0 && miss <= tol && !loop) break;
+  }
+  if (!found) return biarcArcsInto(P0, T0, P1, T1, fallbackP, out);
   return out;
 }

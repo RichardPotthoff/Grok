@@ -921,3 +921,10 @@ https://github.com/RichardPotthoff/3D_Printing/blob/7f4f22a3acdbe1608a0a072b46d6
 - The surface preview of this mesh uses the full helical thread profile.
 - Node job runner: bolt 18,926 lines, `7dfd06f4`; nut 19,566 lines, `a2eca50a`. Tripod remains `2b8cafcf`.
 - SW cache `cutter-offline-v118m-20261230`.
+
+### v118n (2026-12-30) — optional three-point biarc
+
+- Biarc solving through a third point also solves the reversed problem, so points on either arc are handled.
+- `ProfiledSpokeMesh` accepts `mid3: true` to pass each rim biarc through the profile at the middle angle. Default off.
+- `Examples/NutsAndBolts/polarThreadMesh` adds the method `profiled3`.
+- SW cache `cutter-offline-v118n-20261230`.
